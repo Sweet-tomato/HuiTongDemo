@@ -1,7 +1,7 @@
-"""冷却策略：直接复用 Ecoscout 的分级冷却表（`app/alert_cooldown.py`）。
+"""冷却策略: 直接复用 Ecoscout 的分级冷却表 (`app/alert_cooldown.py`).
 
-Ecoscout 按类别给冷却：垃圾类 15 分钟、烟火 90 秒。这里把类别映射到本系统事件键，
-再乘 `COOLDOWN_SCALE` 适配演示节奏（默认 0.05 → 垃圾 45s、烟火 4.5s）。
+Ecoscout 按类别给冷却: 垃圾类 15 分钟, 烟火 90 秒. 这里把类别映射到本系统事件键,
+再乘 `COOLDOWN_SCALE` 适配演示节奏 (默认 0.05 → 垃圾 45s, 烟火 4.5s).
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""pytest 公共夹具：独立临时库 + 关闭模拟线程，保证用例可复现。"""
+"""pytest 公共夹具: 独立临时库 + 关闭模拟线程, 保证用例可复现."""
 
 from __future__ import annotations
 
@@ -25,12 +25,12 @@ _PHOTO_CACHE: str | None = None
 
 
 def photo_data_url() -> str:
-    """用 Pillow 生成一张合法的 64x64 PNG（data URL），首次调用后缓存。
+    """用 Pillow 生成一张合法的 64x64 PNG(data URL), 首次调用后缓存.
 
-    原常量是手写的 1x1 base64，cv2.imdecode 会刷
-    ``libpng error: IDAT: incorrect data check`` 并解码失败；换成真正编码的
-    PNG 后，处置回传才会完整走通 ONNX 的图像解码路径。
-    """
+ 原常量是手写的 1x1 base64, cv2.imdecode 会刷
+ ``libpng error: IDAT: incorrect data check`` 并解码失败; 换成真正编码的
+ PNG 后, 处置回传才会完整走通 ONNX 的图像解码路径.
+ """
     global _PHOTO_CACHE
     if _PHOTO_CACHE is None:
         import base64
@@ -60,7 +60,7 @@ def api(client):
 
 
 def feed(client, station_id: str, events: list[str], frames: int = 3, confidence: float = 0.9) -> list[dict]:
-    """连续送帧，模拟边缘层持续检出某事件。"""
+    """连续送帧, 模拟边缘层持续检出某事件."""
     out = []
     for _ in range(frames):
         resp = client.post(

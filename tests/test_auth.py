@@ -1,4 +1,4 @@
-"""认证与数据隔离：fastapi-users（JWT）+ Casbin（权限）+ user_stations（行级范围）。"""
+"""认证与数据隔离: fastapi-users(JWT)+ Casbin(权限)+ user_stations(行级范围)."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ def auth_on(api):
 def test_requires_login(auth_on):
     assert auth_on.get("/api/v1/cases").status_code == 401
     assert auth_on.get("/api/v1/overview").status_code == 401
-    # 运维探针保持开放，便于负载均衡与监控
+    # 运维探针保持开放, 便于负载均衡与监控
     assert auth_on.get("/api/v1/health").status_code == 200
 
 
@@ -97,14 +97,14 @@ def test_cross_community_is_empty(auth_on):
 
 
 def test_dev_mode_keeps_working(api):
-    """AUTH_ENABLED=0：开发态按 admin 放行，现有 demo/截图流程不受影响。"""
+    """AUTH_ENABLED=0: 开发态按 admin 放行, 现有 demo/截图流程不受影响."""
     assert settings.auth_enabled is False
     assert api.get("/api/v1/cases").status_code == 200
     assert api.get("/api/v1/overview").status_code == 200
 
 
 def test_property_sees_all_stations(auth_on):
-    """物业是社区级角色：站点可见范围=本社区全部站点（原先依赖空绑定，看到 0 个）。"""
+    """物业是社区级角色: 站点可见范围=本社区全部站点 (原先依赖空绑定, 看到 0 个)."""
     admin = _login(auth_on, "admin@demo.local", "Admin@12345")
     auth_on.post("/api/v1/demo/scenario/closed_loop", headers=admin)
 
@@ -117,7 +117,7 @@ def test_property_sees_all_stations(auth_on):
 
 
 def test_frames_upload_requires_auth(auth_on):
-    """POST /stations/{id}/frames 与 /detections 同口径：匿名 401、越界站点 404。"""
+    """POST /stations/{id}/frames 与 /detections 同口径: 匿名 401, 越界站点 404."""
     assert (
         auth_on.post(
             "/api/v1/stations/ST-A/frames",
@@ -127,7 +127,7 @@ def test_frames_upload_requires_auth(auth_on):
     )
 
     cleaner = _login(auth_on, "cleaner@demo.local", "Cleaner@123")
-    # 范围内站点放行（cleaner 绑定 ST-A/ST-B，有 /detect write）
+    # 范围内站点放行 (cleaner 绑定 ST-A/ST-B, 有 /detect write)
     assert (
         auth_on.post(
             "/api/v1/stations/ST-A/frames",
@@ -136,7 +136,7 @@ def test_frames_upload_requires_auth(auth_on):
         ).status_code
         == 200
     )
-    # 范围外站点 404（不暴露站点是否存在）
+    # 范围外站点 404(不暴露站点是否存在)
     assert (
         auth_on.post(
             "/api/v1/stations/ST-D/frames",
@@ -148,7 +148,7 @@ def test_frames_upload_requires_auth(auth_on):
 
 
 def test_frames_and_events_scoped_by_stations(auth_on):
-    """/frames、/events 按行级范围过滤：cleaner 看不到其他站点的帧与活动事件。"""
+    """/frames, /events 按行级范围过滤: cleaner 看不到其他站点的帧与活动事件."""
     admin = _login(auth_on, "admin@demo.local", "Admin@12345")
     auth_on.post("/api/v1/demo/scenario/mixed_waste", headers=admin)  # ST-D
 

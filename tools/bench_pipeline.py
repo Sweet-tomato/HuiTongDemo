@@ -1,12 +1,12 @@
-"""部署环境基准：剖析 ingest_frame 各阶段的真实耗时（µs 级）。
+"""部署环境基准: 剖析 ingest_frame 各阶段的真实耗时 (µs 级).
 
-在目标容器里运行（挂载仓库到 /src）：
-    docker run --rm -v /mnt/d/Rust/HuiTongDemo:/src --workdir /src \
-        huitong-demo:test python tools/bench_pipeline.py
+在目标容器里运行 (挂载仓库到 /src):
+ docker run --rm -v /mnt/d/Rust/HuiTongDemo:/src --workdir /src \
+ huitong-demo:test python tools/bench_pipeline.py
 
-回答的问题："纯 Python 编排层在每帧里到底占多少时间"——这是评估 Rust
-是否值得引入的实测基线。ONNX/cv2 的重计算本就在 C++ 后端，不属于
-Python 编排层；ONNX 推理占比用 README §10 的实测值（约 0.8-1s/帧）对照。
+回答的问题: "纯 Python 编排层在每帧里到底占多少时间" -- 这是评估 Rust
+是否值得引入的实测基线. ONNX/cv2 的重计算本就在 C++ 后端, 不属于
+Python 编排层; ONNX 推理占比用 README §10 的实测值 (约 0.8-1s/帧) 对照.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ import statistics
 import time
 
 os.environ.setdefault("SIM_ENABLED", "0")
-os.environ["SIM_INFER_MS"] = "0"  # 只测真实代码路径，剔除人为 sleep
+os.environ["SIM_INFER_MS"] = "0"  # 只测真实代码路径, 剔除人为 sleep
 os.environ.setdefault("HUITONG_DB", "/tmp/bench.db")
 os.environ.setdefault("AUTH_DB", "/tmp/bench-auth.db")
 os.environ.setdefault("AUTH_ENABLED", "0")
@@ -40,7 +40,7 @@ from app.utils import now
 
 
 def bench(name: str, fn, iters: int = 300) -> float:
-    """返回 p50（µs）。"""
+    """返回 p50(µs)."""
     fn()
     fn()
     times = []

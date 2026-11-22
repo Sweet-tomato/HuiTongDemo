@@ -1,4 +1,4 @@
-"""感知层：RTSP/本地视频拉流、抽帧、断流重连。"""
+"""感知层: RTSP/本地视频拉流, 抽帧, 断流重连."""
 
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ def video(tmp_path):
 def test_file_source_reads_and_loops(video):
     cap = _Capture(video, loop=True)
     frames = 0
-    for _ in range(50):  # 超过视频总帧数，验证循环
+    for _ in range(50):  # 超过视频总帧数, 验证循环
         frame = cap.read(cv2)
         if frame is not None:
             frames += 1

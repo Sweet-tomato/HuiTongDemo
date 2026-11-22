@@ -1,8 +1,8 @@
-"""Ecoscout 智能体代码的兼容层。
+"""Ecoscout 智能体代码的兼容层.
 
-Ecoscout 的 `app/agent/llm_provider.py` 顶部依赖 `app.config` / `app.constants`，
-而本项目自己的包也叫 `app`，直接 import 会撞名。所以这里提供同名符号的最小实现，
-再配合 `ecoscout_agent.py` 的源码级导入重写，做到"复用其代码、不改其仓库、不撞包名"。
+Ecoscout 的 `app/agent/llm_provider.py` 顶部依赖 `app.config` / `app.constants`,
+而本项目自己的包也叫 `app`, 直接 import 会撞名. 所以这里提供同名符号的最小实现,
+再配合 `ecoscout_agent.py` 的源码级导入重写, 做到"复用其代码, 不改其仓库, 不撞包名".
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ SEVERITY_ROLE_MAP: dict[Severity, AssignedRole] = {
 
 @dataclass(slots=True)
 class AgentSettings:
-    """Ecoscout 智能体需要的配置子集，由本项目的 Settings 映射而来。"""
+    """Ecoscout 智能体需要的配置子集, 由本项目的 Settings 映射而来."""
 
     agent_provider: str
     llm_api_key: str
@@ -70,5 +70,5 @@ def get_settings() -> AgentSettings:
     )
 
 
-# 类型占位：Ecoscout 代码只在类型注解里用到 Settings（`from __future__ import annotations` 下不求值）
+# 类型占位: Ecoscout 代码只在类型注解里用到 Settings(`from __future__ import annotations` 下不求值)
 Settings = Any

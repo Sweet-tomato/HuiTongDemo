@@ -1,7 +1,7 @@
-"""VLM 运营总结：把当日事件统计压成一段人话总结 + 主要问题 + 处置建议。
+"""VLM 运营总结: 把当日事件统计压成一段人话总结 + 主要问题 + 处置建议.
 
-这是申报表里"自动生成处置建议与工单文案"的延伸：不只单条告警，而是当日整体研判。
-没有配置 LLM 时走规则化总结，保证日报始终有内容。
+这是申报表里"自动生成处置建议与工单文案"的延伸: 不只单条告警, 而是当日整体研判.
+没有配置 LLM 时走规则化总结, 保证日报始终有内容.
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ class DailyDigest:
 
     # ------------------------------------------------------------------ #
     def build(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """payload 为当日统计（见 api.report_digest），返回 summary/top_issues/suggestions。"""
+        """payload 为当日统计 (见 api.report_digest), 返回 summary/top_issues/suggestions."""
         rule = self._rule_digest(payload)
         if not self.available:
             return rule | {"source": "rule", "model": self.name}

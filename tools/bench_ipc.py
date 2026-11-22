@@ -1,10 +1,10 @@
-"""IPC 开销基准：Rust sidecar 的 HTTP(TCP)/HTTP(UDS) 往返延迟。
+"""IPC 开销基准: Rust sidecar 的 HTTP(TCP)/HTTP(UDS) 往返延迟.
 
-前置：同容器内先启动 ./sidecar（rust:slim 编译产物），再跑本脚本。
-    docker run --rm -v /mnt/d/Rust/HuiTongDemo:/src --workdir /src \
-        huitong-demo:test sh -c "/src/tools/bench/sidecar & sleep 0.5; python tools/bench_ipc.py"
+前置: 同容器内先启动./sidecar(rust:slim 编译产物), 再跑本脚本.
+ docker run --rm -v /mnt/d/Rust/HuiTongDemo:/src --workdir /src \
+ huitong-demo:test sh -c "/src/tools/bench/sidecar & sleep 0.5; python tools/bench_ipc.py"
 
-对照组：进程内函数调用（检测器 detect 的调用开销）与本应用真实端点延迟。
+对照组: 进程内函数调用 (检测器 detect 的调用开销) 与本应用真实端点延迟.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ def bench(name: str, fn, iters: int = 300) -> float:
 
 def main() -> None:
     small = {"station_id": "ST-A", "detections": [{"class_key": "overflow"}]}  # ~100B
-    jpg_like = base64.b64encode(b"x" * 300 * 1024).decode()  # ~400KB base64（一帧画面的量级）
+    jpg_like = base64.b64encode(b"x" * 300 * 1024).decode()  # ~400KB base64(一帧画面的量级)
     big = {"station_id": "ST-A", "image_b64": "data:image/jpeg;base64," + jpg_like}
 
     tcp = httpx.Client()

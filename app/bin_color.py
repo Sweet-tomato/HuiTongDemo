@@ -1,7 +1,7 @@
-"""桶体颜色分类：复用 Ecoscout 的 ResNet18 权重与预处理代码（torch + torchvision）。
+"""桶体颜色分类: 复用 Ecoscout 的 ResNet18 权重与预处理代码 (torch + torchvision).
 
-作用：给检测到的垃圾桶补 `bin_color` / `bin_type`，
-让"混投错投"从纯行为猜测变成"颜色 + 类别"证据（如蓝色可回收桶里检出厨余袋）。
+作用: 给检测到的垃圾桶补 `bin_color` / `bin_type`,
+让"混投错投"从纯行为猜测变成"颜色 + 类别"证据 (如蓝色可回收桶里检出厨余袋).
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ COLOR_NAMES: dict[str, str] = {
 
 
 def _load_ecoscout_bin_service() -> Any:
-    """按文件路径导入 Ecoscout 的 ResNet18BinColorService（避免引入其包级依赖）。"""
+    """按文件路径导入 Ecoscout 的 ResNet18BinColorService(避免引入其包级依赖)."""
     path = Path(settings.ecoscout_root) / "app" / "services" / "bin_color_service.py"
     if not path.exists():
         return None
@@ -49,7 +49,7 @@ def _load_ecoscout_bin_service() -> Any:
         sys.modules["ecoscout_bin_color"] = module
         spec.loader.exec_module(module)
         return module.ResNet18BinColorService
-    except Exception:  # noqa: BLE001 - 外部工程依赖（torch）缺失时静默降级
+    except Exception:  # noqa: BLE001 - 外部工程依赖 (torch) 缺失时静默降级
         return None
 
 
@@ -89,7 +89,7 @@ class BinColorService:
         }
 
     def classify_crop(self, image_bgr: Any, bbox: tuple[float, float, float, float]) -> dict[str, Any] | None:
-        """按归一化 bbox 裁剪后分类，返回 {label, confidence, bin_type, bin_type_name}。"""
+        """按归一化 bbox 裁剪后分类, 返回 {label, confidence, bin_type, bin_type_name}."""
         if not self.loaded or image_bgr is None:
             return None
         try:

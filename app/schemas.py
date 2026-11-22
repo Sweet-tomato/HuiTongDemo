@@ -1,7 +1,7 @@
-"""API 数据契约（Pydantic v2）。
+"""API 数据契约 (Pydantic v2).
 
-请求体全部强类型校验；响应以 dict 返回但字段名与 README 中的接口表一致，
-OpenAPI 文档在 /docs 可直接对照。
+请求体全部强类型校验; 响应以 dict 返回但字段名与 README 中的接口表一致,
+OpenAPI 文档在 /docs 可直接对照.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ class StationCreate(BaseModel):
 
 
 class StationUpdate(BaseModel):
-    """PATCH /stations/{id}：只给 None 哨兵的字段不参与更新（与 create 的全字段必填分开）。"""
+    """PATCH /stations/{id}: 只给 None 哨兵的字段不参与更新 (与 create 的全字段必填分开)."""
 
     name: str | None = Field(None, max_length=40)
     address: str | None = Field(None, max_length=80)
@@ -136,7 +136,7 @@ class ScenarioOut(BaseModel):
 
 
 # --------------------------------------------------------------------------- #
-# 账号管理（/users，admin 专属）：密码哈希等内部字段永不进响应模型
+# 账号管理 (/users, admin 专属): 密码哈希等内部字段永不进响应模型
 # --------------------------------------------------------------------------- #
 def _valid_role(role: str) -> str:
     if role not in taxonomy.ROLES:
@@ -145,8 +145,8 @@ def _valid_role(role: str) -> str:
 
 
 class UserCreateRequest(BaseModel):
-    # 不用 EmailStr：email-validator 把 .local 当保留域名拒收，而演示账号约定就是 *@demo.local；
-    # 这里只做结构 sanity check（非空 + 含 @），语义校验交给 fastapi-users 的登录侧
+    # 不用 EmailStr: email-validator 把.local 当保留域名拒收, 而演示账号约定就是 *@demo.local;
+    # 这里只做结构 sanity check(非空 + 含 @), 语义校验交给 fastapi-users 的登录侧
     email: str = Field(..., pattern=r"^[^@\s]+@[^@\s]+$", max_length=120)
     password: str = Field(..., min_length=8, max_length=64)
     role: str = "cleaner"

@@ -1,7 +1,7 @@
-"""慧瞳净界 Demo —— 配置。
+"""慧瞳净界 Demo -- 配置.
 
-所有可调参数都走环境变量，默认值按“答辩现场可演示”的节奏压缩时间：
-文档里的 30 分钟未处置升级，在 demo 中由 ESCALATION_SECONDS 控制（默认 180 秒）。
+所有可调参数都走环境变量, 默认值按“答辩现场可演示”的节奏压缩时间:
+文档里的 30 分钟未处置升级, 在 demo 中由 ESCALATION_SECONDS 控制 (默认 180 秒).
 """
 
 from __future__ import annotations
@@ -28,11 +28,11 @@ def _env_int(name: str, default: int) -> int:
 
 
 def _env_int_map(name: str, default: dict[str, int]) -> dict[str, int]:
-    """解析 `key=value,key=value` 形式的整数映射并覆盖到默认值上。
+    """解析 `key=value,key=value` 形式的整数映射并覆盖到默认值上.
 
-    例如 EDGE_CONFIRM_FRAMES="fire=2,overflow=5" 只改这两个事件的确认帧数，
-    其余沿用内置表；格式错误或空值静默忽略，保证配置永远可用。
-    """
+ 例如 EDGE_CONFIRM_FRAMES="fire=2,overflow=5" 只改这两个事件的确认帧数,
+ 其余沿用内置表; 格式错误或空值静默忽略, 保证配置永远可用.
+ """
     result = dict(default)
     for item in os.environ.get(name, "").split(","):
         key, sep, value = item.partition("=")
@@ -57,7 +57,7 @@ class Settings:
     )
     upload_dir: Path = field(default_factory=lambda: BASE_DIR / "data" / "uploads")
 
-    # 边缘侧（文档指标：单路 ≥10 FPS，端侧响应 ≤3 秒）
+    # 边缘侧 (文档指标: 单路 ≥10 FPS, 端侧响应 ≤3 秒)
     infer_fps_target: float = _env_float("INFER_FPS_TARGET", 12.0)
     edge_confirm_frames: dict[str, int] = field(
         default_factory=lambda: _env_int_map(
@@ -75,22 +75,22 @@ class Settings:
     edge_close_misses: int = _env_int("EDGE_CLOSE_MISSES", 4)
     edge_cooldown_seconds: float = _env_float("EDGE_COOLDOWN_SECONDS", 45.0)
 
-    # 智能层（研判/升级）
+    # 智能层 (研判/升级)
     escalation_seconds: float = _env_float("ESCALATION_SECONDS", 180.0)
     aggregate_window_seconds: float = _env_float("AGGREGATE_WINDOW_SECONDS", 300.0)
     suppress_fire_min_hits: int = _env_int("SUPPRESS_FIRE_MIN_HITS", 2)
     suppress_min_confidence: float = _env_float("SUPPRESS_MIN_CONFIDENCE", 0.55)
-    # 研判实现：mock（规则化）/ ecoscout（复用 Ecoscout 智能体）/ auto（配了真 LLM 才用 ecoscout）
+    # 研判实现: mock(规则化)/ ecoscout(复用 Ecoscout 智能体)/ auto(配了真 LLM 才用 ecoscout)
     reviewer_mode: str = os.environ.get("REVIEWER", "auto").lower()
     agent_provider: str = os.environ.get("AGENT_PROVIDER", "stub").lower()
-    # 核销：复检检测必开；VLM 图文核验按需叠加（需要可用的 LLM provider）
+    # 核销: 复检检测必开; VLM 图文核验按需叠加 (需要可用的 LLM provider)
     vlm_verify: bool = os.environ.get("VLM_VERIFY", "0") not in {"0", "false", "False"}
-    # 冷却策略：复用 Ecoscout 的分级冷却表（垃圾 15min / 烟火 90s），按比例缩放适配演示节奏
+    # 冷却策略: 复用 Ecoscout 的分级冷却表 (垃圾 15min / 烟火 90s), 按比例缩放适配演示节奏
     cooldown_mode: str = os.environ.get("COOLDOWN_MODE", "ecoscout").lower()
     cooldown_scale: float = _env_float("COOLDOWN_SCALE", 0.05)
     tracker_enabled: bool = os.environ.get("TRACKER_ENABLED", "1") not in {"0", "false", "False"}
 
-    # 满溢度来源：sim=模拟器推进 / vision=视觉反推 / fusion=有把握时用视觉
+    # 满溢度来源: sim=模拟器推进 / vision=视觉反推 / fusion=有把握时用视觉
     fill_source: str = os.environ.get("FILL_SOURCE", "sim").lower()
     fill_overflow_floor: float = _env_float("FILL_OVERFLOW_FLOOR", 0.90)
     fill_litter_value: float = _env_float("FILL_LITTER_VALUE", 0.80)
@@ -110,13 +110,13 @@ class Settings:
     sim_fill_rate_per_min: float = _env_float("SIM_FILL_RATE_PER_MIN", 0.05)
     sim_infer_ms: float = _env_float("SIM_INFER_MS", 60.0)
 
-    # 真实模型（复用 Ecoscout 导出的 YOLOv8 ONNX 权重 + 其解码代码）
+    # 真实模型 (复用 Ecoscout 导出的 YOLOv8 ONNX 权重 + 其解码代码)
     model_enabled: bool = os.environ.get("MODEL_ENABLED", "1") not in {"0", "false", "False"}
-    # 检测器形态：twin（纯数字孪生）/ local（本进程 ONNX）/ http（调 Ecoscout 服务）
+    # 检测器形态: twin(纯数字孪生)/ local(本进程 ONNX)/ http(调 Ecoscout 服务)
     detector_mode: str = os.environ.get("DETECTOR_MODE", "local").lower()
     ecoscout_api: str = os.environ.get("ECOSCOUT_API", "http://127.0.0.1:8010")
     ecoscout_api_timeout: float = _env_float("ECOSCOUT_API_TIMEOUT", 2.5)
-    # 调用 Ecoscout 时是否让它落库/落图：默认 false —— 只做纯推理，台账以 demo 为唯一权威
+    # 调用 Ecoscout 时是否让它落库/落图: 默认 false -- 只做纯推理, 台账以 demo 为唯一权威
     ecoscout_persist: bool = os.environ.get("ECOSCOUT_PERSIST", "0") in {"1", "true", "True"}
     ecoscout_with_image: bool = os.environ.get("ECOSCOUT_WITH_IMAGE", "0") in {"1", "true", "True"}
     bin_color_enabled: bool = os.environ.get("BIN_COLOR_ENABLED", "1") not in {"0", "false", "False"}
@@ -141,18 +141,18 @@ class Settings:
     model_iou_threshold: float = _env_float("MODEL_IOU", 0.45)
     samples_dir: Path = field(default_factory=lambda: BASE_DIR / "samples")
 
-    # 推送：Apprise 支持企业微信/钉钉/邮件/短信等上百种通道
+    # 推送: Apprise 支持企业微信/钉钉/邮件/短信等上百种通道
     apprise_urls: tuple[str, ...] = tuple(
         u.strip() for u in os.environ.get("APPRISE_URLS", "").split(",") if u.strip()
     )
 
-    # 感知层：取帧来源 sim（模拟器）/ rtsp（实时拉流）
+    # 感知层: 取帧来源 sim(模拟器)/ rtsp(实时拉流)
     frame_source: str = os.environ.get("FRAME_SOURCE", "sim").lower()
     rtsp_target_fps: float = _env_float("RTSP_TARGET_FPS", 2.0)
     rtsp_reconnect_seconds: float = _env_float("RTSP_RECONNECT_SECONDS", 3.0)
-    # cv2.VideoCapture 打开超时（FFmpeg 后端）：死地址不设超时会让拉流线程长时间阻塞
+    # cv2.VideoCapture 打开超时 (FFmpeg 后端): 死地址不设超时会让拉流线程长时间阻塞
     rtsp_open_timeout_ms: int = _env_int("RTSP_OPEN_TIMEOUT_MS", 5000)
-    # 时序表保留窗口（edge_frames / fill_samples）：0 = 不清理
+    # 时序表保留窗口 (edge_frames / fill_samples): 0 = 不清理
     retention_hours: float = _env_float("RETENTION_HOURS", 24.0)
     rtsp_urls: dict[str, str] = field(
         default_factory=lambda: {
@@ -164,7 +164,7 @@ class Settings:
         }
     )
 
-    # 认证与授权（fastapi-users + Casbin；默认关闭，开启后强制登录与数据范围）
+    # 认证与授权 (fastapi-users + Casbin; 默认关闭, 开启后强制登录与数据范围)
     auth_enabled: bool = os.environ.get("AUTH_ENABLED", "0") in {"1", "true", "True"}
     jwt_secret: str = os.environ.get("JWT_SECRET", "huitong-dev-secret-change-me-in-prod")
     jwt_lifetime_seconds: int = _env_int("JWT_LIFETIME_SECONDS", 12 * 3600)
@@ -172,7 +172,7 @@ class Settings:
         default_factory=lambda: Path(os.environ.get("AUTH_DB") or BASE_DIR / "data" / "auth.db")
     )
 
-    # VLM（可选真实大模型；未配置时走规则化 Mock 研判）
+    # VLM(可选真实大模型; 未配置时走规则化 Mock 研判)
     llm_base_url: str = os.environ.get("LLM_BASE_URL", "")
     llm_api_key: str = os.environ.get("LLM_API_KEY", "")
     llm_model: str = os.environ.get("LLM_MODEL", "")

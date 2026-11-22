@@ -1,11 +1,11 @@
-"""真实边缘检测：直接复用 Ecoscout 工程的 YOLOv8 ONNX 权重与解码代码。
+"""真实边缘检测: 直接复用 Ecoscout 工程的 YOLOv8 ONNX 权重与解码代码.
 
-- 权重：`Ecoscout/app/models/*.onnx`（Ultralytics 导出，元数据带 `names`）
-- 解码：import Ecoscout 的 `app/services/inference.py:OnnxYoloBackend`
-  （letterbox 预处理、YOLOv8 输出解码、按类 NMS），不重复实现
-- 后端：onnxruntime（CPU）+ opencv-python
+- 权重: `Ecoscout/app/models/*.onnx`(Ultralytics 导出, 元数据带 `names`)
+- 解码: import Ecoscout 的 `app/services/inference.py:OnnxYoloBackend`
+ (letterbox 预处理, YOLOv8 输出解码, 按类 NMS), 不重复实现
+- 后端: onnxruntime(CPU)+ opencv-python
 
-导入或加载失败时 `loaded=False`，主链路自动只走数字孪生检测器，不会阻断启动。
+导入或加载失败时 `loaded=False`, 主链路自动只走数字孪生检测器, 不会阻断启动.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from typing import Any
 from .config import settings
 from .contracts import Detection, FramePacket
 
-# Ultralytics 类别名 -> 本系统事件键（bin 表示桶体，只做颜色/类型标注，不单独告警）
+# Ultralytics 类别名 -> 本系统事件键 (bin 表示桶体, 只做颜色/类型标注, 不单独告警)
 _NAME_TO_KEY: dict[str, str | None] = {
     "fire": "fire",
     "flame": "fire",
@@ -44,7 +44,7 @@ def _normalize(name: str) -> str:
 
 
 def _load_ecoscout_backend() -> Any:
-    """按文件路径导入 Ecoscout 的 OnnxYoloBackend，避免引入其包级依赖。"""
+    """按文件路径导入 Ecoscout 的 OnnxYoloBackend, 避免引入其包级依赖."""
     path = Path(settings.ecoscout_root) / "app" / "services" / "inference.py"
     if not path.exists():
         return None
@@ -56,12 +56,12 @@ def _load_ecoscout_backend() -> Any:
         sys.modules["ecoscout_inference"] = module
         spec.loader.exec_module(module)
         return module.OnnxYoloBackend
-    except Exception:  # noqa: BLE001 - 复用外部工程，导入失败不应影响主链路
+    except Exception:  # noqa: BLE001 - 复用外部工程, 导入失败不应影响主链路
         return None
 
 
 class OnnxDetector:
-    """多模型集成：垃圾分类模型 + 烟火模型 + 火焰专用模型，桶体再补颜色分类。"""
+    """多模型集成: 垃圾分类模型 + 烟火模型 + 火焰专用模型, 桶体再补颜色分类."""
 
     name = "onnx-yolov8"
 
@@ -100,7 +100,7 @@ class OnnxDetector:
 
     @staticmethod
     def _read_names(path: Path) -> dict[int, str]:
-        """Ultralytics 把 names 写在 ONNX 元数据里，形如 {0: 'fire', 1: 'smoke'}。"""
+        """Ultralytics 把 names 写在 ONNX 元数据里, 形如 {0: 'fire', 1: 'smoke'}."""
         import ast
 
         import onnxruntime as ort
@@ -157,7 +157,7 @@ class OnnxDetector:
                 else:
                     found.append(detection)
 
-        # 桶体颜色分类：蓝色可回收 / 绿色厨余 / 红色有害 / 灰色其他
+        # 桶体颜色分类: 蓝色可回收 / 绿色厨余 / 红色有害 / 灰色其他
         for detection in bins:
             info = (
                 self.bin_color.classify_crop(image, detection.bbox)
@@ -184,7 +184,7 @@ class OnnxDetector:
 
     @staticmethod
     def _merge(detections: list[Detection]) -> list[Detection]:
-        """事件类去重（同类取最高置信度），桶体保留全部（前 6 个，供颜色/类型展示）。"""
+        """事件类去重 (同类取最高置信度), 桶体保留全部 (前 6 个, 供颜色/类型展示)."""
         best: dict[str, Detection] = {}
         bins: list[Detection] = []
         for det in detections:
@@ -200,13 +200,13 @@ class OnnxDetector:
 
 
 class HybridDetector:
-    """主链路检测器，按 DETECTOR_MODE 选择真实检测路径：
+    """主链路检测器, 按 DETECTOR_MODE 选择真实检测路径:
 
-    - local：本进程 ONNX（复用 Ecoscout 权重）
-    - http：POST Ecoscout /api/detect/base64（进程解耦；超时/失败降级到数字孪生）
-    - twin：纯数字孪生（无模型环境）
-    模拟器帧与剧本注入统一走数字孪生，避免 CPU 推理拖垮 2s 节拍。
-    """
+ - local: 本进程 ONNX(复用 Ecoscout 权重)
+ - http: POST Ecoscout /api/detect/base64(进程解耦; 超时/失败降级到数字孪生)
+ - twin: 纯数字孪生 (无模型环境)
+ 模拟器帧与剧本注入统一走数字孪生, 避免 CPU 推理拖垮 2s 节拍.
+ """
 
     def __init__(self, twin: Any, onnx: OnnxDetector | None, http: Any = None, mode: str = "local") -> None:
         self.twin = twin
@@ -225,7 +225,7 @@ class HybridDetector:
             if detections is not None:
                 frame.meta["engine"] = "http"
                 return detections
-            # 超时 / 连接失败 / HTTP 错误：本帧降级，主链路继续
+            # 超时 / 连接失败 / HTTP 错误: 本帧降级, 主链路继续
             frame.meta["engine"] = "twin(http-degraded)"
             frame.meta["degraded_reason"] = self.http.last_error
             return self.twin.detect(frame)

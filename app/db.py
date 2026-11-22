@@ -1,6 +1,6 @@
-"""SQLite 存储层：站点、帧、事件、工单、推送、调度计划。
+"""SQLite 存储层: 站点, 帧, 事件, 工单, 推送, 调度计划.
 
-演示用单文件库 + 进程内锁，够用且零依赖；换成 Postgres 只需替换本模块的 Store。
+演示用单文件库 + 进程内锁, 够用且零依赖; 换成 Postgres 只需替换本模块的 Store.
 """
 
 from __future__ import annotations
@@ -147,10 +147,10 @@ CASE_UPDATABLE: frozenset[str] = frozenset(
     }
 )
 
-# 列表查询用的显式列清单：刻意排除 photo_before/photo_after。
-# 回传照片以 base64 存库（单条上限 8M 字符），如果 SELECT * 会把每行照片都塞进
-# /cases、/tasks、/overview 的响应里，控制台 2.5s 轮询会持续拖着几 MB 流量。
-# 照片只有工单详情页需要，由 get_case 的全列查询单独带出。
+# 列表查询用的显式列清单: 刻意排除 photo_before/photo_after.
+# 回传照片以 base64 存库 (单条上限 8M 字符), 如果 SELECT * 会把每行照片都塞进
+# /cases, /tasks, /overview 的响应里, 控制台 2.5s 轮询会持续拖着几 MB 流量.
+# 照片只有工单详情页需要, 由 get_case 的全列查询单独带出.
 CASE_LIST_COLS: tuple[str, ...] = (
     "id", "station_id", "station_name", "event_type", "level", "status", "title",
     "suggestion", "workorder_body", "verdict", "duplicate_count", "hit_frames",
@@ -169,9 +169,9 @@ class Store:
         self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
-        # FULL 会让每条语句的 commit 都等一次 fsync（实测 ~13ms/条，是全帧管线最大开销）。
-        # WAL 下 NORMAL 同样崩溃安全——进程挂掉不丢已提交事务，仅整机断电可能丢最后
-        # 几秒；对本演示系统是可接受的代价（实测每帧省 ~10ms）。
+        # FULL 会让每条语句的 commit 都等一次 fsync(实测 ~13ms/条, 是全帧管线最大开销).
+        # WAL 下 NORMAL 同样崩溃安全 -- 进程挂掉不丢已提交事务, 仅整机断电可能丢最后
+        # 几秒; 对本演示系统是可接受的代价 (实测每帧省 ~10ms).
         self._conn.execute("PRAGMA synchronous=NORMAL")
         with self._lock:
             self._conn.executescript(DDL)
@@ -203,7 +203,7 @@ class Store:
         self.seed()
 
     def _migrate(self) -> None:
-        """轻量迁移：老库里补 stations.rtsp_url / stations.disabled。"""
+        """轻量迁移: 老库里补 stations.rtsp_url / stations.disabled."""
         columns = {row[1] for row in self._conn.execute("PRAGMA table_info(stations)")}
         if "rtsp_url" not in columns:
             self._conn.execute("ALTER TABLE stations ADD COLUMN rtsp_url TEXT")
@@ -257,7 +257,7 @@ class Store:
             cleaner=row["cleaner"], grid_member=row["grid_member"], property_owner=row["property_owner"],
             rtsp_url=row["rtsp_url"] if "rtsp_url" in row.keys() else None,
             last_seen=datetime.fromisoformat(row["last_seen"]) if row["last_seen"] else None,
-            # 老库没有 disabled 列时按未停用处理（_migrate 会补列，这里再防一手）
+            # 老库没有 disabled 列时按未停用处理 (_migrate 会补列, 这里再防一手)
             disabled=bool(row["disabled"]) if "disabled" in row.keys() else False,
         )
 
@@ -347,8 +347,8 @@ class Store:
         return [(datetime.fromisoformat(r["ts"]), float(r["fill_ratio"])) for r in reversed(rows)]
 
     def recent_frames(self, limit: int = 30, station_ids: list[str] | None = None) -> list[dict[str, Any]]:
-        # station_ids 为 None 表示不收窄（内部总览用）；传空列表直接返回空，
-        # 与 list_cases 的行级隔离口径一致。
+        # station_ids 为 None 表示不收窄 (内部总览用); 传空列表直接返回空,
+        # 与 list_cases 的行级隔离口径一致.
         if station_ids is not None:
             if not station_ids:
                 return []
@@ -374,7 +374,7 @@ class Store:
         return int(self._query("SELECT COUNT(*) c FROM edge_frames WHERE ts LIKE ?", (prefix + "%",))[0]["c"])
 
     # ------------------------------------------------------------------ #
-    # 事件（规则引擎）与工单
+    # 事件 (规则引擎) 与工单
     # ------------------------------------------------------------------ #
     def create_case(self, **fields: Any) -> dict[str, Any]:
         allowed = (
@@ -460,24 +460,24 @@ class Store:
         return int(row["c"])
 
     def pending_escalation(self) -> list[dict[str, Any]]:
-        # 'rejected'（回退整改）也必须在扫描集里：复检不通过时已重置 escalation_due_at，
-        # 若漏掉它，整改超时的工单会永远停在 rejected，升级链断裂。
+        # 'rejected'(回退整改) 也必须在扫描集里: 复检不通过时已重置 escalation_due_at,
+        # 若漏掉它, 整改超时的工单会永远停在 rejected, 升级链断裂.
         rows = self._query(
             f"{CASE_LIST_SQL} WHERE status IN ('pushed','acked','escalated','rejected')"
             " AND escalation_due_at IS NOT NULL AND escalation_due_at<=? AND escalated<2"
-            " ORDER BY escalation_due_at LIMIT 20",  # 最逾期的先升，积压时新到期工单不被老工单饿着
+            " ORDER BY escalation_due_at LIMIT 20",  # 最逾期的先升, 积压时新到期工单不被老工单饿着
             (ts(now()),),
         )
         return [self._case_row(r) for r in rows]
 
     def open_case_top_per_station(self) -> dict[str, dict[str, Any]]:
-        """每站最新一条未闭环工单 + 该站未闭环总数（一次查询，不随总量截断）。
+        """每站最新一条未闭环工单 + 该站未闭环总数 (一次查询, 不随总量截断).
 
-        stations_payload 曾用"全库 limit 再按站点分组"：未闭环工单超过上限时，
-        老站点的工单会被挤出窗口、open_cases 显示为 0。窗口函数按站点分区取 top-1，
-        语义等价于逐站查询但只扫一张表一次。
-        返回 {station_id: 工单行（含 open_cases 计数）}；无未闭环工单的站点不在表里。
-        """
+ stations_payload 曾用"全库 limit 再按站点分组": 未闭环工单超过上限时,
+ 老站点的工单会被挤出窗口, open_cases 显示为 0. 窗口函数按站点分区取 top-1,
+ 语义等价于逐站查询但只扫一张表一次.
+ 返回 {station_id: 工单行 (含 open_cases 计数)}; 无未闭环工单的站点不在表里.
+ """
         cols = ", ".join(CASE_LIST_COLS)
         statuses = ",".join("?" for _ in taxonomy.OPEN_CASE_STATUSES)
         rows = self._query(
@@ -543,7 +543,7 @@ class Store:
         )
 
     def push_latencies(self, limit: int = 500) -> list[float]:
-        """只取推送时延一列，给 /metrics 算 p95 —— 避免整行（含推送正文）往返。"""
+        """只取推送时延一列, 给 /metrics 算 p95 -- 避免整行 (含推送正文) 往返."""
         rows = self._query(
             "SELECT latency_ms FROM pushes WHERE status='sent' ORDER BY id DESC LIMIT ?",
             (limit,),
@@ -551,11 +551,11 @@ class Store:
         return [float(r["latency_ms"] or 0.0) for r in rows]
 
     def prune_history(self, keep_hours: float = 24.0) -> dict[str, int]:
-        """时序表保留窗口：edge_frames / fill_samples 每 2s 一站一行，无限增长。
+        """时序表保留窗口: edge_frames / fill_samples 每 2s 一站一行, 无限增长.
 
-        预测窗口只用最近几十个采样，删除 keep_hours 之前的数据不影响调度层。
-        由模拟器的 APScheduler 定时调用（见 sim.py）。
-        """
+ 预测窗口只用最近几十个采样, 删除 keep_hours 之前的数据不影响调度层.
+ 由模拟器的 APScheduler 定时调用 (见 sim.py).
+ """
         cutoff = ts(now() - timedelta(hours=keep_hours))
         with self._lock:
             frames = self._conn.execute("DELETE FROM edge_frames WHERE ts<?", (cutoff,)).rowcount
@@ -606,7 +606,7 @@ class Store:
     # 统计
     # ------------------------------------------------------------------ #
     def report_summary(self) -> dict[str, Any]:
-        """台账报表（对齐 Ecoscout record_service 的统计口径：24h 分布 + 按类统计）。"""
+        """台账报表 (对齐 Ecoscout record_service 的统计口径: 24h 分布 + 按类统计)."""
         today = now().strftime("%Y-%m-%d")
         hourly = [0] * 24
         for row in self._query("SELECT created_at FROM cases WHERE created_at LIKE ?", (today + "%",)):

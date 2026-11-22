@@ -1,8 +1,8 @@
-"""编排层：一帧画面从感知层到工单闭环的完整流水线。
+"""编排层: 一帧画面从感知层到工单闭环的完整流水线.
 
-    frame -> 边缘检测 -> 规则引擎 -> (开/续/关事件) -> VLM 研判 -> 分级推送 -> 处置回传 -> 复检核销
+ frame -> 边缘检测 -> 规则引擎 -> (开/续/关事件) -> VLM 研判 -> 分级推送 -> 处置回传 -> 复检核销
 
-各层通过 contracts.py 的 Protocol 解耦，这里只做编排与持久化。
+各层通过 contracts.py 的 Protocol 解耦, 这里只做编排与持久化.
 """
 
 from __future__ import annotations
@@ -71,7 +71,7 @@ class Pipeline:
 
     @staticmethod
     def _build_reviewer() -> Any:
-        """REVIEWER=mock（规则）/ ecoscout（强制接 Ecoscout 智能体）/ auto（配了真 LLM 才接）。"""
+        """REVIEWER=mock(规则)/ ecoscout(强制接 Ecoscout 智能体)/ auto(配了真 LLM 才接)."""
         mode = settings.reviewer_mode
         if mode in ("ecoscout", "auto"):
             reviewer = EcoscoutAgentReviewer()
@@ -80,19 +80,19 @@ class Pipeline:
         return build_reviewer()
 
     # ------------------------------------------------------------------ #
-    # 检测后处理（对齐 Ecoscout detection_service 的规则）
+    # 检测后处理 (对齐 Ecoscout detection_service 的规则)
     # ------------------------------------------------------------------ #
     @staticmethod
     def _enrich_detections(detections: list[Detection]) -> None:
         if not detections:
             return
         keys = {d.class_key for d in detections}
-        # 1) 火焰优先：同一帧有明火时，落地垃圾/混投的框不再单独告警（避免火情里刷出垃圾工单）
+        # 1) 火焰优先: 同一帧有明火时, 落地垃圾/混投的框不再单独告警 (避免火情里刷出垃圾工单)
         if "fire" in keys:
             detections[:] = [
                 d for d in detections if d.class_key not in ("litter", "mixed_waste", "dumping")
             ]
-        # 2) 桶体关联：满溢/落地垃圾挂上最近的桶体类型（像素无关，用归一化框中心距离）
+        # 2) 桶体关联: 满溢/落地垃圾挂上最近的桶体类型 (像素无关, 用归一化框中心距离)
         bins = [d for d in detections if d.class_key == "bin" and d.bin_type]
         if not bins:
             return
@@ -123,7 +123,7 @@ class Pipeline:
             self._enrich_detections(result.detections)
             fill_estimate = self._update_fill_from_vision(station, result, frame)
             self.store.add_frame(result)
-            # 只刷新心跳，不把帧里的负荷率写回站点：站点负荷的唯一写入方是模拟器/清运动作
+            # 只刷新心跳, 不把帧里的负荷率写回站点: 站点负荷的唯一写入方是模拟器/清运动作
             self.store.touch_station(station.id)
 
             if not self.edge.state_of(station.id)["online"]:
@@ -200,7 +200,7 @@ class Pipeline:
             station.id, event_type, settings.aggregate_window_seconds
         )
 
-        # 语义聚合：同站点同类事件窗口内已有未闭环工单，直接合并计数，不再刷单
+        # 语义聚合: 同站点同类事件窗口内已有未闭环工单, 直接合并计数, 不再刷单
         if existing:
             self.store.update_case(
                 existing["id"],
@@ -252,9 +252,9 @@ class Pipeline:
             },
         )
         verdict = self.reviewer.review(request)
-        # 兜底钳制：LLM/外部研判可能返回非法等级（下游 taxonomy.LEVELS[level] 会 KeyError）
-        # 或非法 decision（会静默落入 confirm 分支）。两个真实 Reviewer 已各自白名单化，
-        # 这里再兜一层，保证未来新增 Reviewer 也不会把脏值漏进下游。
+        # 兜底钳制: LLM/外部研判可能返回非法等级 (下游 taxonomy.LEVELS[level] 会 KeyError)
+        # 或非法 decision(会静默落入 confirm 分支). 两个真实 Reviewer 已各自白名单化,
+        # 这里再兜一层, 保证未来新增 Reviewer 也不会把脏值漏进下游.
         if verdict.level not in taxonomy.LEVELS:
             verdict.level = spec.level
         if verdict.decision not in ("confirm", "suppress", "merge"):
@@ -281,7 +281,7 @@ class Pipeline:
                 {"category": verdict.incident_category},
             )
 
-        # 跨类型语义聚合：并入已有工单，不再新建/重复推送
+        # 跨类型语义聚合: 并入已有工单, 不再新建/重复推送
         if verdict.decision == "merge" and verdict.merged_into and verdict.merged_into != case["id"]:
             target = self.store.get_case(verdict.merged_into)
             if target and target["status"] in taxonomy.OPEN_CASE_STATUSES:
@@ -347,7 +347,7 @@ class Pipeline:
         }
 
     # ------------------------------------------------------------------ #
-    # 应用层：接单、处置回传、核销
+    # 应用层: 接单, 处置回传, 核销
     # ------------------------------------------------------------------ #
     def ack_case(self, case_id: str, operator: str | None = None) -> dict[str, Any]:
         case = self._require_case(case_id)
@@ -405,7 +405,7 @@ class Pipeline:
             self.store.add_fill_sample(station.id, after_fill)
 
         if outcome.passed:
-            # 核销通过：事件状态机同步关闭，避免同一事件立刻重复立案
+            # 核销通过: 事件状态机同步关闭, 避免同一事件立刻重复立案
             self.engine.resolve(station.id, event_type)
         self.store.update_case(
             case_id,
@@ -432,7 +432,7 @@ class Pipeline:
             {"passed": outcome.passed, "score": outcome.score, "checker": outcome.checker},
         )
         if not outcome.passed:
-            # 回退整改：重新计时并再次推送本角色
+            # 回退整改: 重新计时并再次推送本角色
             self.store.update_case(
                 case_id,
                 escalation_due_at=ts(now() + timedelta(seconds=settings.escalation_seconds)),
@@ -481,14 +481,14 @@ class Pipeline:
 
     def manual_escalate(self, case_id: str, reason: str = "人工升级") -> dict[str, Any]:
         case = self._require_case(case_id)
-        # 与 ack/handle 同样的终态保护：已结束的工单不能再升级、再推送
+        # 与 ack/handle 同样的终态保护: 已结束的工单不能再升级, 再推送
         if case["status"] in ("verified", "closed", "suppressed"):
             raise ValueError(f"工单 {case_id} 已结束（{case['status']}），无法升级")
-        # 等级字段本应只由钳制后的路径写入；万一库里有脏数据先拦下，
+        # 等级字段本应只由钳制后的路径写入; 万一库里有脏数据先拦下,
         # 避免 roles_for/next_level 拿到非法值走歧义分支或直接 KeyError
         if case["level"] not in taxonomy.LEVELS:
             raise ValueError(f"工单 {case_id} 等级数据异常（{case['level']}），无法升级")
-        # 与自动升级扫描（pending_escalation 的 escalated<2）保持同一上限
+        # 与自动升级扫描 (pending_escalation 的 escalated<2) 保持同一上限
         if int(case["escalated"]) >= 2 or case["level"] == "P0":
             raise ValueError(f"工单 {case_id} 已到最高等级 {case['level']}，无法继续升级")
         target = taxonomy.next_level(case["level"])
@@ -515,7 +515,7 @@ class Pipeline:
             reason=reason,
             model="escalator",
         )
-        # 只发通道、不改 created_at 的 SLA，避免升级把首响时延算大
+        # 只发通道, 不改 created_at 的 SLA, 避免升级把首响时延算大
         roles = taxonomy.roles_for(level, case["event_type"])
         spec = taxonomy.spec(case["event_type"])
         channels = self.dispatcher.channels_for(level, case["event_type"])
@@ -593,7 +593,7 @@ class Pipeline:
         stations = {s.id: s for s in self.store.list_stations()}
         out = []
         for station in stations.values():
-            # 停用站点不再参与满溢预测——点位都下线了，预测和派车都不应再看到它
+            # 停用站点不再参与满溢预测 -- 点位都下线了, 预测和派车都不应再看到它
             if station.disabled:
                 continue
             samples = [FillSample(ts=t, fill_ratio=v) for t, v in self.store.fill_samples(station.id)]
@@ -645,17 +645,17 @@ class Pipeline:
     # 总览与指标
     # ------------------------------------------------------------------ #
     def stations_payload(self) -> list[dict[str, Any]]:
-        """站点卡片载荷：/stations 与 /overview 共用。
+        """站点卡片载荷: /stations 与 /overview 共用.
 
-        刻意只查三类数据：站点表 + 边缘状态（内存）+ 预测/未闭环工单（各一次聚合查询），
-        不跑 stats()/list_pushes()/recent_frames() —— /stations 不需要总览级别的统计，
-        避免为一个站点清单接口付出整页总览的代价。
-        """
+ 刻意只查三类数据: 站点表 + 边缘状态 (内存)+ 预测/未闭环工单 (各一次聚合查询),
+ 不跑 stats()/list_pushes()/recent_frames() -- /stations 不需要总览级别的统计,
+ 避免为一个站点清单接口付出整页总览的代价.
+ """
         stations = self.store.list_stations()
         edge_status = self.edge.status([s.id for s in stations])
         predictions = {p["station_id"]: p for p in self.predictions()}
-        # 一次查询拿回每站最新未闭环工单与总数（窗口函数按站分区取 top-1，
-        # 替代逐站 list_cases 的 N+1，也不像全库 limit 会在大积压时截断）
+        # 一次查询拿回每站最新未闭环工单与总数 (窗口函数按站分区取 top-1,
+        # 替代逐站 list_cases 的 N+1, 也不像全库 limit 会在大积压时截断)
         open_map = self.store.open_case_top_per_station()
         payload = []
         for station in stations:
@@ -671,7 +671,7 @@ class Pipeline:
                     "lat": station.lat,
                     "lng": station.lng,
                     "camera": station.camera,
-                    # rtsp_url 可能内嵌 user:pass 凭据，对外输出一律脱敏
+                    # rtsp_url 可能内嵌 user:pass 凭据, 对外输出一律脱敏
                     "rtsp_url": mask_url_credentials(station.rtsp_url),
                     "edge_device": station.edge_device,
                     "online": station.online and edge_status.get(station.id, {}).get("online", True),
@@ -731,7 +731,7 @@ class Pipeline:
         edge_status = self.edge.status([s.id for s in stations])
         latencies = [v["infer_ms_avg"] for v in edge_status.values() if v["infer_ms_avg"]]
         fps_values = [v["fps"] for v in edge_status.values() if v["fps"]]
-        # 单列查询代替整行往返（p95 只需要 latency_ms）
+        # 单列查询代替整行往返 (p95 只需要 latency_ms)
         push_latencies = self.store.push_latencies(limit=500)
         verified = stats["cases_by_status"].get("verified", 0)
         rejected = stats["cases_by_status"].get("rejected", 0)
@@ -791,7 +791,7 @@ class Pipeline:
 
     # ------------------------------------------------------------------ #
     def reset_runtime(self) -> None:
-        """清空内存态：事件状态机、边缘运行时、站点桶体缓存。演示重置时统一调用。"""
+        """清空内存态: 事件状态机, 边缘运行时, 站点桶体缓存. 演示重置时统一调用."""
         self.engine.reset()
         self.edge.reset()
         self._station_bins.clear()
@@ -803,16 +803,16 @@ class Pipeline:
         return case
 
     def _update_fill_from_vision(self, station: Station, result: Any, frame: Any) -> Any:
-        """按 FILL_SOURCE 决定是否用视觉估计更新站点负荷率（有证据才更新）。"""
+        """按 FILL_SOURCE 决定是否用视觉估计更新站点负荷率 (有证据才更新)."""
         if settings.fill_source not in ("vision", "fusion"):
             return None
         if not getattr(frame, "image_b64", None):
-            return None  # 没有真实画面（模拟器帧）不做视觉估计
+            return None  # 没有真实画面 (模拟器帧) 不做视觉估计
         estimate = self.fill_estimator.estimate(result.detections)
         if estimate is None:
             return None
         if settings.fill_source == "fusion" and estimate.confidence < settings.fill_min_confidence:
-            return estimate  # 仅上报，不覆盖站点值
+            return estimate  # 仅上报, 不覆盖站点值
         alpha = settings.fill_ema_alpha
         smoothed = station.fill_ratio + (estimate.value - station.fill_ratio) * alpha
         smoothed = round(min(max(smoothed, 0.0), 1.0), 3)
@@ -823,7 +823,7 @@ class Pipeline:
         return estimate
 
     def _recent_alerts(self, station_id: str, exclude_id: str, limit: int = 5) -> list[dict[str, Any]]:
-        """给 VLM 的"近期告警"上下文：同站点、按时间倒序，带年龄便于语义聚合。"""
+        """给 VLM 的"近期告警"上下文: 同站点, 按时间倒序, 带年龄便于语义聚合."""
         current = now()
         alerts: list[dict[str, Any]] = []
         for case in self.store.list_cases(station_id=station_id, limit=limit + 2):

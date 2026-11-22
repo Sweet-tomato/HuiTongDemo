@@ -1,4 +1,4 @@
-"""小工具：时间、ID、安全文本、几何。"""
+"""小工具: 时间, ID, 安全文本, 几何."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ def clamp(value: float, low: float = 0.0, high: float = 1.0) -> float:
 
 
 def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
-    """两经纬度间的球面距离（km），用于清运路线估算。"""
+    """两经纬度间的球面距离 (km), 用于清运路线估算."""
     from math import asin, cos, radians, sin, sqrt
 
     r = 6371.0
@@ -47,16 +47,16 @@ def p95(values: list[float]) -> float:
 
 
 def rng(seed: str) -> random.Random:
-    """按站点 id 生成稳定随机源，让同一站点的模拟结果可复现。"""
+    """按站点 id 生成稳定随机源, 让同一站点的模拟结果可复现."""
     return random.Random(f"huitong::{seed}")
 
 
 def mask_url_credentials(url: str | None) -> str | None:
-    """脱敏 URL 内嵌凭据：`rtsp://user:pass@host:554/ch` -> `rtsp://***@host:554/ch`。
+    """脱敏 URL 内嵌凭据: `rtsp://user:pass@host:554/ch` -> `rtsp://***@host:554/ch`.
 
-    RTSP/HTTP 地址常带用户名密码，站点接口对外返回时必须剥掉，
-    否则会向只有查看权限的角色泄漏摄像头凭据。
-    """
+ RTSP/HTTP 地址常带用户名密码, 站点接口对外返回时必须剥掉,
+ 否则会向只有查看权限的角色泄漏摄像头凭据.
+ """
     if not url or "://" not in url:
         return url
     scheme, rest = url.split("://", 1)
@@ -68,5 +68,5 @@ def mask_url_credentials(url: str | None) -> str | None:
 
 
 def as_dict(obj: object) -> dict:
-    """把 slots dataclass 转成 dict（slots 实例没有 __dict__）。"""
+    """把 slots dataclass 转成 dict(slots 实例没有 __dict__)."""
     return {slot: getattr(obj, slot) for slot in getattr(type(obj), "__slots__", ())}

@@ -1,7 +1,7 @@
-"""校验 requirements.txt 是否覆盖代码里真实 import 的第三方包。
+"""校验 requirements.txt 是否覆盖代码里真实 import 的第三方包.
 
-用法：python tools/check_requirements.py
-退出码 0=全部覆盖；1=有运行时依赖缺失。
+用法: python tools/check_requirements.py
+退出码 0=全部覆盖; 1=有运行时依赖缺失.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ MODULE_TO_PACKAGE = {
     "torchvision": "torchvision",
 }
 
-# 只在工具/测试里用、或按需启用，缺失只告警不失败
+# 只在工具/测试里用, 或按需启用, 缺失只告警不失败
 OPTIONAL = {"playwright", "torch", "torchvision", "pytest"}
 
 

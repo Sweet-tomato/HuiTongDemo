@@ -1,12 +1,12 @@
-"""认证与授权：fastapi-users（JWT 登录/用户管理）+ Casbin（角色-资源-动作策略）。
+"""认证与授权: fastapi-users(JWT 登录/用户管理)+ Casbin(角色-资源-动作策略).
 
-分工：
-- **fastapi-users** 管"你是谁"：用户表、密码哈希（argon2）、JWT 签发与校验、`/auth/jwt/login`。
-- **Casbin** 管"你能调哪个接口"：`app/security/model.conf` + `policy.csv`，按 角色 × 社区 × 资源 × 动作 判定。
-- **user_stations** 管"你能看哪些数据行"：SQL 里强制 `station_id IN (...)`，不靠前端传参。
+分工:
+- **fastapi-users** 管"你是谁": 用户表, 密码哈希 (argon2), JWT 签发与校验, `/auth/jwt/login`.
+- **Casbin** 管"你能调哪个接口": `app/security/model.conf` + `policy.csv`, 按 角色 × 社区 × 资源 × 动作 判定.
+- **user_stations** 管"你能看哪些数据行": SQL 里强制 `station_id IN (...)`, 不靠前端传参.
 
-`AUTH_ENABLED=0`（默认）时进入开发态：所有请求按 admin 放行，方便本地演示；
-`AUTH_ENABLED=1` 时打开真实隔离，未登录 401、越权 403、跨站/跨社区数据查不到。
+`AUTH_ENABLED=0`(默认) 时进入开发态: 所有请求按 admin 放行, 方便本地演示;
+`AUTH_ENABLED=1` 时打开真实隔离, 未登录 401, 越权 403, 跨站/跨社区数据查不到.
 """
 
 from __future__ import annotations
@@ -32,13 +32,13 @@ SECURITY_DIR = Path(__file__).resolve().parent / "security"
 MODEL_PATH = SECURITY_DIR / "model.conf"
 POLICY_PATH = SECURITY_DIR / "policy.csv"
 
-# 站点资源目前只归属一个默认社区（stations 表没有 community 字段），
-# 非本社区的账号一律看不到站点数据，保证跨社区隔离
+# 站点资源目前只归属一个默认社区 (stations 表没有 community 字段),
+# 非本社区的账号一律看不到站点数据, 保证跨社区隔离
 DEFAULT_COMMUNITY = "C-001"
 
 
 # --------------------------------------------------------------------------- #
-# 数据模型（独立 sqlite 文件 + aiosqlite，避免与业务库的原始 sqlite3 连接抢写锁）
+# 数据模型 (独立 sqlite 文件 + aiosqlite, 避免与业务库的原始 sqlite3 连接抢写锁)
 # --------------------------------------------------------------------------- #
 class Base(DeclarativeBase):
     pass
@@ -180,12 +180,12 @@ def _dev_actor(request: Request | None = None) -> Actor:
 
 
 async def _stations_of(user: User, request: Request) -> list[str]:
-    """行级数据范围：
+    """行级数据范围:
 
-    - admin / property 是社区级角色，可见本社区全部站点（物业要统筹整个社区）；
-    - cleaner / grid 按 user_stations 绑定收窄；
-    - 站点只归属默认社区，其他社区账号一律看不到（跨社区隔离）。
-    """
+ - admin / property 是社区级角色, 可见本社区全部站点 (物业要统筹整个社区);
+ - cleaner / grid 按 user_stations 绑定收窄;
+ - 站点只归属默认社区, 其他社区账号一律看不到 (跨社区隔离).
+ """
     ctx = getattr(request.app.state, "ctx", None)
     community_stations: list[str] = [s.id for s in ctx.store.list_stations()] if ctx is not None else []
     if user.community_id != DEFAULT_COMMUNITY:
@@ -212,11 +212,11 @@ async def _actor_of(user: User, request: Request) -> Actor:
 
 
 def require_permission(obj: str, act: str):
-    """路由依赖：未登录 401 / 越权 403，并返回带数据范围的操作者。
+    """路由依赖: 未登录 401 / 越权 403, 并返回带数据范围的操作者.
 
-    鉴权交给 fastapi-users 的 `current_user` 依赖（JWT 解析、过期、禁用用户都由它处理），
-    这里只做 Casbin 过滤与数据范围装载。
-    """
+ 鉴权交给 fastapi-users 的 `current_user` 依赖 (JWT 解析, 过期, 禁用用户都由它处理),
+ 这里只做 Casbin 过滤与数据范围装载.
+ """
 
     async def dependency(request: Request, user: User | None = Depends(current_user_optional)) -> Actor:
         if not settings.auth_enabled:
@@ -301,11 +301,11 @@ async def init_auth() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# 账号管理（/users 接口）：查询与写入一律按操作者社区收窄，
-# admin 也看不到/改不到其他社区的账号（与业务数据的跨社区隔离同口径）。
+# 账号管理 (/users 接口): 查询与写入一律按操作者社区收窄,
+# admin 也看不到/改不到其他社区的账号 (与业务数据的跨社区隔离同口径).
 # --------------------------------------------------------------------------- #
 def user_public(user: User, station_ids: list[str]) -> dict[str, Any]:
-    """对外用户对象：只放安全字段，hashed_password 等内部列永远不出这个函数。"""
+    """对外用户对象: 只放安全字段, hashed_password 等内部列永远不出这个函数."""
     return {
         "id": str(user.id),
         "email": user.email,
@@ -350,10 +350,10 @@ async def create_community_user(
     *, email: str, password: str, role: str, display_name: str,
     community_id: str, station_ids: list[str],
 ) -> dict[str, Any]:
-    """创建账号；邮箱重复抛 ValueError（路由层映射 409）。
+    """创建账号; 邮箱重复抛 ValueError(路由层映射 409).
 
-    community_id 由路由层强制传操作者的社区——接口层不接受跨社区开户请求体字段。
-    """
+ community_id 由路由层强制传操作者的社区 -- 接口层不接受跨社区开户请求体字段.
+ """
     session_factory = _ensure_engine()
     async with session_factory() as session:
         exists = await session.execute(select(User.id).where(User.email == email))
@@ -387,7 +387,7 @@ async def update_community_user(
     is_active: bool | None = None,
     password: str | None = None,
 ) -> dict[str, Any] | None:
-    """更新账号；用户不存在或属于其他社区返回 None（路由层按 404，不泄露存在性）。"""
+    """更新账号; 用户不存在或属于其他社区返回 None(路由层按 404, 不泄露存在性)."""
     try:
         uid = uuid.UUID(user_id)
     except ValueError:
@@ -406,7 +406,7 @@ async def update_community_user(
         if password:
             user.hashed_password = _password_helper.hash(password)
         if station_ids is not None:
-            # 绑定是整组替换而非增量合并：PATCH 语义里给什么就是什么，
+            # 绑定是整组替换而非增量合并: PATCH 语义里给什么就是什么,
             # 避免"加一个绑定还得先查旧绑定"的竞态
             await session.execute(delete(UserStation).where(UserStation.user_id == uid))
             for sid in station_ids:

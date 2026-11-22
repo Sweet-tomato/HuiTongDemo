@@ -1,9 +1,9 @@
-"""感知层：RTSP 实时拉流（OpenCV/FFmpeg），支持断流重连、抽帧、本地视频回放。
+"""感知层: RTSP 实时拉流 (OpenCV/FFmpeg), 支持断流重连, 抽帧, 本地视频回放.
 
-- `RtspSource`：cv2.VideoCapture 拉 RTSP/HTTP 流；读失败按退避重连。
-- `FileVideoSource`：本地视频文件，循环播放（无摄像头时做联调/演示）。
-- `StreamWorker`：每站点一个线程，按 `target_fps` 抽帧，把 JPEG 交给 `on_frame` 回调。
-- `StreamManager`：按站点启停、汇总状态（帧数、实际帧率、重连次数、最后错误）。
+- `RtspSource`: cv2.VideoCapture 拉 RTSP/HTTP 流; 读失败按退避重连.
+- `FileVideoSource`: 本地视频文件, 循环播放 (无摄像头时做联调/演示).
+- `StreamWorker`: 每站点一个线程, 按 `target_fps` 抽帧, 把 JPEG 交给 `on_frame` 回调.
+- `StreamManager`: 按站点启停, 汇总状态 (帧数, 实际帧率, 重连次数, 最后错误).
 """
 
 from __future__ import annotations
@@ -51,16 +51,16 @@ class StreamStats:
 
 
 class _Capture:
-    """对 cv2.VideoCapture 的薄封装，便于测试替换。"""
+    """对 cv2.VideoCapture 的薄封装, 便于测试替换."""
 
     def __init__(self, url: str, loop: bool = True) -> None:
         import cv2
 
         self.url = url
         self.loop = loop
-        # 显式 FFmpeg 后端 + 打开超时：默认超时对死地址可能阻塞数十秒，
-        # 会让拉流线程的"重连退避"机制失效（OpenCV>=4.8 才支持该参数）。
-        # 仅网络流需要——本地回放文件走默认后端，避免强制 FFMPEG 参数收窄兼容面
+        # 显式 FFmpeg 后端 + 打开超时: 默认超时对死地址可能阻塞数十秒,
+        # 会让拉流线程的"重连退避"机制失效 (OpenCV>=4.8 才支持该参数).
+        # 仅网络流需要 -- 本地回放文件走默认后端, 避免强制 FFMPEG 参数收窄兼容面
         if url.lower().startswith(("rtsp://", "http://", "https://")) and hasattr(cv2, "CAP_PROP_OPEN_TIMEOUT_MSEC"):
             self.cap = cv2.VideoCapture(
                 url, cv2.CAP_FFMPEG, [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, int(settings.rtsp_open_timeout_ms)]
@@ -183,7 +183,7 @@ class StreamWorker:
 
 
 class StreamManager:
-    """按站点管理拉流线程；站点未配置 rtsp_url 时跳过。"""
+    """按站点管理拉流线程; 站点未配置 rtsp_url 时跳过."""
 
     def __init__(self, store: Any, pipeline: Any) -> None:
         self.store = store
@@ -255,7 +255,7 @@ class StreamManager:
                 {
                     "station_id": s.id,
                     "station_name": s.name,
-                    # 对外输出脱敏，避免把 rtsp://user:pass@ 凭据带给前端
+                    # 对外输出脱敏, 避免把 rtsp://user:pass@ 凭据带给前端
                     "rtsp_url": mask_url_credentials(getattr(s, "rtsp_url", None)),
                     **workers.get(s.id, {"state": "idle", "frames": 0}),
                 }

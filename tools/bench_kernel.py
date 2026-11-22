@@ -1,15 +1,15 @@
-"""进程内 Rust 扩展（PyO3） vs 纯 Python：同一算法的真实加速比。
+"""进程内 Rust 扩展 (PyO3) vs 纯 Python: 同一算法的真实加速比.
 
-前置：先用 maturin 构建 wheel 并安装：
-    docker run --rm -v /mnt/d/Rust/HuiTongDemo/tools/bench/huitong_rs:/io \
-        ghcr.io/pyo3/maturin build --release -i python3.11
-然后：
-    docker run --rm -v /mnt/d/Rust/HuiTongDemo:/src --workdir /src huitong-demo:test \
-        sh -c "uv pip install --system tools/bench/huitong_rs/target/wheels/huitong_rs-*.whl \
-               && python tools/bench_kernel.py"
+前置: 先用 maturin 构建 wheel 并安装:
+ docker run --rm -v /mnt/d/Rust/HuiTongDemo/tools/bench/huitong_rs:/io \
+ ghcr.io/pyo3/maturin build --release -i python3.11
+然后:
+ docker run --rm -v /mnt/d/Rust/HuiTongDemo:/src --workdir /src huitong-demo:test \
+ sh -c "uv pip install --system tools/bench/huitong_rs/target/wheels/huitong_rs-*.whl \
+ && python tools/bench_kernel.py"
 
-对比口径：同一组检测，Python 跑 VisionFillEstimator.estimate，
-Rust 跑 huitong_rs.estimate_fill（含 Python->Rust 参数封送的成本）。
+对比口径: 同一组检测, Python 跑 VisionFillEstimator.estimate,
+Rust 跑 huitong_rs.estimate_fill(含 Python->Rust 参数封送的成本).
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ def main() -> None:
 
     est = VisionFillEstimator()
 
-    # 真实量级：一个拥挤画面 ~6 个桶 + 2 溢出 + 3 落地垃圾
+    # 真实量级: 一个拥挤画面 ~6 个桶 + 2 溢出 + 3 落地垃圾
     real_dets = (
         [Detection("bin", 0.9, (0.1 * i, 0.4, 0.1 * i + 0.06, 0.8)) for i in range(6)]
         + [Detection("overflow", 0.91, (0.22, 0.30, 0.45, 0.55)),
@@ -56,7 +56,7 @@ def main() -> None:
     )
     real_tuples = [(d.class_key, d.confidence, d.bbox) for d in real_dets]
 
-    # 放大量级：300 桶 × 60 溢出 = 18000 对几何判定（看算法级加速比）
+    # 放大量级: 300 桶 × 60 溢出 = 18000 对几何判定 (看算法级加速比)
     big_tuples = (
         [("bin", 0.9, (i % 20 * 0.05, i // 20 * 0.05, i % 20 * 0.05 + 0.03, i // 20 * 0.05 + 0.03))
          for i in range(300)]

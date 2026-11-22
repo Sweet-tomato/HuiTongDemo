@@ -1,11 +1,11 @@
-"""复用 Ecoscout 的研判智能体：`Reviewer`（研判）与 `DispositionVerifier`（VLM 图文核销）。
+"""复用 Ecoscout 的研判智能体: `Reviewer`(研判) 与 `DispositionVerifier`(VLM 图文核销).
 
-做法与 `edge_onnx.py` 复用其推理代码一致：
-- 读取 `Ecoscout/app/agent/llm_provider.py` 源码；
-- 把顶部对 `app.config` / `app.constants` 的导入改写到本项目 `ecoscout_compat`；
-- exec 成独立模块（不污染 sys.modules 里的本项目 `app` 包）。
-这样直接拿到他们的 prompt、结构化输出（`with_structured_output`）、
-`_rule_review` 规则兜底与 `verify_disposal` 的 VLM 图文核验，不用重写。
+做法与 `edge_onnx.py` 复用其推理代码一致:
+- 读取 `Ecoscout/app/agent/llm_provider.py` 源码;
+- 把顶部对 `app.config` / `app.constants` 的导入改写到本项目 `ecoscout_compat`;
+- exec 成独立模块 (不污染 sys.modules 里的本项目 `app` 包).
+这样直接拿到他们的 prompt, 结构化输出 (`with_structured_output`),
+`_rule_review` 规则兜底与 `verify_disposal` 的 VLM 图文核验, 不用重写.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ _LEVEL_TO_SEVERITY = {"P0": "critical", "P1": "warning", "P2": "info"}
 
 
 def _load_llm_provider() -> Any:
-    """源码级导入 Ecoscout 的 llm_provider（重写两个 import 头）。"""
+    """源码级导入 Ecoscout 的 llm_provider(重写两个 import 头)."""
     path = Path(settings.ecoscout_root) / "app" / "agent" / "llm_provider.py"
     if not path.exists():
         return None
@@ -55,7 +55,7 @@ def _load_llm_provider() -> Any:
 
 
 class EcoscoutAgentReviewer:
-    """把 Ecoscout 的 JudgmentProvider.review 适配成本项目的 Reviewer。"""
+    """把 Ecoscout 的 JudgmentProvider.review 适配成本项目的 Reviewer."""
 
     name = "ecoscout-agent"
 
@@ -126,7 +126,7 @@ class EcoscoutAgentReviewer:
             if request.extra.get("bins"):
                 reason_parts.append("已结合桶体颜色证据")
 
-            # 语义聚合：模型判定与前序告警同一起事件 -> 并入最近一条未闭环工单
+            # 语义聚合: 模型判定与前序告警同一起事件 -> 并入最近一条未闭环工单
             merged_into = None
             decision = "suppress" if false_positive else "confirm"
             recent_alerts = [
@@ -178,10 +178,10 @@ class EcoscoutAgentReviewer:
 
 
 class EcoscoutVlmVerifier:
-    """把 Ecoscout 的 `verify_disposal`（VLM 看照片）适配成本项目的核销校验器。
+    """把 Ecoscout 的 `verify_disposal`(VLM 看照片) 适配成本项目的核销校验器.
 
-    只在真实 provider（非 stub）时启用；stub 的“仅校验凭证存在”没有判别力。
-    """
+ 只在真实 provider(非 stub) 时启用; stub 的“仅校验凭证存在”没有判别力.
+ """
 
     name = "ecoscout-vlm"
 
@@ -256,7 +256,7 @@ class EcoscoutVlmVerifier:
 
 
 class ChainedVerifier:
-    """先复检检测，再按需叠加 VLM 图文核验；任一不通过即回退整改。"""
+    """先复检检测, 再按需叠加 VLM 图文核验; 任一不通过即回退整改."""
 
     name = "re-detect+vlm"
 

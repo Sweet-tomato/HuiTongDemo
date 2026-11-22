@@ -1,6 +1,6 @@
-"""端到端用例：覆盖五层闭环的关键判定。
+"""端到端用例: 覆盖五层闭环的关键判定.
 
-运行：python -m pytest tests -q
+运行: python -m pytest tests -q
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ def test_health_and_meta(api):
 
 
 def test_rule_engine_debounce(api):
-    """连续 3 帧才立案：第 1、2 帧不应生成工单。"""
+    """连续 3 帧才立案: 第 1, 2 帧不应生成工单."""
     first = feed(api, "ST-B", ["overflow"], frames=1)
     assert first[0]["cases"] == []
 
@@ -34,7 +34,7 @@ def test_rule_engine_debounce(api):
 
 
 def test_vlm_suppresses_false_positive(api):
-    """低置信烟雾 2 帧：规则引擎立案，但 VLM 判定误报并抑制。"""
+    """低置信烟雾 2 帧: 规则引擎立案, 但 VLM 判定误报并抑制."""
     frames = feed(api, "ST-C", ["smoke"], frames=2, confidence=0.44)
     suppressed = [c for frame in frames for c in frame["cases"] if c["action"] == "suppressed"]
     assert suppressed, "低置信高危事件应被误报抑制"
@@ -47,7 +47,7 @@ def test_vlm_suppresses_false_positive(api):
 
 
 def test_full_closed_loop(api):
-    """满溢 -> P1 推给保洁员 -> 接单 -> 拍照回传 -> 复检核销。"""
+    """满溢 -> P1 推给保洁员 -> 接单 -> 拍照回传 -> 复检核销."""
     feed(api, "ST-A", ["overflow"], frames=3)
     cases = api.get("/api/v1/cases", params={"station_id": "ST-A", "status": "open"}).json()["cases"]
     case = cases[0]
@@ -83,7 +83,7 @@ def test_handle_requires_photo(api):
 
 
 def test_verify_rejects_unresolved_photo(api):
-    """处置未整改：复检仍检出满溢 -> 回退整改并再次推送。"""
+    """处置未整改: 复检仍检出满溢 -> 回退整改并再次推送."""
     feed(api, "ST-A", ["overflow"], frames=3)
     case = api.get("/api/v1/cases", params={"station_id": "ST-A"}).json()["cases"][0]
     resp = api.post(
@@ -108,7 +108,7 @@ def test_fire_is_p0_and_dual_channel_when_configured(api):
     channels = {p["channel"] for p in api.get("/api/v1/pushes", params={"case_id": case["id"]}).json()["pushes"]}
     assert "inapp" in channels
 
-    # 配置 Apprise 外部通道后，高危事件自动走双通道
+    # 配置 Apprise 外部通道后, 高危事件自动走双通道
     ctx = api.app.state.ctx
     original = settings.apprise_urls
     settings.apprise_urls = ("json://demo-apprise-channel",)
@@ -120,12 +120,12 @@ def test_fire_is_p0_and_dual_channel_when_configured(api):
 
 
 def test_aggregation_merges_duplicates(api):
-    """同一站点同类事件在聚合窗口内重复触发 -> 合并到同一工单。"""
+    """同一站点同类事件在聚合窗口内重复触发 -> 合并到同一工单."""
     feed(api, "ST-D", ["litter"], frames=3)
     case = api.get("/api/v1/cases", params={"station_id": "ST-D"}).json()["cases"][0]
-    # 先让事件被自动关闭（连续 4 帧无目标）
+    # 先让事件被自动关闭 (连续 4 帧无目标)
     feed(api, "ST-D", [], frames=5)
-    # 冷却期后再连续检出，重新立案 -> 应聚合到已有工单
+    # 冷却期后再连续检出, 重新立案 -> 应聚合到已有工单
     feed(api, "ST-D", ["litter"], frames=6)
     same = api.get(f"/api/v1/cases/{case['id']}").json()
     assert same["duplicate_count"] >= 1
@@ -209,7 +209,7 @@ def test_metrics_shape(api):
 
 
 def test_onnx_detector_runs_on_sample(api):
-    """真实 YOLOv8 ONNX 推理：示例画面 -> 结构化检测结果。"""
+    """真实 YOLOv8 ONNX 推理: 示例画面 -> 结构化检测结果."""
     info = api.get("/api/v1/detector").json()
     if not info.get("loaded"):
         import pytest
@@ -238,7 +238,7 @@ def test_route_planner_is_ortools(api):
 
 
 def test_bin_color_service_classifies_crop(api):
-    """A. 复用 Ecoscout 的 ResNet18 颜色权重给桶体补 bin_type。"""
+    """A. 复用 Ecoscout 的 ResNet18 颜色权重给桶体补 bin_type."""
     import numpy as np
     import pytest
 
@@ -259,7 +259,7 @@ def test_bin_color_service_classifies_crop(api):
 
 
 def test_ecoscout_http_detector_maps_and_reports_failure():
-    """B. HTTP 模式：映射 Ecoscout 返回结构，失败时返回 None 以便降级。"""
+    """B. HTTP 模式: 映射 Ecoscout 返回结构, 失败时返回 None 以便降级."""
     import base64
     import io
     from datetime import datetime
@@ -292,7 +292,7 @@ def test_ecoscout_http_detector_maps_and_reports_failure():
     bin_detection = next(d for d in detections if d.class_key == "bin")
     assert bin_detection.bin_type == "recyclable"
     assert bin_detection.bin_type_name == "可回收物"
-    # 像素 -> 归一化（64x64 图）
+    # 像素 -> 归一化 (64x64 图)
     overflow = next(d for d in detections if d.class_key == "overflow")
     assert 0.0 < overflow.bbox[0] < 1.0 and 0.0 < overflow.bbox[3] <= 1.0
 
@@ -308,7 +308,7 @@ def test_ecoscout_http_detector_maps_and_reports_failure():
 
 
 def test_http_mode_degrades_to_twin(api):
-    """B. HTTP 不可用时该帧降级数字孪生，主链路不中断。"""
+    """B. HTTP 不可用时该帧降级数字孪生, 主链路不中断."""
     import base64
     import io
     from datetime import datetime
@@ -340,7 +340,7 @@ def test_http_mode_degrades_to_twin(api):
 
 
 def test_reviewer_uses_bin_evidence(api):
-    """A. 桶体颜色证据进入研判与工单文案。"""
+    """A. 桶体颜色证据进入研判与工单文案."""
     from datetime import datetime
 
     from app.contracts import ReviewRequest
@@ -369,7 +369,7 @@ def test_reviewer_uses_bin_evidence(api):
 
 
 def test_http_mode_sends_persist_false(api):
-    """B. 默认调用 Ecoscout 时带 persist=false & with_image=false，避免重复台账与多余带宽。"""
+    """B. 默认调用 Ecoscout 时带 persist=false & with_image=false, 避免重复台账与多余带宽."""
     import base64
     import io
     from datetime import datetime
@@ -400,14 +400,14 @@ def test_http_mode_sends_persist_false(api):
     assert captured["params"] == {"persist": "false", "with_image": "false"}
     assert detector.describe()["persist"] is False
 
-    # 显式打开时（不推荐）才会要求落库/返回结果图
+    # 显式打开时 (不推荐) 才会要求落库/返回结果图
     detector2 = EcoscoutHttpDetector(base_url="http://ecoscout.test", client=client, persist=True, with_image=True)
     detector2.try_detect(frame)
     assert captured["params"] == {"persist": "true", "with_image": "true"}
 
 
 def test_ecoscout_reviewer_and_cooldown_and_tracker(api):
-    """复用 Ecoscout 的研判智能体 / 冷却表 / IoU 跟踪。"""
+    """复用 Ecoscout 的研判智能体 / 冷却表 / IoU 跟踪."""
     from datetime import datetime
 
     from app.contracts import Detection, FramePacket, ReviewRequest
@@ -415,7 +415,7 @@ def test_ecoscout_reviewer_and_cooldown_and_tracker(api):
     from app.ecoscout_agent import EcoscoutAgentReviewer
     from app.tracker import IoUTracker
 
-    # 研判：stub provider 走 Ecoscout 的 _rule_review，也能映射成我们的 verdict
+    # 研判: stub provider 走 Ecoscout 的 _rule_review, 也能映射成我们的 verdict
     reviewer = EcoscoutAgentReviewer()
     assert reviewer.available
     verdict = reviewer.review(
@@ -437,12 +437,12 @@ def test_ecoscout_reviewer_and_cooldown_and_tracker(api):
     assert verdict.level in ("P0", "P1", "P2")
     assert verdict.model.startswith("ecoscout-agent")
 
-    # 冷却：烟火比垃圾短，且来自 Ecoscout 的表
+    # 冷却: 烟火比垃圾短, 且来自 Ecoscout 的表
     policy = CooldownPolicy()
     assert policy.source == "ecoscout"
     assert policy.seconds_for("fire") < policy.seconds_for("litter")
 
-    # 跟踪：同一位置的框应拿到同一个 track_id
+    # 跟踪: 同一位置的框应拿到同一个 track_id
     tracker = IoUTracker()
     assert tracker.available
     frame = FramePacket(station_id="ST-A", ts=datetime.now())
@@ -453,7 +453,7 @@ def test_ecoscout_reviewer_and_cooldown_and_tracker(api):
 
 
 def test_post_rules_bin_association_and_fire_priority(api):
-    """检测后处理：火焰优先抑制垃圾类；满溢/落地垃圾关联最近桶体。"""
+    """检测后处理: 火焰优先抑制垃圾类; 满溢/落地垃圾关联最近桶体."""
     from app.contracts import Detection
     from app.pipeline import Pipeline
 
@@ -492,7 +492,7 @@ def test_reviewer_and_report_endpoints(api):
 
 
 def test_vlm_semantic_merge_across_types(api):
-    """VLM 语义聚合：同站点 300s 内不同类型告警判为同一起事件 -> 并入已有工单。"""
+    """VLM 语义聚合: 同站点 300s 内不同类型告警判为同一起事件 -> 并入已有工单."""
     feed(api, "ST-A", ["overflow"], frames=3)
     first = api.get("/api/v1/cases", params={"station_id": "ST-A"}).json()["cases"][0]
     assert first["status"] == "pushed"
@@ -516,7 +516,7 @@ def test_vlm_semantic_merge_across_types(api):
 
 
 def test_vlm_role_specific_notifications(api):
-    """面向不同角色的提示语由 VLM 生成：同一起火情，物业与网格员收到的文案不同。"""
+    """面向不同角色的提示语由 VLM 生成: 同一起火情, 物业与网格员收到的文案不同."""
     feed(api, "ST-B", ["fire"], frames=2, confidence=0.93)
     case = next(
         c for c in api.get("/api/v1/cases", params={"station_id": "ST-B"}).json()["cases"]
@@ -542,7 +542,7 @@ def test_report_digest_rule_fallback(api):
 
 
 def test_vlm_verifier_fail_closed_on_degraded(api):
-    """VLM 核验降级时必须判不通过（fail-closed），不能因为"有照片"就放行。"""
+    """VLM 核验降级时必须判不通过 (fail-closed), 不能因为"有照片"就放行."""
     from app.ecoscout_agent import EcoscoutVlmVerifier
     from app.contracts import VerifyRequest, FramePacket
     from app.utils import now
@@ -590,7 +590,7 @@ def test_taxonomy_routing_is_consistent(api):
 
 
 def test_scenario_repeatable(api):
-    """一键剧本连续跑两轮：核销后仍能重新立案（验证站点负荷不再被帧写回的竞态修复）。"""
+    """一键剧本连续跑两轮: 核销后仍能重新立案 (验证站点负荷不再被帧写回的竞态修复)."""
     ids: list[str] = []
     for round_no in (1, 2):
         scenario = api.post("/api/v1/demo/scenario/closed_loop").json()
@@ -610,7 +610,7 @@ def test_scenario_repeatable(api):
         assert handled.json()["case"]["status"] == "verified"
         ids.append(case_id)
 
-        # 竞态回归守卫：核销后即使收到携带旧负荷率的帧，站点负荷也不能被写回
+        # 竞态回归守卫: 核销后即使收到携带旧负荷率的帧, 站点负荷也不能被写回
         stale = api.post("/api/v1/detections", json={"station_id": "ST-A", "fill_ratio": 0.9})
         assert stale.status_code == 200, stale.text
         station = next(s for s in api.get("/api/v1/stations").json() if s["id"] == "ST-A")
@@ -623,9 +623,9 @@ def test_scenario_repeatable(api):
 
 
 def test_handle_with_real_png_passes(api):
-    """合法 PNG 照片走真实解码路径：复检未检出满溢，核销通过。"""
+    """合法 PNG 照片走真实解码路径: 复检未检出满溢, 核销通过."""
     assert PHOTO.startswith("data:image/png;base64,")
-    # 守卫历史问题：旧的 1x1 假 PNG 会让 cv2 刷 libpng error 并返回 None
+    # 守卫历史问题: 旧的 1x1 假 PNG 会让 cv2 刷 libpng error 并返回 None
     import base64
 
     import cv2
@@ -652,7 +652,7 @@ def test_handle_with_real_png_passes(api):
 
 
 def test_detector_reports_models(api):
-    """检测器自述接口：模型加载状态、已加载模型清单与失败原因。"""
+    """检测器自述接口: 模型加载状态, 已加载模型清单与失败原因."""
     info = api.get("/api/v1/detector").json()
     for key in ("loaded", "models", "errors"):
         assert key in info, f"/api/v1/detector 缺少 {key} 字段"
@@ -666,9 +666,9 @@ def test_detector_reports_models(api):
 
 
 def test_dispatch_series_shape(api):
-    """趋势图接口：8 个站点，每个 samples 为 [{t, v}]，且 limit 生效。"""
+    """趋势图接口: 8 个站点, 每个 samples 为 [{t, v}], 且 limit 生效."""
     store = api.app.state.ctx.store
-    for i in range(12):  # 种子数据每个站点 1 个采样，补 12 个以验证截断
+    for i in range(12):  # 种子数据每个站点 1 个采样, 补 12 个以验证截断
         store.add_fill_sample("ST-A", 0.20 + i * 0.01)
 
     series = api.get("/api/v1/dispatch/series", params={"limit": 10}).json()["series"]
@@ -685,7 +685,7 @@ def test_dispatch_series_shape(api):
 
 
 def test_rejected_case_escalates_again(api):
-    """回退整改不是终点：rejected 也要进升级扫描，否则整改超时工单永远卡死。"""
+    """回退整改不是终点: rejected 也要进升级扫描, 否则整改超时工单永远卡死."""
     original = settings.escalation_seconds
     settings.escalation_seconds = -1.0  # 让所有 due_at 立即过期
     try:
@@ -708,7 +708,7 @@ def test_rejected_case_escalates_again(api):
 
 
 def test_manual_escalate_rejects_terminal_case(api):
-    """已核销的工单不能再人工升级（与 ack/handle 的终态校验对齐），返回 409。"""
+    """已核销的工单不能再人工升级 (与 ack/handle 的终态校验对齐), 返回 409."""
     feed(api, "ST-A", ["overflow"], frames=3)
     case = api.get("/api/v1/cases", params={"station_id": "ST-A"}).json()["cases"][0]
     api.post(
@@ -721,7 +721,7 @@ def test_manual_escalate_rejects_terminal_case(api):
 
 
 def test_list_cases_excludes_photo(api):
-    """列表查询不带照片列（base64 动辄数 MB）；详情页才返回 photo_after。"""
+    """列表查询不带照片列 (base64 动辄数 MB); 详情页才返回 photo_after."""
     feed(api, "ST-A", ["overflow"], frames=3)
     case = api.get("/api/v1/cases", params={"station_id": "ST-A"}).json()["cases"][0]
     api.post(
@@ -735,7 +735,7 @@ def test_list_cases_excludes_photo(api):
 
 
 def test_detections_image_too_large(api):
-    """/detections 的 image_base64 超上限应 413（与 handle 的照片上限口径一致）。"""
+    """/detections 的 image_base64 超上限应 413(与 handle 的照片上限口径一致)."""
     resp = api.post(
         "/api/v1/detections",
         json={"station_id": "ST-A", "image_base64": "x" * 8_000_001},
@@ -744,7 +744,7 @@ def test_detections_image_too_large(api):
 
 
 def test_prune_history(api):
-    """时序表保留窗口：过期的 fill_samples / edge_frames 被清掉，新数据保留。"""
+    """时序表保留窗口: 过期的 fill_samples / edge_frames 被清掉, 新数据保留."""
     from datetime import datetime, timedelta
 
     store = api.app.state.ctx.store
@@ -760,7 +760,7 @@ def test_prune_history(api):
 
 
 def test_tracker_is_scoped_per_station(api):
-    """IoU 跟踪按站点隔离：不同站点的框不能续上同一 track_id。"""
+    """IoU 跟踪按站点隔离: 不同站点的框不能续上同一 track_id."""
     from datetime import datetime
 
     from app.contracts import Detection, FramePacket

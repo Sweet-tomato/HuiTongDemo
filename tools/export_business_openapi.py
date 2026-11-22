@@ -1,10 +1,10 @@
-"""导出"正式业务版"OpenAPI：从运行中的服务（或应用对象）生成 openapi 后，
-剔除演示路径（/demo/*、/samples*）与演示字段（forced_events、forced_confidence、simulate_unresolved），
-写入 docs/openapi.business.json，供生成 TS 类型 / Postman 集合。
+"""导出"正式业务版"OpenAPI: 从运行中的服务 (或应用对象) 生成 openapi 后,
+剔除演示路径 (/demo/*, /samples*) 与演示字段 (forced_events, forced_confidence, simulate_unresolved),
+写入 docs/openapi.business.json, 供生成 TS 类型 / Postman 集合.
 
-用法：
-    python tools/export_business_openapi.py [BASE_URL]   # 默认 http://127.0.0.1:8020；不可达时离线生成
-配套校验：python tools/check_business_doc.py
+用法:
+ python tools/export_business_openapi.py [BASE_URL] # 默认 http://127.0.0.1:8020; 不可达时离线生成
+配套校验: python tools/check_business_doc.py
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ INFO = {
 
 
 def load_live_spec() -> dict:
-    """优先取运行中服务的 openapi；服务不可达时回退到应用对象直接生成（供 CI 离线使用）。"""
+    """优先取运行中服务的 openapi; 服务不可达时回退到应用对象直接生成 (供 CI 离线使用)."""
     try:
         return httpx.get(f"{BASE}/openapi.json", timeout=3).json()
     except Exception:
@@ -53,7 +53,7 @@ def load_live_spec() -> dict:
 
 
 def strip_demo_fields(spec: dict) -> dict:
-    """从 components.schemas 的属性与各操作的 parameters 里删掉演示字段。"""
+    """从 components.schemas 的属性与各操作的 parameters 里删掉演示字段."""
     for schema in (spec.get("components") or {}).get("schemas", {}).values():
         props = schema.get("properties") or {}
         for field in DEMO_FIELDS:

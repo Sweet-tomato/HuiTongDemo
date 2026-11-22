@@ -1,4 +1,4 @@
-"""视觉反推满溢度：几何估计 + 与主链路/模拟器的联动。"""
+"""视觉反推满溢度: 几何估计 + 与主链路/模拟器的联动."""
 
 from __future__ import annotations
 
@@ -66,6 +66,6 @@ def test_pipeline_updates_fill_from_vision(api):
 
 
 def test_default_sim_mode_keeps_fill(api):
-    """默认 sim 模式：视觉估计不应越权改站点负荷率。"""
+    """默认 sim 模式: 视觉估计不应越权改站点负荷率."""
     body = api.post("/api/v1/stations/ST-B/samples/station-sample-1.jpg").json()
     assert body.get("fill_estimate") is None

@@ -1,8 +1,8 @@
-"""感知层与演示剧本：站点模拟器（感知层取帧）+ 一键剧本。
+"""感知层与演示剧本: 站点模拟器 (感知层取帧)+ 一键剧本.
 
-模拟器每 SIM_TICK_SECONDS 为每个在线站点产生一帧：
+模拟器每 SIM_TICK_SECONDS 为每个在线站点产生一帧:
 负荷率随时间上升 -> 超过 0.80 边缘层稳定检出满溢 -> 规则引擎连续 N 帧立案
--> 研判/推送 -> 等你在后台点“处置回传”。真实部署时把 tick() 换成 RTSP 取帧即可。
+-> 研判/推送 -> 等你在后台点“处置回传”. 真实部署时把 tick() 换成 RTSP 取帧即可.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ class StationSimulator:
         self.last_tick_at: str | None = None
 
     # ------------------------------------------------------------------ #
-    # 生命周期：APScheduler 驱动（tick + 升级扫描）
+    # 生命周期: APScheduler 驱动 (tick + 升级扫描)
     # ------------------------------------------------------------------ #
     def start(self) -> None:
         if self._scheduler is not None:
@@ -42,7 +42,7 @@ class StationSimulator:
             "interval",
             seconds=settings.sim_tick_seconds,
             id="station_tick",
-            # tick 内部持锁串行，多实例只会在锁前排队，1 个足够（与架构文档一致）
+            # tick 内部持锁串行, 多实例只会在锁前排队, 1 个足够 (与架构文档一致)
             max_instances=1,
             coalesce=True,
             misfire_grace_time=10,
@@ -56,7 +56,7 @@ class StationSimulator:
             coalesce=True,
             misfire_grace_time=10,
         )
-        # 时序表保留窗口：edge_frames/fill_samples 按小时裁剪，防止库无限膨胀
+        # 时序表保留窗口: edge_frames/fill_samples 按小时裁剪, 防止库无限膨胀
         if settings.retention_hours > 0:
             scheduler.add_job(
                 self.store.prune_history,
@@ -85,13 +85,13 @@ class StationSimulator:
                 self._tick_count += 1
                 self.last_tick_at = now().isoformat(timespec="seconds")
                 for station in self.store.list_stations():
-                    # 停用站点不再产生模拟帧；offline 的是设备断线（仍可能是临时状态）
+                    # 停用站点不再产生模拟帧; offline 的是设备断线 (仍可能是临时状态)
                     if not station.online or station.disabled:
                         continue
                     phase = "day" if 6 <= now().hour < 19 else "night"
                     if settings.fill_source == "vision":
-                        # 视觉反推模式下负荷率由检测结果驱动，模拟器只负责产生帧；
-                        # 但 phase 仍要按钟点写回，否则站点永远是种子值 "day"，
+                        # 视觉反推模式下负荷率由检测结果驱动, 模拟器只负责产生帧;
+                        # 但 phase 仍要按钟点写回, 否则站点永远是种子值 "day",
                         # 夜间违规投放类事件永远不会触发
                         fill = station.fill_ratio
                         self.store.update_station(station.id, phase=phase)
@@ -115,11 +115,11 @@ class StationSimulator:
         return results
 
     def reset(self) -> dict[str, object]:
-        """重置演示数据：拿同一把锁，确保不会和后台 tick 交叉（否则会读到大半删除的站点）。"""
+        """重置演示数据: 拿同一把锁, 确保不会和后台 tick 交叉 (否则会读到大半删除的站点)."""
         with self._lock:
             self._injections.clear()
             self.store.reset()
-            # reset_runtime 一并清空事件状态机、边缘运行时与站点桶体缓存
+            # reset_runtime 一并清空事件状态机, 边缘运行时与站点桶体缓存
             self.pipeline.reset_runtime()
             return {"reset": True, "stations": len(self.store.list_stations())}
 
@@ -134,7 +134,7 @@ class StationSimulator:
         self._injections[station_id] = {"keys": keys, "frames": frames, "conf": confidence}
 
     # ------------------------------------------------------------------ #
-    # 一键剧本（答辩演示用）
+    # 一键剧本 (答辩演示用)
     # ------------------------------------------------------------------ #
     def scenario(self, name: str) -> dict[str, object]:
         handler = {
@@ -150,12 +150,12 @@ class StationSimulator:
         return handler()
 
     def _ensure_online(self, station_id: str) -> None:
-        """剧本执行前确保站点在线：把 DB 与边缘运行时都置为在线。"""
+        """剧本执行前确保站点在线: 把 DB 与边缘运行时都置为在线."""
         self.store.update_station(station_id, online=1)
         self.pipeline.edge.set_online(station_id, True)
 
     def _drive(self, station_id: str, event_type: str, max_ticks: int = 8) -> dict[str, object] | None:
-        """持续送帧直到事件立案（或出现误报抑制），避免与后台 tick 抢帧导致漏判。"""
+        """持续送帧直到事件立案 (或出现误报抑制), 避免与后台 tick 抢帧导致漏判."""
         self._ensure_online(station_id)
         for _ in range(max_ticks):
             self.tick()

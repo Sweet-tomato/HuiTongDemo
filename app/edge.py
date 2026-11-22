@@ -1,8 +1,8 @@
-"""边缘层：检测适配器 + 边缘节点运行时。
+"""边缘层: 检测适配器 + 边缘节点运行时.
 
-真实模型见 `edge_onnx.py`（复用 Ecoscout 的 YOLOv8 ONNX 权重与解码代码）；
-本模块的 SimulatedDetector 是“数字孪生”兜底实现，按站点实时负荷生成结构化检测结果，
-因此无权重环境也能完整演示上层链路。
+真实模型见 `edge_onnx.py`(复用 Ecoscout 的 YOLOv8 ONNX 权重与解码代码);
+本模块的 SimulatedDetector 是“数字孪生”兜底实现, 按站点实时负荷生成结构化检测结果,
+因此无权重环境也能完整演示上层链路.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from .contracts import Detection, EdgeResult, FramePacket
 from .config import settings
 from .utils import clamp, new_frame_id, rng
 
-# 检测框的归一化模板（x1,y1,x2,y2），只为让前端画框有位置感
+# 检测框的归一化模板 (x1,y1,x2,y2), 只为让前端画框有位置感
 _BBOX_TEMPLATES: dict[str, tuple[float, float, float, float]] = {
     "overflow": (0.30, 0.35, 0.62, 0.80),
     "litter": (0.55, 0.62, 0.80, 0.86),
@@ -30,7 +30,7 @@ _BBOX_TEMPLATES: dict[str, tuple[float, float, float, float]] = {
 
 
 class SimulatedDetector:
-    """数字孪生检测器：复用同一套接口，无需模型文件即可演示。"""
+    """数字孪生检测器: 复用同一套接口, 无需模型文件即可演示."""
 
     name = "sim-yolov8n-int8"
 
@@ -52,21 +52,21 @@ class SimulatedDetector:
                 detections.append(self._make(key, clamp(forced_conf + rnd.random() * 0.03, 0.0, 0.99), rnd))
         elif frame.fill_ratio is not None:
             fill = frame.fill_ratio
-            # 满溢：桶内容物超过桶口，随负荷升高置信度上升
+            # 满溢: 桶内容物超过桶口, 随负荷升高置信度上升
             if fill >= 0.80:
                 conf = clamp(0.62 + (fill - 0.80) * 1.6 + rnd.random() * 0.06, 0.0, 0.98)
                 detections.append(self._make("overflow", conf, rnd))
-            # 落地垃圾：满溢后大概率伴随桶外散落
+            # 落地垃圾: 满溢后大概率伴随桶外散落
             if fill >= 0.72 and rnd.random() < 0.45:
                 detections.append(self._make("litter", clamp(0.58 + rnd.random() * 0.25, 0.0, 0.97), rnd))
-            # 混投：白天投放高峰偶发
+            # 混投: 白天投放高峰偶发
             if frame.phase == "day" and rnd.random() < 0.06:
                 detections.append(self._make("mixed_waste", clamp(0.6 + rnd.random() * 0.2, 0.0, 0.95), rnd))
-            # 违规投放：夜间高发
+            # 违规投放: 夜间高发
             if frame.phase == "night" and rnd.random() < 0.09:
                 detections.append(self._make("dumping", clamp(0.62 + rnd.random() * 0.2, 0.0, 0.95), rnd))
 
-        # 模拟一次 INT8 推理耗时（目标 ≥10 FPS，单路约 55~85ms）
+        # 模拟一次 INT8 推理耗时 (目标 ≥10 FPS, 单路约 55~85ms)
         infer_ms = round(18.0 + rnd.random() * 45.0, 1)
         time.sleep(settings.sim_infer_ms / 1000.0)
         for det in detections:
@@ -86,7 +86,7 @@ class SimulatedDetector:
 
 
 class EdgeNode:
-    """单个站点的边缘运行时：本地推理、帧率统计、断网缓存与补传。"""
+    """单个站点的边缘运行时: 本地推理, 帧率统计, 断网缓存与补传."""
 
     def __init__(self, detector: Any, tracker: Any = None) -> None:
         self.detector = detector
@@ -113,7 +113,7 @@ class EdgeNode:
         self.state_of(station_id)["online"] = online
 
     def reset(self) -> None:
-        """清空所有站点的在线/缓存/统计状态（演示重置用）。"""
+        """清空所有站点的在线/缓存/统计状态 (演示重置用)."""
         with self._lock:
             self._state.clear()
 
@@ -143,7 +143,7 @@ class EdgeNode:
         return result
 
     def flush(self, station_id: str) -> list[EdgeResult]:
-        """网络恢复后补传本地缓存的事件帧。"""
+        """网络恢复后补传本地缓存的事件帧."""
         st = self.state_of(station_id)
         backlog: list[EdgeResult] = list(st["backlog"])
         st["backlog"].clear()
@@ -159,7 +159,7 @@ class EdgeNode:
                 sample_fps = round((len(times) - 1) / (times[-1] - times[0]), 1)
             lat = list(st["latencies"])
             avg_ms = round(sum(lat) / len(lat), 1) if lat else 0.0
-            # 单路推理帧率按平均推理耗时折算（采样率受模拟器 2 秒一帧限制，不等于推理能力）
+            # 单路推理帧率按平均推理耗时折算 (采样率受模拟器 2 秒一帧限制, 不等于推理能力)
             capacity_fps = round(1000.0 / avg_ms, 1) if avg_ms > 0 else 0.0
             out[sid] = {
                 "online": st["online"],

@@ -1,38 +1,38 @@
 # =============================================================================
-# 慧瞳净界 Demo —— 一体化镜像
+# 慧瞳净界 Demo -- 一体化镜像
 #
-# 说明：
-# - 基础镜像直接用 Astral 官方的 `uv:python3.11`（自带 CPython + uv），
-#   容器本身就是隔离环境，所以用 `uv pip install --system` 直装系统 Python，
-#   不再额外建 venv（少一层、路径简单、venv 在容器里没有意义）。
-# - 模型权重 / Ecoscout 兄弟仓库不在镜像里：挂载到 /opt/ecoscout 即自动启用
-#   ONNX 检测与桶体颜色分类；不挂则自动降级为数字孪生，主链路照常可演示。
+# 说明:
+# - 基础镜像直接用 Astral 官方的 `uv:python3.11`(自带 CPython + uv),
+# 容器本身就是隔离环境, 所以用 `uv pip install --system` 直装系统 Python,
+# 不再额外建 venv(少一层, 路径简单, venv 在容器里没有意义).
+# - 模型权重 / Ecoscout 兄弟仓库不在镜像里: 挂载到 /opt/ecoscout 即自动启用
+# ONNX 检测与桶体颜色分类; 不挂则自动降级为数字孪生, 主链路照常可演示.
 #
-# 构建：
-#   docker build -t huitong-demo .
-#   docker build -t huitong-demo:slim --build-arg INSTALL_TORCH=0 .   # 精简版
-# 运行：
-#   docker run -d -p 8020:8020 -v huitong-data:/data huitong-demo
-#   docker run -d -p 8020:8020 -v huitong-data:/data \
-#       -v /path/to/Ecoscout:/opt/ecoscout:ro huitong-demo            # 接真模型
-#   docker run -d -p 8020:8020 -v huitong-data:/data \
-#       -v ./samples:/app/samples:ro huitong-demo                     # 注入示例画面
+# 构建:
+# docker build -t huitong-demo.
+# docker build -t huitong-demo:slim --build-arg INSTALL_TORCH=0. # 精简版
+# 运行:
+# docker run -d -p 8020:8020 -v huitong-data:/data huitong-demo
+# docker run -d -p 8020:8020 -v huitong-data:/data \
+# -v /path/to/Ecoscout:/opt/ecoscout:ro huitong-demo # 接真模型
+# docker run -d -p 8020:8020 -v huitong-data:/data \
+# -v./samples:/app/samples:ro huitong-demo # 注入示例画面
 # =============================================================================
 
 FROM ghcr.io/astral-sh/uv:python3.11-bookworm-slim
 
 # ---- 构建参数 -----------------------------------------------------------------
-# INSTALL_TORCH=1：装 CPU 版 torch/torchvision（桶体颜色分类 ResNet18 需要）。
-#                 置 0 可跳过约 200MB 依赖，bin_color 自动降级为"未加载"，不影响主链路。
+# INSTALL_TORCH=1: 装 CPU 版 torch/torchvision(桶体颜色分类 ResNet18 需要).
+# 置 0 可跳过约 200MB 依赖, bin_color 自动降级为"未加载", 不影响主链路.
 ARG INSTALL_TORCH=1
-# torch 必须走 PyTorch 官方 CPU 源，否则默认 PyPI 拉到的是 CUDA 版（约 2GB+）。
+# torch 必须走 PyTorch 官方 CPU 源, 否则默认 PyPI 拉到的是 CUDA 版 (约 2GB+).
 ARG TORCH_INDEX=https://download.pytorch.org/whl/cpu
 
 # ---- 环境变量 ------------------------------------------------------------------
-# PYTHONUNBUFFERED：日志实时输出到 docker logs
-# PYTHONDONTWRITEBYTECODE：镜像内不写 __pycache__
-# UV_LINK_MODE=copy：跨文件系统层拷贝（uv 在 scratch/overlayfs 上的推荐做法）
-# UV_COMPILE_BYTECODE=1：安装时预编译，启动稍快
+# PYTHONUNBUFFERED: 日志实时输出到 docker logs
+# PYTHONDONTWRITEBYTECODE: 镜像内不写 __pycache__
+# UV_LINK_MODE=copy: 跨文件系统层拷贝 (uv 在 scratch/overlayfs 上的推荐做法)
+# UV_COMPILE_BYTECODE=1: 安装时预编译, 启动稍快
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     UV_LINK_MODE=copy \
@@ -42,19 +42,19 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 
 # ---- 运行期系统库---------------------------------------------------------------
-# opencv-python-headless 需要 libglib2.0（去掉 GUI 依赖后仍要 glib），
-# onnxruntime 的 OpenMP 算子需要 libgomp；tzdata 供日志/时区显示。
+# opencv-python-headless 需要 libglib2.0(去掉 GUI 依赖后仍要 glib),
+# onnxruntime 的 OpenMP 算子需要 libgomp; tzdata 供日志/时区显示.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libglib2.0-0 libgomp1 tzdata \
     && rm -rf /var/lib/apt/lists/*
 
 # ---- Python 依赖--------------------------------------------------------------
-# 先只拷依赖清单，最大化利用 Docker 层缓存：改业务代码不会重装依赖。
+# 先只拷依赖清单, 最大化利用 Docker 层缓存: 改业务代码不会重装依赖.
 COPY requirements.txt ./
 
-# 1) INSTALL_TORCH=1 时先从 PyTorch CPU 源装 torch/torchvision，
-#    之后装 requirements 时 torch 已满足版本约束会自动跳过；
-# 2) INSTALL_TORCH=0 时用与 CI 相同的方式剔除 torch 行再装其余依赖。
+# 1) INSTALL_TORCH=1 时先从 PyTorch CPU 源装 torch/torchvision,
+# 之后装 requirements 时 torch 已满足版本约束会自动跳过;
+# 2) INSTALL_TORCH=0 时用与 CI 相同的方式剔除 torch 行再装其余依赖.
 RUN if [ "${INSTALL_TORCH}" = "1" ]; then \
         uv pip install --system --index-url "${TORCH_INDEX}" torch torchvision \
         && uv pip install --system -r requirements.txt; \
@@ -64,20 +64,20 @@ RUN if [ "${INSTALL_TORCH}" = "1" ]; then \
     fi
 
 # ---- 应用代码------------------------------------------------------------------
-# 只拷运行必需的部分（tests/tools/docs 不进镜像，见 .dockerignore）；
-# samples/ 是"示例画面检测"素材目录：放进 jpg/png 即随镜像打包，
-# 目录为空时 /samples 返回空列表、检测接口 404，属预期降级
+# 只拷运行必需的部分 (tests/tools/docs 不进镜像, 见.dockerignore);
+# samples/ 是"示例画面检测"素材目录: 放进 jpg/png 即随镜像打包,
+# 目录为空时 /samples 返回空列表, 检测接口 404, 属预期降级
 COPY app ./app
 COPY samples ./samples
 
 # ---- 非 root 用户与数据目录-----------------------------------------------------
-# SQLite 两个库（业务库 + 认证库）都放 /data，挂卷即可持久化
+# SQLite 两个库 (业务库 + 认证库) 都放 /data, 挂卷即可持久化
 RUN useradd --create-home --uid 10001 huitong \
     && mkdir -p /data \
     && chown -R huitong:huitong /app /data
 USER huitong
 
-# 数据库路径与 Ecoscout 挂载点走环境变量，与 .env.example 口径一致
+# 数据库路径与 Ecoscout 挂载点走环境变量, 与.env.example 口径一致
 ENV HUITONG_DB=/data/huitong.db \
     AUTH_DB=/data/auth.db \
     ECOSCOUT_ROOT=/opt/ecoscout \
@@ -86,9 +86,9 @@ ENV HUITONG_DB=/data/huitong.db \
 EXPOSE 8020
 VOLUME ["/data"]
 
-# 存活探针：直接打应用自带的健康检查接口
+# 存活探针: 直接打应用自带的健康检查接口
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8020/api/v1/health',timeout=3)"
 
-# 容器里必须监听 0.0.0.0（不是 main() 里的 127.0.0.1），外部才能访问
+# 容器里必须监听 0.0.0.0(不是 main() 里的 127.0.0.1), 外部才能访问
 CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8020"]

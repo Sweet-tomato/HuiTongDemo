@@ -1,7 +1,7 @@
-"""目标跟踪：复用 Ecoscout 的 `app/upgrade/tracker.py`（IoU + 寿命的贪心跟踪）。
+"""目标跟踪: 复用 Ecoscout 的 `app/upgrade/tracker.py`(IoU + 寿命的贪心跟踪).
 
-作用：给同一目标分配稳定的 `track_id`，让"同一垃圾桶/同一处明火"在多帧间可关联，
-为事件去抖、持续时长、跨帧聚合提供依据（生产可平滑替换 ByteTrack）。
+作用: 给同一目标分配稳定的 `track_id`, 让"同一垃圾桶/同一处明火"在多帧间可关联,
+为事件去抖, 持续时长, 跨帧聚合提供依据 (生产可平滑替换 ByteTrack).
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from typing import Any
 from .config import settings
 from .contracts import Detection, FramePacket
 
-# 事件键 -> 稳定整数 id（Ecoscout tracker 用 class_id 做同类匹配）
+# 事件键 -> 稳定整数 id(Ecoscout tracker 用 class_id 做同类匹配)
 _CLASS_IDS: dict[str, int] = {
     "bin": 0,
     "overflow": 1,
@@ -27,7 +27,7 @@ _CLASS_IDS: dict[str, int] = {
 
 
 class _Det:
-    """Ecoscout tracker 需要的最小检测对象（class_id/class_name/confidence/bbox 像素）。"""
+    """Ecoscout tracker 需要的最小检测对象 (class_id/class_name/confidence/bbox 像素)."""
 
     __slots__ = ("class_id", "class_name", "confidence", "bbox")
 
@@ -60,8 +60,8 @@ class IoUTracker:
     def __init__(self, frame_w: int = 1280, frame_h: int = 720) -> None:
         self.frame_w = frame_w
         self.frame_h = frame_h
-        # 每站点一个 TrackEngine：各站点画面共用同一套归一化坐标（1280x720），
-        # 若全局单实例，A 站点与 B 站点同位置的同类框会被错配成同一 track_id。
+        # 每站点一个 TrackEngine: 各站点画面共用同一套归一化坐标 (1280x720),
+        # 若全局单实例, A 站点与 B 站点同位置的同类框会被错配成同一 track_id.
         self._engine_cls = _load_track_engine() if settings.tracker_enabled else None
         self._engines: dict[str, Any] = {}
         self._probe = self._engine_cls() if self._engine_cls else None
@@ -84,7 +84,7 @@ class IoUTracker:
         }
 
     def annotate(self, detections: list[Detection], frame: FramePacket) -> list[Detection]:
-        """给每条检测补 track_id（原地修改并返回）。跟踪状态按 station_id 隔离。"""
+        """给每条检测补 track_id(原地修改并返回). 跟踪状态按 station_id 隔离."""
         if not self.available or not detections:
             return detections
         try:
@@ -103,7 +103,7 @@ class IoUTracker:
                 for det in detections
             ]
             tracks = self._engine_for(frame.station_id).update(payload)
-            # zip 天然容错：track 数少于检测数时多余检测保持 track_id=None
+            # zip 天然容错: track 数少于检测数时多余检测保持 track_id=None
             for det, track in zip(detections, tracks):
                 det.track_id = int(track.track_id)
         except Exception:  # noqa: BLE001 - 跟踪失败不影响检测

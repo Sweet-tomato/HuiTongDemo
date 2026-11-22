@@ -1,4 +1,4 @@
-"""FastAPI 入口：装配五层组件、托管 Web 控制台、启动站点模拟器。"""
+"""FastAPI 入口: 装配五层组件, 托管 Web 控制台, 启动站点模拟器."""
 
 from __future__ import annotations
 
@@ -55,14 +55,14 @@ def create_app() -> FastAPI:
     app.mount("/uploads", StaticFiles(directory=settings.upload_dir), name="uploads")
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
     app.include_router(router, prefix=settings.api_prefix)
-    # fastapi-users：JWT 登录/登出（用户 CRUD 不暴露，账号由 seed/管理端创建）
+    # fastapi-users: JWT 登录/登出 (用户 CRUD 不暴露, 账号由 seed/管理端创建)
     app.include_router(
         fastapi_users.get_auth_router(auth_backend), prefix="/api/v1/auth/jwt", tags=["认证"]
     )
 
     @app.exception_handler(Exception)
     async def unhandled_error(request: Request, exc: Exception) -> JSONResponse:
-        # 异常细节只进服务端日志，不回客户端（str(exc) 可能含路径/SQL 等内部信息）
+        # 异常细节只进服务端日志, 不回客户端 (str(exc) 可能含路径/SQL 等内部信息)
         logger.exception("未处理异常：%s %s", request.method, request.url.path)
         return JSONResponse(
             status_code=500,
