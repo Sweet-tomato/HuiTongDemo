@@ -1,0 +1,608 @@
+"""SQLite 存储层：站点、帧、事件、工单、推送、调度计划。
+
+演示用单文件库 + 进程内锁，够用且零依赖；换成 Postgres 只需替换本模块的 Store。
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import uuid
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, Iterable
+
+from . import taxonomy
+from .contracts import EdgeResult, Station
+from .utils import now, ts
+
+DDL = """
+CREATE TABLE IF NOT EXISTS stations (
+    id TEXT PRIMARY KEY,
+    code TEXT, name TEXT, address TEXT,
+    lat REAL, lng REAL,
+    camera TEXT, edge_device TEXT, rtsp_url TEXT,
+    online INTEGER DEFAULT 1,
+    fill_ratio REAL DEFAULT 0.2,
+    phase TEXT DEFAULT 'day',
+    cleaner TEXT, grid_member TEXT, property_owner TEXT,
+    last_seen TEXT
+);
+
+CREATE TABLE IF NOT EXISTS fill_samples (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    station_id TEXT NOT NULL,
+    ts TEXT NOT NULL,
+    fill_ratio REAL NOT NULL,
+    source TEXT DEFAULT 'sim'
+);
+CREATE INDEX IF NOT EXISTS idx_fill_station ON fill_samples(station_id, id);
+
+CREATE TABLE IF NOT EXISTS edge_frames (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    station_id TEXT, frame_id TEXT, ts TEXT,
+    detections TEXT, event_keys TEXT,
+    infer_ms REAL, model TEXT, cached INTEGER DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_edge_station ON edge_frames(station_id, id);
+
+CREATE TABLE IF NOT EXISTS cases (
+    id TEXT PRIMARY KEY,
+    station_id TEXT, station_name TEXT,
+    event_type TEXT, level TEXT, status TEXT,
+    title TEXT, suggestion TEXT, workorder_body TEXT,
+    verdict TEXT,
+    duplicate_count INTEGER DEFAULT 0,
+    hit_frames INTEGER DEFAULT 0,
+    avg_confidence REAL DEFAULT 0,
+    role TEXT, assignee TEXT,
+    created_at TEXT, pushed_at TEXT, ack_at TEXT,
+    resolved_at TEXT, verified_at TEXT,
+    escalation_due_at TEXT, escalated INTEGER DEFAULT 0,
+    photo_before TEXT, photo_after TEXT,
+    verify TEXT, closed_reason TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_case_status ON cases(status, created_at);
+
+CREATE TABLE IF NOT EXISTS case_timeline (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id TEXT, ts TEXT, kind TEXT, message TEXT, payload TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_tl_case ON case_timeline(case_id, id);
+
+CREATE TABLE IF NOT EXISTS pushes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id TEXT, channel TEXT, role TEXT, recipient TEXT,
+    title TEXT, body TEXT, status TEXT, detail TEXT,
+    sent_at TEXT, latency_ms REAL
+);
+CREATE INDEX IF NOT EXISTS idx_push_case ON pushes(case_id, id);
+
+CREATE TABLE IF NOT EXISTS plans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT, payload TEXT
+);
+"""
+
+STATION_SEED: tuple[dict[str, Any], ...] = (    {
+        "id": "ST-A", "code": "HT-001", "name": "南门垃圾分类亭", "address": "南门入口东侧 20m",
+        "lat": 23.4121, "lng": 113.7292, "camera": "RTSP-IPC-01", "edge_device": "Jetson Nano 4GB",
+        "fill_ratio": 0.78, "phase": "day",
+        "cleaner": "保洁-张师傅", "grid_member": "网格-李社区", "property_owner": "物业-王主管",
+    },
+    {
+        "id": "ST-B", "code": "HT-002", "name": "9 栋投放点", "address": "9 栋 1 单元北侧",
+        "lat": 23.4136, "lng": 113.7318, "camera": "RTSP-IPC-02", "edge_device": "树莓派 4B",
+        "fill_ratio": 0.41, "phase": "day",
+        "cleaner": "保洁-张师傅", "grid_member": "网格-李社区", "property_owner": "物业-王主管",
+    },
+    {
+        "id": "ST-C", "code": "HT-003", "name": "中心广场收集点", "address": "广场西北角",
+        "lat": 23.4102, "lng": 113.7281, "camera": "RTSP-IPC-03", "edge_device": "旧手机(Android)",
+        "fill_ratio": 0.22, "phase": "day",
+        "cleaner": "保洁-陈阿姨", "grid_member": "网格-赵网格员", "property_owner": "物业-王主管",
+    },
+    {
+        "id": "ST-D", "code": "HT-004", "name": "西门大件垃圾点", "address": "西门岗亭旁",
+        "lat": 23.4148, "lng": 113.7262, "camera": "RTSP-IPC-04", "edge_device": "Jetson Nano 4GB",
+        "fill_ratio": 0.55, "phase": "day",
+        "cleaner": "保洁-陈阿姨", "grid_member": "网格-赵网格员", "property_owner": "物业-王主管",
+    },
+    {
+        "id": "ST-E", "code": "HT-005", "name": "幼儿园侧门点", "address": "幼儿园侧门对面",
+        "lat": 23.4091, "lng": 113.7325, "camera": "RTSP-IPC-05", "edge_device": "树莓派 4B",
+        "fill_ratio": 0.33, "phase": "day",
+        "cleaner": "保洁-张师傅", "grid_member": "网格-李社区", "property_owner": "物业-王主管",
+    },
+    {
+        "id": "ST-F", "code": "HT-006", "name": "食堂后门收集点", "address": "食堂后门垃圾房",
+        "lat": 23.4116, "lng": 113.7341, "camera": "RTSP-IPC-06", "edge_device": "旧手机(Android)",
+        "fill_ratio": 0.66, "phase": "day",
+        "cleaner": "保洁-刘师傅", "grid_member": "网格-赵网格员", "property_owner": "物业-王主管",
+    },
+    {
+        "id": "ST-G", "code": "HT-007", "name": "3 栋东侧点", "address": "3 栋东侧绿化带旁",
+        "lat": 23.4142, "lng": 113.7299, "camera": "RTSP-IPC-07", "edge_device": "树莓派 4B",
+        "fill_ratio": 0.18, "phase": "day",
+        "cleaner": "保洁-刘师傅", "grid_member": "网格-李社区", "property_owner": "物业-王主管",
+    },
+    {
+        "id": "ST-H", "code": "HT-008", "name": "篮球场投放点", "address": "篮球场东侧围栏",
+        "lat": 23.4098, "lng": 113.7352, "camera": "RTSP-IPC-08", "edge_device": "Jetson Nano 4GB",
+        "fill_ratio": 0.47, "phase": "day",
+        "cleaner": "保洁-刘师傅", "grid_member": "网格-赵网格员", "property_owner": "物业-王主管",
+    },
+)
+
+
+CASE_UPDATABLE: frozenset[str] = frozenset(
+    {
+        "station_id", "station_name", "event_type", "level", "status", "title",
+        "suggestion", "workorder_body", "verdict", "duplicate_count", "hit_frames",
+        "avg_confidence", "role", "assignee", "pushed_at", "ack_at", "resolved_at",
+        "verified_at", "escalation_due_at", "escalated", "photo_before", "photo_after",
+        "verify", "closed_reason",
+    }
+)
+
+
+class Store:
+    def __init__(self, db_path: Path) -> None:
+        self.db_path = Path(db_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        with self._lock:
+            self._conn.executescript(DDL)
+            self._migrate()
+            self._conn.commit()
+        self.seed()
+
+    # ------------------------------------------------------------------ #
+    # 基础
+    # ------------------------------------------------------------------ #
+    def _exec(self, sql: str, params: Iterable[Any] = ()) -> sqlite3.Cursor:
+        with self._lock:
+            cur = self._conn.execute(sql, tuple(params))
+            self._conn.commit()
+            return cur
+
+    def _query(self, sql: str, params: Iterable[Any] = ()) -> list[sqlite3.Row]:
+        with self._lock:
+            return self._conn.execute(sql, tuple(params)).fetchall()
+
+    def reset(self) -> None:
+        with self._lock:
+            self._conn.executescript(
+                "DELETE FROM case_timeline; DELETE FROM cases; DELETE FROM pushes;"
+                "DELETE FROM edge_frames; DELETE FROM fill_samples; DELETE FROM plans;"
+                "DELETE FROM stations;"
+            )
+            self._conn.commit()
+        self.seed()
+
+    def _migrate(self) -> None:
+        """轻量迁移：老库里补 stations.rtsp_url。"""
+        columns = {row[1] for row in self._conn.execute("PRAGMA table_info(stations)")}
+        if "rtsp_url" not in columns:
+            self._conn.execute("ALTER TABLE stations ADD COLUMN rtsp_url TEXT")
+        fill_cols = {row[1] for row in self._conn.execute("PRAGMA table_info(fill_samples)")}
+        if "source" not in fill_cols:
+            self._conn.execute("ALTER TABLE fill_samples ADD COLUMN source TEXT DEFAULT 'sim'")
+
+    def seed(self) -> None:
+        if self._query("SELECT COUNT(*) c FROM stations")[0]["c"]:
+            return
+        for item in STATION_SEED:
+            self._exec(
+                "INSERT INTO stations(id, code, name, address, lat, lng, camera, edge_device,"
+                " online, fill_ratio, phase, cleaner, grid_member, property_owner, last_seen)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    item["id"], item["code"], item["name"], item["address"], item["lat"], item["lng"],
+                    item["camera"], item["edge_device"], 1, item["fill_ratio"], item["phase"],
+                    item["cleaner"], item["grid_member"], item["property_owner"], ts(now()),
+                ),
+            )
+        for sid in ("ST-A", "ST-B", "ST-C", "ST-D", "ST-E", "ST-F", "ST-G", "ST-H"):
+            self._exec(
+                "INSERT INTO fill_samples(station_id, ts, fill_ratio) VALUES (?,?,?)",
+                (sid, ts(now() - timedelta(minutes=5)), 0.15),
+            )
+
+    # ------------------------------------------------------------------ #
+    # 站点
+    # ------------------------------------------------------------------ #
+    def list_stations(self) -> list[Station]:
+        rows = self._query("SELECT * FROM stations ORDER BY code")
+        return [self._to_station(r) for r in rows]
+
+    def get_station(self, station_id: str) -> Station | None:
+        rows = self._query("SELECT * FROM stations WHERE id=?", (station_id,))
+        return self._to_station(rows[0]) if rows else None
+
+    def get_station_by_code(self, code: str) -> Station | None:
+        rows = self._query("SELECT * FROM stations WHERE code=?", (code,))
+        return self._to_station(rows[0]) if rows else None
+
+    @staticmethod
+    def _to_station(row: sqlite3.Row) -> Station:
+        return Station(
+            id=row["id"], code=row["code"], name=row["name"], address=row["address"],
+            lat=row["lat"], lng=row["lng"], camera=row["camera"], edge_device=row["edge_device"],
+            online=bool(row["online"]), fill_ratio=row["fill_ratio"], phase=row["phase"],
+            cleaner=row["cleaner"], grid_member=row["grid_member"], property_owner=row["property_owner"],
+            rtsp_url=row["rtsp_url"] if "rtsp_url" in row.keys() else None,
+            last_seen=datetime.fromisoformat(row["last_seen"]) if row["last_seen"] else None,
+        )
+
+    def add_station(
+        self,
+        name: str,
+        address: str,
+        lat: float,
+        lng: float,
+        camera: str,
+        edge_device: str,
+        cleaner: str,
+        grid_member: str,
+        property_owner: str,
+        fill_ratio: float = 0.2,
+        rtsp_url: str | None = None,
+    ) -> Station:
+        index = len(self.list_stations()) + 1
+        code = f"HT-{index:03d}"
+        station_id = f"ST-{index:02d}"
+        while self.get_station(station_id) is not None:
+            index += 1
+            code = f"HT-{index:03d}"
+            station_id = f"ST-{index:02d}"
+        self._exec(
+            "INSERT INTO stations(id, code, name, address, lat, lng, camera, edge_device, online,"
+            " fill_ratio, phase, cleaner, grid_member, property_owner, last_seen, rtsp_url)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                station_id, code, name, address, lat, lng, camera, edge_device, 1, fill_ratio,
+                "day", cleaner, grid_member, property_owner, ts(now()), rtsp_url,
+            ),
+        )
+        self.add_fill_sample(station_id, fill_ratio)
+        created = self.get_station(station_id)
+        assert created is not None
+        return created
+
+    def update_station(self, station_id: str, **fields: Any) -> None:
+        if not fields:
+            return
+        cols = ", ".join(f"{k}=?" for k in fields)
+        self._exec(f"UPDATE stations SET {cols} WHERE id=?", (*fields.values(), station_id))
+
+    def touch_station(self, station_id: str, fill_ratio: float | None = None) -> None:
+        fields: dict[str, Any] = {"last_seen": ts(now())}
+        if fill_ratio is not None:
+            fields["fill_ratio"] = max(0.0, min(1.0, fill_ratio))
+        self.update_station(station_id, **fields)
+
+    # ------------------------------------------------------------------ #
+    # 帧与满溢时序
+    # ------------------------------------------------------------------ #
+    def add_frame(self, result: EdgeResult) -> None:
+        payload = json.dumps(
+            [
+                {"class_key": d.class_key, "confidence": d.confidence,
+                 "bbox": list(d.bbox), "model": d.model,
+                 "bin_color": d.bin_color, "bin_type": d.bin_type,
+                 "bin_type_name": d.bin_type_name}
+                for d in result.detections
+            ],
+            ensure_ascii=False,
+        )
+        self._exec(
+            "INSERT INTO edge_frames(station_id, frame_id, ts, detections, event_keys, infer_ms, model, cached)"
+            " VALUES (?,?,?,?,?,?,?,?)",
+            (
+                result.station_id, result.frame_id, ts(result.ts), payload,
+                ",".join(result.event_keys), result.infer_ms, result.model, int(result.cached),
+            ),
+        )
+
+    def add_fill_sample(
+        self, station_id: str, fill_ratio: float, at: datetime | None = None, source: str = "sim"
+    ) -> None:
+        self._exec(
+            "INSERT INTO fill_samples(station_id, ts, fill_ratio, source) VALUES (?,?,?,?)",
+            (station_id, ts(at or now()), fill_ratio, source),
+        )
+
+    def fill_samples(self, station_id: str, limit: int = 40) -> list[tuple[datetime, float]]:
+        rows = self._query(
+            "SELECT ts, fill_ratio FROM fill_samples WHERE station_id=? ORDER BY id DESC LIMIT ?",
+            (station_id, limit),
+        )
+        return [(datetime.fromisoformat(r["ts"]), float(r["fill_ratio"])) for r in reversed(rows)]
+
+    def recent_frames(self, limit: int = 30) -> list[dict[str, Any]]:
+        rows = self._query("SELECT * FROM edge_frames ORDER BY id DESC LIMIT ?", (limit,))
+        return [
+            {
+                "station_id": r["station_id"], "frame_id": r["frame_id"], "ts": r["ts"],
+                "event_keys": [k for k in (r["event_keys"] or "").split(",") if k],
+                "detections": json.loads(r["detections"] or "[]"),
+                "infer_ms": r["infer_ms"], "cached": bool(r["cached"]),
+            }
+            for r in rows
+        ]
+
+    def frames_today(self) -> int:
+        prefix = now().strftime("%Y-%m-%d")
+        return int(self._query("SELECT COUNT(*) c FROM edge_frames WHERE ts LIKE ?", (prefix + "%",))[0]["c"])
+
+    # ------------------------------------------------------------------ #
+    # 事件（规则引擎）与工单
+    # ------------------------------------------------------------------ #
+    def create_case(self, **fields: Any) -> dict[str, Any]:
+        allowed = (
+            "id", "station_id", "station_name", "event_type", "level", "status", "title",
+            "suggestion", "workorder_body", "verdict", "duplicate_count", "hit_frames",
+            "avg_confidence", "role", "assignee", "created_at", "pushed_at", "ack_at",
+            "resolved_at", "verified_at", "escalation_due_at", "escalated",
+            "photo_before", "photo_after", "verify", "closed_reason",
+        )
+        data = {k: v for k, v in fields.items() if k in allowed and v is not None}
+        data.setdefault("id", new_case_id())
+        data.setdefault("status", "new")
+        data.setdefault("created_at", ts(now()))
+        cols = ", ".join(data)
+        marks = ", ".join("?" for _ in data)
+        self._exec(f"INSERT INTO cases({cols}) VALUES ({marks})", data.values())
+        return self.get_case(data["id"]) or {}
+
+    def update_case(self, case_id: str, **fields: Any) -> None:
+        data = {k: v for k, v in fields.items() if k in CASE_UPDATABLE}
+        if not data:
+            return
+        cols = ", ".join(f"{k}=?" for k in data)
+        self._exec(f"UPDATE cases SET {cols} WHERE id=?", (*data.values(), case_id))
+
+    def get_case(self, case_id: str) -> dict[str, Any] | None:
+        rows = self._query("SELECT * FROM cases WHERE id=?", (case_id,))
+        return self._case_row(rows[0]) if rows else None
+
+    def list_cases(
+        self,
+        status: str | None = None,
+        station_id: str | None = None,
+        event_type: str | None = None,
+        role: str | None = None,
+        limit: int = 100,
+        station_ids: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if status == "open":
+            clauses.append("status IN (%s)" % ",".join("?" for _ in taxonomy.OPEN_CASE_STATUSES))
+            params.extend(taxonomy.OPEN_CASE_STATUSES)
+        elif status:
+            clauses.append("status=?")
+            params.append(status)
+        if station_id:
+            clauses.append("station_id=?")
+            params.append(station_id)
+        if station_ids is not None:
+            if not station_ids:
+                return []
+            clauses.append("station_id IN (%s)" % ",".join("?" for _ in station_ids))
+            params.extend(station_ids)
+        if event_type:
+            clauses.append("event_type=?")
+            params.append(event_type)
+        if role:
+            clauses.append("role=?")
+            params.append(role)
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        rows = self._query(
+            f"SELECT * FROM cases{where} ORDER BY created_at DESC, rowid DESC LIMIT ?",
+            (*params, limit),
+        )
+        return [self._case_row(r) for r in rows]
+
+    def open_case_for(self, station_id: str, event_type: str) -> dict[str, Any] | None:
+        rows = self._query(
+            "SELECT * FROM cases WHERE station_id=? AND event_type=? AND status IN (%s)"
+            " ORDER BY created_at DESC LIMIT 1"
+            % ",".join("?" for _ in taxonomy.OPEN_CASE_STATUSES),
+            (station_id, event_type, *taxonomy.OPEN_CASE_STATUSES),
+        )
+        return self._case_row(rows[0]) if rows else None
+
+    def recent_same_type(self, station_id: str, event_type: str, window_seconds: float) -> int:
+        since = ts(now() - timedelta(seconds=window_seconds))
+        row = self._query(
+            "SELECT COUNT(*) c FROM cases WHERE station_id=? AND event_type=? AND created_at>=?",
+            (station_id, event_type, since),
+        )[0]
+        return int(row["c"])
+
+    def pending_escalation(self) -> list[dict[str, Any]]:
+        rows = self._query(
+            "SELECT * FROM cases WHERE status IN ('pushed','acked','escalated')"
+            " AND escalation_due_at IS NOT NULL AND escalation_due_at<=? AND escalated<2"
+            " ORDER BY created_at LIMIT 20",
+            (ts(now()),),
+        )
+        return [self._case_row(r) for r in rows]
+
+    @staticmethod
+    def _case_row(row: sqlite3.Row) -> dict[str, Any]:
+        item = dict(row)
+        for key in ("verdict", "verify"):
+            if item.get(key):
+                try:
+                    item[key] = json.loads(item[key])
+                except json.JSONDecodeError:
+                    item[key] = None
+            else:
+                item[key] = None
+        item["escalated"] = int(item.get("escalated") or 0)
+        item["event_name"] = taxonomy.EVENT_SPECS.get(item["event_type"], taxonomy.spec("litter")).name
+        item["level_name"] = str(taxonomy.LEVELS.get(item["level"], {}).get("name", item["level"]))
+        item["status_name"] = taxonomy.CASE_STATUS.get(item["status"], item["status"])
+        item["role_name"] = taxonomy.ROLES.get(item.get("role") or "", {}).get("name", item.get("role") or "")
+        return item
+
+    # ------------------------------------------------------------------ #
+    # 时间线 / 推送 / 计划
+    # ------------------------------------------------------------------ #
+    def add_timeline(self, case_id: str, kind: str, message: str, payload: Any = None) -> None:
+        self._exec(
+            "INSERT INTO case_timeline(case_id, ts, kind, message, payload) VALUES (?,?,?,?,?)",
+            (case_id, ts(now()), kind, message, json.dumps(payload, ensure_ascii=False) if payload else None),
+        )
+
+    def timeline(self, case_id: str) -> list[dict[str, Any]]:
+        rows = self._query("SELECT * FROM case_timeline WHERE case_id=? ORDER BY id", (case_id,))
+        out = []
+        for r in rows:
+            item = dict(r)
+            item["payload"] = json.loads(item["payload"]) if item["payload"] else None
+            out.append(item)
+        return out
+
+    def add_push(
+        self, case_id: str, channel: str, role: str, recipient: str,
+        title: str, body: str, status: str, detail: str, latency_ms: float,
+    ) -> None:
+        self._exec(
+            "INSERT INTO pushes(case_id, channel, role, recipient, title, body, status, detail, sent_at, latency_ms)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (case_id, channel, role, recipient, title, body, status, detail, ts(now()), latency_ms),
+        )
+
+    def list_pushes(
+        self,
+        limit: int = 40,
+        case_id: str | None = None,
+        station_ids: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        if case_id:
+            rows = self._query("SELECT * FROM pushes WHERE case_id=? ORDER BY id DESC LIMIT ?", (case_id, limit))
+        elif station_ids is not None:
+            if not station_ids:
+                return []
+            marks = ",".join("?" for _ in station_ids)
+            rows = self._query(
+                "SELECT p.* FROM pushes p JOIN cases c ON c.id = p.case_id"
+                f" WHERE c.station_id IN ({marks}) ORDER BY p.id DESC LIMIT ?",
+                (*station_ids, limit),
+            )
+        else:
+            rows = self._query("SELECT * FROM pushes ORDER BY id DESC LIMIT ?", (limit,))
+        out = []
+        for r in rows:
+            item = dict(r)
+            item["role_name"] = taxonomy.ROLES.get(item["role"], {}).get("name", item["role"])
+            out.append(item)
+        return out
+
+    def add_plan(self, payload: dict[str, Any]) -> None:
+        self._exec(
+            "INSERT INTO plans(created_at, payload) VALUES (?,?)",
+            (ts(now()), json.dumps(payload, ensure_ascii=False)),
+        )
+
+    def list_plans(self, limit: int = 5) -> list[dict[str, Any]]:
+        rows = self._query("SELECT * FROM plans ORDER BY id DESC LIMIT ?", (limit,))
+        return [
+            {"id": r["id"], "created_at": r["created_at"], "payload": json.loads(r["payload"])}
+            for r in rows
+        ]
+
+    # ------------------------------------------------------------------ #
+    # 统计
+    # ------------------------------------------------------------------ #
+    def report_summary(self) -> dict[str, Any]:
+        """台账报表（对齐 Ecoscout record_service 的统计口径：24h 分布 + 按类统计）。"""
+        today = now().strftime("%Y-%m-%d")
+        hourly = [0] * 24
+        for row in self._query("SELECT created_at FROM cases WHERE created_at LIKE ?", (today + "%",)):
+            try:
+                hourly[datetime.fromisoformat(row["created_at"]).hour] += 1
+            except ValueError:
+                continue
+        class_stats = [
+            {
+                "event_type": r["event_type"],
+                "event_name": taxonomy.EVENT_SPECS.get(r["event_type"], taxonomy.spec("litter")).name,
+                "count": int(r["c"]),
+                "avg_confidence": round(float(r["conf"] or 0.0), 3),
+            }
+            for r in self._query(
+                "SELECT event_type, COUNT(*) c, AVG(avg_confidence) conf FROM cases"
+                " GROUP BY event_type ORDER BY c DESC"
+            )
+        ]
+        status_counts = {
+            r["status"]: int(r["c"]) for r in self._query("SELECT status, COUNT(*) c FROM cases GROUP BY status")
+        }
+        level_counts = {
+            r["level"]: int(r["c"]) for r in self._query("SELECT level, COUNT(*) c FROM cases GROUP BY level")
+        }
+        push_row = self._query(
+            "SELECT COUNT(*) c, AVG(latency_ms) avg_ms FROM pushes WHERE status='sent'"
+        )[0]
+        return {
+            "date": today,
+            "hourly_cases": hourly,
+            "class_stats": class_stats,
+            "status_counts": status_counts,
+            "level_counts": level_counts,
+            "total_cases": sum(status_counts.values()),
+            "today_cases": sum(hourly),
+            "push_total": int(push_row["c"] or 0),
+            "push_avg_ms": round(float(push_row["avg_ms"] or 0.0), 1),
+            "verified": status_counts.get("verified", 0),
+            "suppressed": status_counts.get("suppressed", 0),
+        }
+
+    def stats(self) -> dict[str, Any]:
+        total_cases = int(self._query("SELECT COUNT(*) c FROM cases")[0]["c"])
+        by_status = {
+            r["status"]: int(r["c"])
+            for r in self._query("SELECT status, COUNT(*) c FROM cases GROUP BY status")
+        }
+        by_type = [
+            dict(r) for r in self._query(
+                "SELECT event_type, COUNT(*) c FROM cases GROUP BY event_type ORDER BY c DESC"
+            )
+        ]
+        by_level = {
+            r["level"]: int(r["c"])
+            for r in self._query("SELECT level, COUNT(*) c FROM cases GROUP BY level")
+        }
+        push_row = self._query(
+            "SELECT COUNT(*) c, AVG(latency_ms) avg_ms, MAX(latency_ms) max_ms FROM pushes WHERE status='sent'"
+        )[0]
+        suppressed = by_status.get("suppressed", 0)
+        verified = by_status.get("verified", 0)
+        return {
+            "cases_total": total_cases,
+            "cases_by_status": by_status,
+            "cases_by_type": by_type,
+            "cases_by_level": by_level,
+            "suppressed": suppressed,
+            "verified": verified,
+            "push_total": int(push_row["c"] or 0),
+            "push_avg_ms": round(float(push_row["avg_ms"] or 0.0), 1),
+            "push_max_ms": round(float(push_row["max_ms"] or 0.0), 1),
+            "suppression_rate": round(suppressed / total_cases, 3) if total_cases else 0.0,
+            "frames_total": int(self._query("SELECT COUNT(*) c FROM edge_frames")[0]["c"]),
+            "stations_total": int(self._query("SELECT COUNT(*) c FROM stations")[0]["c"]),
+            "stations_online": int(self._query("SELECT COUNT(*) c FROM stations WHERE online=1")[0]["c"]),
+        }
+
+
+def new_case_id() -> str:
+    return "C-" + uuid.uuid4().hex[:8].upper()

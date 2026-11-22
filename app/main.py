@@ -1,0 +1,85 @@
+"""FastAPI 入口：装配五层组件、托管 Web 控制台、启动站点模拟器。"""
+
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from .api import router
+from .auth import auth_backend, fastapi_users, init_auth
+from .config import settings
+from .context import build_context
+
+BASE_DIR = Path(__file__).resolve().parent
+TEMPLATE_DIR = BASE_DIR / "templates"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    ctx = build_context()
+    app.state.ctx = ctx
+    await init_auth()
+    if settings.frame_source == "rtsp":
+        ctx.streams.start_all()
+    elif settings.sim_enabled:
+        ctx.simulator.start()
+    yield
+    ctx.streams.stop_all()
+    ctx.simulator.stop()
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(
+        title=settings.app_name,
+        version=settings.version,
+        description=(
+            "边缘感知—智能识别—研判—分级预警—闭环处置 五层架构 demo。\n\n"
+            "- 感知层：站点摄像头取帧（模拟器 / 上传画面）\n"
+            "- 边缘层：可替换的 Detector 适配器 + 断网缓存补传\n"
+            "- 智能层：事件规则引擎状态机 + VLM 二次研判\n"
+            "- 应用层：分级推送、接单、拍照回传、自动核销\n"
+            "- 调度层：满溢趋势预测（EMA+最小二乘）+ OR-Tools 清运路线优化（CVRPTW）"
+        ),
+        lifespan=lifespan,
+    )
+    settings.upload_dir.mkdir(parents=True, exist_ok=True)
+    static_dir = BASE_DIR / "static"
+    static_dir.mkdir(parents=True, exist_ok=True)
+    app.mount("/uploads", StaticFiles(directory=settings.upload_dir), name="uploads")
+    app.mount("/static", StaticFiles(directory=static_dir), name="static")
+    app.include_router(router, prefix=settings.api_prefix)
+    # fastapi-users：JWT 登录/登出（用户 CRUD 不暴露，账号由 seed/管理端创建）
+    app.include_router(
+        fastapi_users.get_auth_router(auth_backend), prefix="/api/v1/auth/jwt", tags=["认证"]
+    )
+
+    @app.exception_handler(Exception)
+    async def unhandled_error(request: Request, exc: Exception) -> JSONResponse:
+        return JSONResponse(status_code=500, content={"error": type(exc).__name__, "detail": str(exc)})
+
+    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
+    def console() -> str:
+        return (TEMPLATE_DIR / "console.html").read_text(encoding="utf-8")
+
+    @app.get("/console", response_class=HTMLResponse, include_in_schema=False)
+    def console_alt() -> str:
+        return (TEMPLATE_DIR / "console.html").read_text(encoding="utf-8")
+
+    return app
+
+
+app = create_app()
+
+
+def main() -> None:
+    import uvicorn
+
+    uvicorn.run("app.main:app", host="127.0.0.1", port=8020, reload=False)
+
+
+if __name__ == "__main__":
+    main()

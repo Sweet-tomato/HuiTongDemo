@@ -1,0 +1,36 @@
+# 慧瞳净界 demo —— 核心依赖
+# Web / 接口
+fastapi>=0.115
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9
+
+# 认证与授权（开源方案）
+fastapi-users[sqlalchemy]>=15.0
+casbin>=1.30
+aiosqlite>=0.20
+
+# 边缘检测：复用 Ecoscout 的 YOLOv8 ONNX 权重与解码代码
+onnxruntime>=1.18
+opencv-python-headless>=4.9
+
+# 桶体颜色分类：复用 Ecoscout 的 ResNet18 权重（A 方案）
+# CPU 版安装：pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+torch>=2.4
+torchvision>=0.19
+
+# 调度层：CVRPTW 路线优化
+ortools>=9.10
+
+# 定时任务：站点模拟 tick 与超时升级扫描
+apscheduler>=3.10
+
+# 多通道推送（企业微信/钉钉/邮件/短信等）
+apprise>=1.8
+
+# VLM 研判（可选，配置 LLM_* 后启用）
+openai>=1.40
+
+# 测试
+pytest>=8.0
+httpx>=0.27
+Pillow>=10.0

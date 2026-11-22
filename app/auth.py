@@ -1,0 +1,289 @@
+"""认证与授权：fastapi-users（JWT 登录/用户管理）+ Casbin（角色-资源-动作策略）。
+
+分工：
+- **fastapi-users** 管"你是谁"：用户表、密码哈希（argon2）、JWT 签发与校验、`/auth/jwt/login`。
+- **Casbin** 管"你能调哪个接口"：`app/security/model.conf` + `policy.csv`，按 角色 × 社区 × 资源 × 动作 判定。
+- **user_stations** 管"你能看哪些数据行"：SQL 里强制 `station_id IN (...)`，不靠前端传参。
+
+`AUTH_ENABLED=0`（默认）时进入开发态：所有请求按 admin 放行，方便本地演示；
+`AUTH_ENABLED=1` 时打开真实隔离，未登录 401、越权 403、跨站/跨社区数据查不到。
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from fastapi import Depends, HTTPException, Request
+from fastapi_users import BaseUserManager, FastAPIUsers, UUIDIDMixin, schemas
+from fastapi_users.authentication import AuthenticationBackend, BearerTransport, JWTStrategy
+from fastapi_users.db import SQLAlchemyBaseUserTableUUID, SQLAlchemyUserDatabase
+from fastapi_users.password import PasswordHelper
+from sqlalchemy import ForeignKey, String, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from .config import settings
+
+SECURITY_DIR = Path(__file__).resolve().parent / "security"
+MODEL_PATH = SECURITY_DIR / "model.conf"
+POLICY_PATH = SECURITY_DIR / "policy.csv"
+
+
+# --------------------------------------------------------------------------- #
+# 数据模型（独立 sqlite 文件 + aiosqlite，避免与业务库的原始 sqlite3 连接抢写锁）
+# --------------------------------------------------------------------------- #
+class Base(DeclarativeBase):
+    pass
+
+
+class User(SQLAlchemyBaseUserTableUUID, Base):
+    __tablename__ = "users"
+
+    role: Mapped[str] = mapped_column(String(20), default="cleaner")
+    community_id: Mapped[str] = mapped_column(String(20), default="C-001")
+    display_name: Mapped[str] = mapped_column(String(40), default="")
+
+
+class UserStation(Base):
+    __tablename__ = "user_stations"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    station_id: Mapped[str] = mapped_column(String(20), primary_key=True)
+
+
+_engine: Any = None
+_SessionLocal: async_sessionmaker[AsyncSession] | None = None
+_enforcer: Any = None
+_password_helper = PasswordHelper()
+
+
+def _ensure_engine() -> async_sessionmaker[AsyncSession]:
+    global _engine, _SessionLocal
+    if _SessionLocal is None:
+        settings.auth_db_path.parent.mkdir(parents=True, exist_ok=True)
+        _engine = create_async_engine(
+            f"sqlite+aiosqlite:///{settings.auth_db_path.as_posix()}",
+            future=True,
+        )
+        _SessionLocal = async_sessionmaker(_engine, expire_on_commit=False)
+    return _SessionLocal
+
+
+async def create_tables() -> None:
+    _ensure_engine()
+    assert _engine is not None
+    async with _engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+
+async def get_session():
+    session_factory = _ensure_engine()
+    async with session_factory() as session:
+        yield session
+
+
+async def get_user_db(session: AsyncSession = Depends(get_session)):
+    yield SQLAlchemyUserDatabase(session, User)
+
+
+# --------------------------------------------------------------------------- #
+# 用户管理 + JWT
+# --------------------------------------------------------------------------- #
+class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
+    reset_password_token_secret = settings.jwt_secret
+    verification_token_secret = settings.jwt_secret
+
+    async def on_after_register(self, user: User, request: Any = None) -> None:  # pragma: no cover
+        return None
+
+
+async def get_user_manager(user_db: SQLAlchemyUserDatabase = Depends(get_user_db)):
+    yield UserManager(user_db)
+
+
+class UserRead(schemas.BaseUser[uuid.UUID]):
+    role: str = "cleaner"
+    community_id: str = "C-001"
+    display_name: str = ""
+
+
+class UserUpdate(schemas.BaseUserUpdate):
+    role: str | None = None
+    display_name: str | None = None
+
+
+UserPublic = UserRead
+
+bearer_transport = BearerTransport(tokenUrl="/api/v1/auth/jwt/login")
+
+
+def get_jwt_strategy() -> JWTStrategy:
+    return JWTStrategy(secret=settings.jwt_secret, lifetime_seconds=settings.jwt_lifetime_seconds)
+
+
+auth_backend = AuthenticationBackend(
+    name="jwt",
+    transport=bearer_transport,
+    get_strategy=get_jwt_strategy,
+)
+
+fastapi_users = FastAPIUsers[User, uuid.UUID](get_user_manager, [auth_backend])
+current_user_optional = fastapi_users.current_user(optional=True, active=True)
+
+
+# --------------------------------------------------------------------------- #
+# Casbin
+# --------------------------------------------------------------------------- #
+def get_enforcer() -> Any:
+    global _enforcer
+    if _enforcer is None:
+        import casbin
+
+        _enforcer = casbin.Enforcer(str(MODEL_PATH), str(POLICY_PATH))
+    return _enforcer
+
+
+def reload_policy() -> None:
+    global _enforcer
+    _enforcer = None
+    get_enforcer()
+
+
+# --------------------------------------------------------------------------- #
+# 当前操作者与数据范围
+# --------------------------------------------------------------------------- #
+@dataclass(slots=True)
+class Actor:
+    id: str
+    name: str
+    role: str
+    community_id: str
+    station_ids: list[str]
+    is_dev: bool = False
+
+
+def _dev_actor(request: Request | None = None) -> Actor:
+    stations: list[str] = []
+    if request is not None:
+        ctx = getattr(request.app.state, "ctx", None)
+        if ctx is not None:
+            stations = [s.id for s in ctx.store.list_stations()]
+    return Actor(id="dev", name="开发态", role="admin", community_id="C-001", station_ids=stations, is_dev=True)
+
+
+async def _stations_of(user: User, request: Request) -> list[str]:
+    """管理员 = 本社区全部站点；其他人 = user_stations 绑定的站点（且必须在社区内）。"""
+    ctx = getattr(request.app.state, "ctx", None)
+    community_stations: list[str] = [s.id for s in ctx.store.list_stations()] if ctx is not None else []
+    if user.role == "admin":
+        return community_stations
+    session_factory = _ensure_engine()
+    async with session_factory() as session:
+        rows = await session.execute(
+            select(UserStation.station_id).where(UserStation.user_id == user.id)
+        )
+    bound = [row[0] for row in rows]
+    allowed = set(bound if user.community_id == "C-001" else [])
+    return [sid for sid in community_stations if sid in allowed]
+
+
+async def _actor_of(user: User, request: Request) -> Actor:
+    return Actor(
+        id=str(user.id),
+        name=user.display_name or user.email,
+        role=user.role,
+        community_id=user.community_id,
+        station_ids=await _stations_of(user, request),
+    )
+
+
+def require_permission(obj: str, act: str):
+    """路由依赖：未登录 401 / 越权 403，并返回带数据范围的操作者。
+
+    鉴权交给 fastapi-users 的 `current_user` 依赖（JWT 解析、过期、禁用用户都由它处理），
+    这里只做 Casbin 过滤与数据范围装载。
+    """
+
+    async def dependency(request: Request, user: User | None = Depends(current_user_optional)) -> Actor:
+        if not settings.auth_enabled:
+            return _dev_actor(request)
+        if user is None:
+            raise HTTPException(status_code=401, detail="未登录或登录态已失效")
+        actor = await _actor_of(user, request)
+        if not get_enforcer().enforce(actor.role, actor.community_id, obj, act):
+            raise HTTPException(
+                status_code=403,
+                detail=f"当前角色 {actor.role} 无权访问 {obj}:{act}",
+            )
+        return actor
+
+    return dependency
+
+
+def station_in_scope(actor: Actor, station_id: str) -> bool:
+    return station_id in actor.station_ids
+
+
+def require_station(actor: Actor, station_id: str) -> None:
+    if not station_in_scope(actor, station_id):
+        raise HTTPException(status_code=404, detail="站点不存在或无权限")
+
+
+# --------------------------------------------------------------------------- #
+# 初始化与种子账号
+# --------------------------------------------------------------------------- #
+SEED_USERS: tuple[dict[str, Any], ...] = (
+    {
+        "email": "admin@demo.local", "password": "Admin@12345", "role": "admin",
+        "display_name": "管理员", "stations": [], "superuser": True,
+    },
+    {
+        "email": "property@demo.local", "password": "Property@123", "role": "property",
+        "display_name": "物业-王主管", "stations": [], "superuser": False,
+    },
+    {
+        "email": "cleaner@demo.local", "password": "Cleaner@123", "role": "cleaner",
+        "display_name": "保洁-张师傅", "stations": ["ST-A", "ST-B"], "superuser": False,
+    },
+    {
+        "email": "grid@demo.local", "password": "Grid@123", "role": "grid",
+        "display_name": "网格-李社区", "stations": ["ST-C", "ST-D"], "superuser": False,
+    },
+    {
+        "email": "other-community@demo.local", "password": "Other@123", "role": "property",
+        "display_name": "B 社区物业", "stations": [], "superuser": False, "community": "C-002",
+    },
+)
+
+
+async def seed_users() -> None:
+    session_factory = _ensure_engine()
+    async with session_factory() as session:
+        existing = {row[0] for row in await session.execute(select(User.email))}
+        for spec in SEED_USERS:
+            if spec["email"] in existing:
+                continue
+            user = User(
+                email=spec["email"],
+                hashed_password=_password_helper.hash(spec["password"]),
+                is_active=True,
+                is_verified=True,
+                is_superuser=bool(spec.get("superuser")),
+                role=spec["role"],
+                community_id=spec.get("community", "C-001"),
+                display_name=spec["display_name"],
+            )
+            session.add(user)
+            await session.flush()
+            for station_id in spec["stations"]:
+                session.add(UserStation(user_id=user.id, station_id=station_id))
+        await session.commit()
+
+
+async def init_auth() -> None:
+    await create_tables()
+    get_enforcer()
+    await seed_users()

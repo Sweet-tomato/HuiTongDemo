@@ -1,0 +1,56 @@
+"""小工具：时间、ID、安全文本、几何。"""
+
+from __future__ import annotations
+
+import random
+import uuid
+from datetime import datetime
+
+
+def now() -> datetime:
+    return datetime.now()
+
+
+def ts(value: datetime | None = None) -> str:
+    return (value or now()).isoformat(timespec="milliseconds")
+
+
+def parse_ts(value: str | None) -> datetime | None:
+    return datetime.fromisoformat(value) if value else None
+
+
+def new_frame_id() -> str:
+    return "F" + uuid.uuid4().hex[:10]
+
+
+def clamp(value: float, low: float = 0.0, high: float = 1.0) -> float:
+    return max(low, min(high, value))
+
+
+def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    """两经纬度间的球面距离（km），用于清运路线估算。"""
+    from math import asin, cos, radians, sin, sqrt
+
+    r = 6371.0
+    dlat = radians(lat2 - lat1)
+    dlng = radians(lng2 - lng1)
+    a = sin(dlat / 2) ** 2 + cos(radians(lat1)) * cos(radians(lat2)) * sin(dlng / 2) ** 2
+    return 2 * r * asin(sqrt(a))
+
+
+def p95(values: list[float]) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    idx = min(len(ordered) - 1, int(round(0.95 * (len(ordered) - 1))))
+    return round(ordered[idx], 1)
+
+
+def rng(seed: str) -> random.Random:
+    """按站点 id 生成稳定随机源，让同一站点的模拟结果可复现。"""
+    return random.Random(f"huitong::{seed}")
+
+
+def as_dict(obj: object) -> dict:
+    """把 slots dataclass 转成 dict（slots 实例没有 __dict__）。"""
+    return {slot: getattr(obj, slot) for slot in getattr(type(obj), "__slots__", ())}

@@ -1,0 +1,588 @@
+"""HTTP 接口层：按“感知 / 边缘 / 智能 / 应用 / 调度”分组暴露 REST API。"""
+
+from __future__ import annotations
+
+import base64
+from collections import Counter
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse
+
+from . import taxonomy
+from .config import settings
+from .pipeline import taxonomy_payload
+from .schemas import (
+    AckRequest,
+    CaseDetailOut,
+    CaseOut,
+    EscalateRequest,
+    FrameIngestRequest,
+    HandleRequest,
+    ScenarioOut,
+    StationCreate,
+    StationOut,
+)
+from .auth import Actor, require_permission, require_station
+from .contracts import FramePacket
+from .utils import new_frame_id, now, ts
+
+router = APIRouter()
+
+
+def ctx_of(request: Request):
+    return request.app.state.ctx
+
+
+def _require_case_in_scope(request: Request, case_id: str, actor: Actor) -> dict:
+    """越权时按 404 处理，避免探测其他站点的工单是否存在。"""
+    case = ctx_of(request).store.get_case(case_id)
+    if case is None or case["station_id"] not in actor.station_ids:
+        raise HTTPException(status_code=404, detail="工单不存在或无权限")
+    return case
+
+
+# --------------------------------------------------------------------------- #
+# 元信息 / 健康检查
+# --------------------------------------------------------------------------- #
+@router.get("/health", tags=["系统"])
+def health(request: Request) -> dict[str, object]:
+    ctx = ctx_of(request)
+    return {
+        "status": "ok",
+        "app": settings.app_name,
+        "version": settings.version,
+        "stations": len(ctx.store.list_stations()),
+        "sim_enabled": settings.sim_enabled,
+        "reviewer": getattr(ctx.pipeline.reviewer, "name", "?"),
+        "db": str(settings.db_path),
+    }
+
+
+@router.get("/auth/config", tags=["系统"])
+def auth_config() -> dict:
+    """前端启动时探测是否需要登录，以及可用的演示账号（仅邮箱）。"""
+    return {
+        "auth_enabled": settings.auth_enabled,
+        "roles": {key: value["name"] for key, value in taxonomy.ROLES.items()},
+        "demo_accounts": [
+            {"email": "admin@demo.local", "role": "admin", "stations": "全部"},
+            {"email": "property@demo.local", "role": "property", "stations": "全部"},
+            {"email": "cleaner@demo.local", "role": "cleaner", "stations": "ST-A / ST-B"},
+            {"email": "grid@demo.local", "role": "grid", "stations": "ST-C / ST-D"},
+        ] if settings.auth_enabled else [],
+    }
+
+
+@router.get("/auth/me", tags=["系统"])
+def auth_me(actor: Actor = Depends(require_permission("/cases", "read"))) -> dict:
+    """当前登录者：角色、社区、可见站点范围（控制台用它显示"我是谁"）。"""
+    return {
+        "id": actor.id,
+        "name": actor.name,
+        "role": actor.role,
+        "role_name": taxonomy.ROLES.get(actor.role, {}).get("name", actor.role),
+        "community_id": actor.community_id,
+        "station_ids": actor.station_ids,
+        "is_dev": actor.is_dev,
+    }
+
+
+@router.get("/meta", tags=["系统"])
+def meta() -> dict[str, object]:
+    return {
+        "app": settings.app_name,
+        "version": settings.version,
+        "taxonomy": taxonomy_payload(),
+        "sla_targets": {
+            "满溢识别准确率": ">=90%",
+            "落地垃圾识别准确率": ">=85%",
+            "混投行为识别准确率": ">=80%",
+            "边缘单路推理帧率": f">={settings.infer_fps_target:.0f} FPS",
+            "端侧事件响应时延": "<=3 秒",
+            "烟火告警推送时延": "<=5 秒",
+            "二次研判后误报率": "<=10%",
+            "单站点硬件成本": "<=1500 元",
+            "并发接入站点": ">=8 个",
+        },
+        "demo_config": {
+            "escalation_seconds": settings.escalation_seconds,
+            "aggregate_window_seconds": settings.aggregate_window_seconds,
+            "sim_tick_seconds": settings.sim_tick_seconds,
+            "confirm_frames": settings.edge_confirm_frames,
+        },
+        "doc_note": "演示环境把文档中的 30 分钟升级阈值压缩为 ESCALATION_SECONDS 秒，便于现场观察。",
+    }
+
+
+# --------------------------------------------------------------------------- #
+# 感知层 + 边缘层
+# --------------------------------------------------------------------------- #
+@router.get("/stations", response_model=list[StationOut], tags=["感知层"])
+def list_stations(request: Request, actor: Actor = Depends(require_permission("/stations", "read"))) -> list[dict]:
+    data = ctx_of(request).pipeline.overview()["stations"]
+    return [s for s in data if s["id"] in actor.station_ids]
+    return ctx_of(request).pipeline.overview()["stations"]
+
+
+@router.post("/stations", response_model=StationOut, tags=["感知层"])
+def create_station(request: Request, payload: StationCreate, actor: Actor = Depends(require_permission("/stations", "write"))) -> dict:
+    ctx = ctx_of(request)
+    station = ctx.store.add_station(
+        name=payload.name,
+        address=payload.address,
+        lat=payload.lat,
+        lng=payload.lng,
+        camera=payload.camera,
+        edge_device=payload.edge_device,
+        cleaner=payload.cleaner,
+        grid_member=payload.grid_member,
+        property_owner=payload.property_owner,
+        fill_ratio=payload.fill_ratio,
+    )
+    return next(s for s in ctx.pipeline.overview()["stations"] if s["id"] == station.id)
+
+
+@router.get("/detector", tags=["边缘层"])
+def detector_info(request: Request) -> dict:
+    ctx = ctx_of(request)
+    describe = getattr(ctx.pipeline.detector, "describe", None)
+    return describe() if describe else {"engine": getattr(ctx.pipeline.detector, "name", "?")}
+
+
+@router.get("/samples", tags=["边缘层"])
+def list_samples() -> dict:
+    folder = settings.samples_dir
+    items = []
+    if folder.exists():
+        for path in sorted(folder.glob("*")):
+            if path.suffix.lower() in {".jpg", ".jpeg", ".png"}:
+                items.append({"name": path.name, "size": path.stat().st_size})
+    return {"samples": items}
+
+
+@router.get("/samples/{name}", tags=["边缘层"])
+def get_sample(name: str) -> FileResponse:
+    path = settings.samples_dir / Path(name).name
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="示例画面不存在")
+    return FileResponse(path)
+
+
+@router.post("/stations/{station_id}/samples/{name}", tags=["边缘层"])
+def detect_sample(request: Request, station_id: str, name: str, actor: Actor = Depends(require_permission("/detect", "write"))) -> dict:
+    require_station(actor, station_id)
+    """用示例画面跑一次真实 ONNX 推理（控制台“示例画面检测”按钮）。"""
+    ctx = ctx_of(request)
+    path = settings.samples_dir / Path(name).name
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="示例画面不存在")
+    image_b64 = "data:image/jpeg;base64," + base64.b64encode(path.read_bytes()).decode()
+    frame = FramePacket(
+        station_id=station_id,
+        ts=now(),
+        frame_id=new_frame_id(),
+        source="upload",
+        image_b64=image_b64,
+    )
+    try:
+        result = ctx.pipeline.ingest_frame(frame)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    result["sample"] = path.name
+    result["image_received"] = True
+    return result
+
+
+@router.post("/stations/{station_id}/frames", tags=["感知层"])
+async def ingest_frame(
+    request: Request,
+    station_id: str,
+    file: UploadFile | None = File(None),
+    forced_events: str = Form(""),
+    fill_ratio: float | None = Form(None),
+    phase: str | None = Form(None),
+) -> dict:
+    ctx = ctx_of(request)
+    keys = tuple(k.strip() for k in forced_events.split(",") if k.strip())
+    image_b64 = None
+    if file is not None:
+        raw = await file.read()
+        if raw:
+            image_b64 = "data:image/jpeg;base64," + base64.b64encode(raw).decode()
+    frame = FramePacket(
+        station_id=station_id,
+        ts=now(),
+        frame_id=new_frame_id(),
+        fill_ratio=fill_ratio,
+        phase=phase or "day",
+        source="upload",
+        image_b64=image_b64,
+        forced_events=keys,
+    )
+    try:
+        result = ctx.pipeline.ingest_frame(frame)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    result["image_received"] = bool(image_b64)
+    result["note"] = (
+        "已接收画面；边缘检测由可替换的 Detector 实现，demo 用站点负荷驱动的数字孪生检测器"
+        if image_b64
+        else result.get("note", "无画面，按站点实时状态推理")
+    )
+    return result
+
+
+@router.post("/detections", tags=["边缘层"])
+def detect_json(request: Request, payload: FrameIngestRequest, actor: Actor = Depends(require_permission("/detect", "write"))) -> dict:
+    require_station(actor, payload.station_id)
+    ctx = ctx_of(request)
+    frame = FramePacket(
+        station_id=payload.station_id,
+        ts=now(),
+        frame_id=new_frame_id(),
+        fill_ratio=payload.fill_ratio,
+        phase=payload.phase or "day",
+        source="upload",
+        image_b64=payload.image_base64,
+        forced_events=tuple(payload.forced_events),
+        meta={"forced_conf": payload.forced_confidence or 0.86},
+    )
+    try:
+        return ctx.pipeline.ingest_frame(frame)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/edge/status", tags=["边缘层"])
+def edge_status(request: Request) -> dict:
+    ctx = ctx_of(request)
+    stations = ctx.store.list_stations()
+    status = ctx.pipeline.edge.status([s.id for s in stations])
+    return {
+        "target_fps": settings.infer_fps_target,
+        "stations": [
+            {"station_id": s.id, "station_name": s.name, **status[s.id]} for s in stations
+        ],
+        "backlog_total": sum(v["backlog"] for v in status.values()),
+    }
+
+
+@router.post("/stations/{station_id}/edge/{action}", tags=["边缘层"])
+def edge_link(request: Request, station_id: str, action: str, actor: Actor = Depends(require_permission("/detect", "write"))) -> dict:
+    require_station(actor, station_id)
+    ctx = ctx_of(request)
+    if action not in ("offline", "online", "flush"):
+        raise HTTPException(status_code=400, detail="action 只支持 offline/online/flush")
+    if action == "flush":
+        return ctx.pipeline.flush_station(station_id)
+    return ctx.pipeline.set_edge_online(station_id, action == "online")
+
+
+@router.get("/frames", tags=["边缘层"])
+def recent_frames(request: Request, limit: int = Query(20, ge=1, le=100), actor: Actor = Depends(require_permission("/stations", "read"))) -> dict:
+    return {"frames": ctx_of(request).store.recent_frames(limit)}
+
+
+@router.get("/events", tags=["智能层"])
+def events(request: Request, actor: Actor = Depends(require_permission("/cases", "read"))) -> dict:
+    ctx = ctx_of(request)
+    return {"active": ctx.pipeline.engine.snapshot(), "recent": ctx.store.recent_frames(15)}
+
+
+# --------------------------------------------------------------------------- #
+# 智能层 + 应用层：工单
+# --------------------------------------------------------------------------- #
+@router.get("/streams", tags=["感知层"])
+def stream_status(
+    request: Request,
+    actor: Actor = Depends(require_permission("/stations", "read")),
+) -> dict:
+    """各站点实时拉流状态：state / frames / reader_fps / reconnects / last_error。"""
+    data = ctx_of(request).streams.status()
+    data["stations"] = [s for s in data["stations"] if s["station_id"] in actor.station_ids]
+    return data
+
+
+@router.post("/stations/{station_id}/stream/{action}", tags=["感知层"])
+def stream_control(
+    request: Request,
+    station_id: str,
+    action: str,
+    url: str | None = Query(None, description="临时指定流地址（rtsp://... 或本地视频文件路径）"),
+    actor: Actor = Depends(require_permission("/detect", "write")),
+) -> dict:
+    """启动/停止某个站点的实时拉流；未配置 rtsp_url 时可用 url 参数临时指定。"""
+    require_station(actor, station_id)
+    ctx = ctx_of(request)
+    if action == "start":
+        try:
+            return ctx.streams.start(station_id, url=url)
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if action == "stop":
+        return ctx.streams.stop(station_id)
+    raise HTTPException(status_code=400, detail="action 只支持 start/stop")
+
+
+@router.get("/cases", tags=["应用层"])
+def list_cases(
+    request: Request,
+    status: str | None = Query(None, description="new/pushed/acked/verified/rejected/suppressed/open"),
+    station_id: str | None = None,
+    event_type: str | None = None,
+    role: str | None = None,
+    limit: int = Query(50, ge=1, le=200),
+    actor: Actor = Depends(require_permission("/cases", "read")),
+) -> dict:
+    ctx = ctx_of(request)
+    # 非管理员只能看"派给自己角色"的工单；数据行范围由 station_ids 强制收窄
+    scoped_role = role
+    if not actor.is_dev and actor.role in ("cleaner", "grid"):
+        scoped_role = actor.role
+    rows = ctx.store.list_cases(
+        status=None if status in (None, "", "all") else status,
+        station_id=station_id,
+        event_type=event_type,
+        role=scoped_role,
+        limit=limit,
+        station_ids=actor.station_ids,
+    )
+    return {"total": len(rows), "cases": rows}
+
+
+@router.get("/cases/{case_id}", response_model=CaseDetailOut, tags=["应用层"])
+def case_detail(request: Request, case_id: str, actor: Actor = Depends(require_permission("/cases", "read"))) -> dict:
+    _require_case_in_scope(request, case_id, actor)
+    ctx = ctx_of(request)
+    case = ctx.store.get_case(case_id)
+    if case is None:
+        raise HTTPException(status_code=404, detail="工单不存在")
+    case["timeline"] = ctx.store.timeline(case_id)
+    case["pushes"] = ctx.store.list_pushes(case_id=case_id, limit=30)
+    return case
+
+
+@router.post("/cases/{case_id}/ack", response_model=CaseOut, tags=["应用层"])
+def ack_case(request: Request, case_id: str, payload: AckRequest | None = None, actor: Actor = Depends(require_permission("/cases", "write"))) -> dict:
+    _require_case_in_scope(request, case_id, actor)
+    ctx = ctx_of(request)
+    try:
+        return ctx.pipeline.ack_case(case_id, (payload.operator if payload else None))
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/cases/{case_id}/handle", tags=["应用层"])
+def handle_case(request: Request, case_id: str, payload: HandleRequest, actor: Actor = Depends(require_permission("/cases", "write"))) -> dict:
+    _require_case_in_scope(request, case_id, actor)
+    ctx = ctx_of(request)
+    if not payload.photo_base64:
+        raise HTTPException(status_code=400, detail="处置回传必须携带现场照片（photo_base64）")
+    if len(payload.photo_base64) > 8_000_000:
+        raise HTTPException(status_code=413, detail="照片过大，请压缩后重传")
+    try:
+        return ctx.pipeline.handle_case(
+            case_id,
+            photo_b64=payload.photo_base64,
+            note=payload.note,
+            operator=payload.operator,
+            simulate_unresolved=payload.simulate_unresolved,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/cases/{case_id}/escalate", response_model=CaseOut, tags=["应用层"])
+def escalate_case(request: Request, case_id: str, payload: EscalateRequest | None = None, actor: Actor = Depends(require_permission("/cases", "write"))) -> dict:
+    _require_case_in_scope(request, case_id, actor)
+    ctx = ctx_of(request)
+    try:
+        return ctx.pipeline.manual_escalate(case_id, payload.reason if payload else "人工升级")
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/tasks", tags=["应用层（小程序）"])
+def role_tasks(request: Request, role: str = Query("cleaner"), actor: Actor = Depends(require_permission("/cases", "read"))) -> dict:
+    if role not in taxonomy.ROLES:
+        raise HTTPException(status_code=400, detail=f"未知角色 {role}，可选 {sorted(taxonomy.ROLES)}")
+    # 保洁员/网格员只能看自己的待办；管理员与物业可指定角色
+    if not actor.is_dev and actor.role in ("cleaner", "grid"):
+        role = actor.role
+    ctx = ctx_of(request)
+    rows = ctx.store.list_cases(
+        status="open", role=role, limit=50, station_ids=actor.station_ids
+    )
+    return {
+        "role": role,
+        "role_name": taxonomy.ROLES[role]["name"],
+        "count": len(rows),
+        "tasks": rows,
+    }
+
+
+@router.get("/pushes", tags=["应用层"])
+def pushes(request: Request, limit: int = Query(50, ge=1, le=200), case_id: str | None = None, actor: Actor = Depends(require_permission("/cases", "read"))) -> dict:
+    if case_id:
+        _require_case_in_scope(request, case_id, actor)
+    return {
+        "pushes": ctx_of(request).store.list_pushes(
+            limit=limit, case_id=case_id, station_ids=None if case_id else actor.station_ids
+        )
+    }
+
+
+# --------------------------------------------------------------------------- #
+# 调度层
+# --------------------------------------------------------------------------- #
+@router.get("/dispatch/predictions", tags=["调度层"])
+def predictions(request: Request, actor: Actor = Depends(require_permission("/dispatch", "read"))) -> dict:
+    ctx = ctx_of(request)
+    return {
+        "threshold": settings.fill_forecast_threshold,
+        "method": "EMA(alpha=%.2f) + 最小二乘斜率" % settings.forecast_ema_alpha,
+        "predictions": ctx.pipeline.predictions(),
+    }
+
+
+@router.post("/dispatch/plan", tags=["调度层"])
+def build_plan(request: Request, actor: Actor = Depends(require_permission("/dispatch", "write"))) -> dict:
+    return ctx_of(request).pipeline.build_plan()
+
+
+@router.get("/dispatch/plans", tags=["调度层"])
+def list_plans(request: Request, limit: int = Query(5, ge=1, le=20), actor: Actor = Depends(require_permission("/dispatch", "read"))) -> dict:
+    return {"plans": ctx_of(request).store.list_plans(limit)}
+
+
+@router.get("/dispatch/series", tags=["调度层"])
+def fill_series(request: Request, limit: int = Query(40, ge=5, le=200), actor: Actor = Depends(require_permission("/dispatch", "read"))) -> dict:
+    """各站点最近 N 个负荷率采样，用于控制台画趋势图。"""
+    ctx = ctx_of(request)
+    series = []
+    for station in ctx.store.list_stations():
+        samples = ctx.store.fill_samples(station.id, limit=limit)
+        series.append(
+            {
+                "station_id": station.id,
+                "station_name": station.name,
+                "samples": [
+                    {"t": t.strftime("%H:%M:%S"), "v": round(v, 3)} for t, v in samples
+                ],
+            }
+        )
+    return {"series": series}
+
+
+# --------------------------------------------------------------------------- #
+# 总览 / 指标 / 演示
+# --------------------------------------------------------------------------- #
+@router.get("/reviewer", tags=["智能层"])
+def reviewer_info(request: Request) -> dict:
+    """当前研判 / 核销 / 跟踪 / 冷却策略自述（判断用的是真模型还是规则兜底）。"""
+    ctx = ctx_of(request)
+    pipeline = ctx.pipeline
+    return {
+        "reviewer": (
+            pipeline.reviewer.describe()
+            if hasattr(pipeline.reviewer, "describe")
+            else {"engine": getattr(pipeline.reviewer, "name", "?")}
+        ),
+        "verifier": (
+            pipeline.verifier.describe()
+            if hasattr(pipeline.verifier, "describe")
+            else {"engine": getattr(pipeline.verifier, "name", "?")}
+        ),
+        "tracker": pipeline.tracker.describe(),
+        "cooldown": pipeline.engine.cooldown.describe(),
+    }
+
+
+@router.get("/reports/summary", tags=["应用层"])
+def report_summary(request: Request, actor: Actor = Depends(require_permission("/dashboard", "read"))) -> dict:
+    """台账报表：24 小时分布、按事件类型统计、状态/等级分布、推送与核销。"""
+    return ctx_of(request).store.report_summary()
+
+
+@router.get("/reports/digest", tags=["应用层"])
+def report_digest(request: Request, actor: Actor = Depends(require_permission("/dashboard", "read"))) -> dict:
+    """当日 VLM 运营总结：一段人话总结 + 主要问题 + 处置建议（无 LLM 时走规则化总结）。"""
+    ctx = ctx_of(request)
+    summary = ctx.store.report_summary()
+    cases = ctx.store.list_cases(limit=200)
+    station_counter = Counter(case["station_name"] for case in cases)
+    payload = {
+        "date": summary.get("date"),
+        "total_cases": summary.get("total_cases"),
+        "level_counts": summary.get("level_counts"),
+        "status_counts": summary.get("status_counts"),
+        "class_stats": summary.get("class_stats"),
+        "suppressed": summary.get("suppressed"),
+        "rejected": (summary.get("status_counts") or {}).get("rejected", 0),
+        "station_stats": [
+            {"station_name": name, "count": count} for name, count in station_counter.most_common(5)
+        ],
+        "sample_cases": [
+            {
+                "id": case["id"],
+                "station_name": case["station_name"],
+                "event_name": case["event_name"],
+                "level": case["level"],
+                "status": case["status"],
+                "summary": (case.get("verdict") or {}).get("summary") if isinstance(case.get("verdict"), dict) else None,
+            }
+            for case in cases[:5]
+        ],
+    }
+    digest = ctx.pipeline.digest.build(payload)
+    return {
+        "date": payload["date"],
+        "generated_at": ts(now()),
+        **digest,
+        "totals": {
+            "total_cases": payload["total_cases"],
+            "level_counts": payload["level_counts"],
+            "status_counts": payload["status_counts"],
+        },
+    }
+
+
+@router.get("/overview", tags=["总览"])
+def overview(request: Request, actor: Actor = Depends(require_permission("/dashboard", "read"))) -> dict:
+    return ctx_of(request).pipeline.overview()
+
+
+@router.get("/metrics", tags=["总览"])
+def metrics(request: Request, actor: Actor = Depends(require_permission("/dashboard", "read"))) -> dict:
+    return ctx_of(request).pipeline.metrics()
+
+
+@router.post("/demo/scenario/{name}", response_model=ScenarioOut, tags=["演示"])
+def run_scenario(request: Request, name: str, actor: Actor = Depends(require_permission("/demo", "write"))) -> dict:
+    ctx = ctx_of(request)
+    try:
+        return ctx.simulator.scenario(name)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/demo/tick", tags=["演示"])
+def manual_tick(request: Request, ticks: int = Query(1, ge=1, le=20), actor: Actor = Depends(require_permission("/demo", "write"))) -> dict:
+    ctx = ctx_of(request)
+    results = ctx.simulator.tick(ticks)
+    opened = [
+        c for r in results for c in r.get("cases") or [] if c.get("action") in ("pushed", "suppressed")
+    ]
+    return {"ticks": ticks, "frames": len(results), "cases": opened}
+
+
+@router.post("/demo/reset", tags=["演示"])
+def reset_demo(request: Request, actor: Actor = Depends(require_permission("/demo", "write"))) -> dict:
+    ctx = ctx_of(request)
+    ctx.streams.stop_all()
+    return ctx.simulator.reset()
