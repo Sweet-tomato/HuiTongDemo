@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import base64
+import re
 from collections import Counter
+from datetime import datetime
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
@@ -20,6 +22,7 @@ from .schemas import (
     EscalateRequest,
     FrameIngestRequest,
     HandleRequest,
+    PushAckRequest,
     ScenarioOut,
     StationCreate,
     StationOut,
@@ -59,6 +62,34 @@ def _require_case_in_scope(request: Request, case_id: str, actor: Actor) -> dict
     if case is None or case["station_id"] not in actor.station_ids:
         raise HTTPException(status_code=404, detail="工单不存在或无权限")
     return case
+
+
+def _audit(request: Request, actor: Actor, action: str, target_type: str, target_id: str,
+           station_id: str | None = None, detail: str = "") -> None:
+    """操作审计埋点: 只在 mutating 接口成功路径上调用, 失败/越权不落审计."""
+    ctx_of(request).store.add_audit(
+        actor.id, actor.name, actor.role, action, target_type, target_id, station_id, detail
+    )
+
+
+# 处置照片直传的白名单与路径规则: 只允许图片扩展名, URL 必须落在本工单自己的目录里
+_PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+_PHOTO_NAME = re.compile(r"[A-Za-z0-9._-]+")
+
+
+def _case_photo_path(case_id: str, url: str) -> Path | None:
+    """/uploads/cases/{id}/{name} 反解为磁盘路径; 任何越界形态都返回 None."""
+    prefix = f"/uploads/cases/{case_id}/"
+    if not url.startswith(prefix):
+        return None
+    name = url[len(prefix):]
+    if "/" in name or ".." in name or not _PHOTO_NAME.fullmatch(name):
+        return None
+    path = (settings.upload_dir / "cases" / case_id / name).resolve()
+    base = (settings.upload_dir / "cases" / case_id).resolve()
+    if path.parent != base or not path.is_file():
+        return None
+    return path
 
 
 # --------------------------------------------------------------------------- #
@@ -136,7 +167,7 @@ async def create_user(request: Request, payload: UserCreateRequest, actor: Actor
     if bad:
         raise HTTPException(status_code=400, detail=f"未知站点：{bad}")
     try:
-        return await create_community_user(
+        created = await create_community_user(
             email=payload.email,
             password=payload.password,
             role=payload.role,
@@ -146,6 +177,8 @@ async def create_user(request: Request, payload: UserCreateRequest, actor: Actor
         )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
+    _audit(request, actor, "user.create", "user", created["id"], None, f"{payload.email}/{payload.role}")
+    return created
 
 
 @router.patch("/users/{user_id}", response_model=UserOut, tags=["系统"])
@@ -168,6 +201,8 @@ async def update_user(request: Request, user_id: str, payload: UserUpdateRequest
     )
     if user is None:
         raise HTTPException(status_code=404, detail="用户不存在或无权限")
+    changed = ",".join(sorted(k for k, v in payload.model_dump(exclude_unset=True).items() if v is not None))
+    _audit(request, actor, "user.update", "user", user_id, None, changed)
     return user
 
 
@@ -223,6 +258,7 @@ def create_station(request: Request, payload: StationCreate, actor: Actor = Depe
         property_owner=payload.property_owner,
         fill_ratio=payload.fill_ratio,
     )
+    _audit(request, actor, "station.create", "station", station.id, station.id, station.name)
     return next(s for s in ctx.pipeline.stations_payload() if s["id"] == station.id)
 
 
@@ -253,6 +289,7 @@ def update_station(request: Request, station_id: str, payload: StationUpdate, ac
     if fields.get("rtsp_url") == "":
         fields["rtsp_url"] = None  # 空字符串语义 = 清除拉流地址
     ctx_of(request).store.update_station(station_id, **fields)
+    _audit(request, actor, "station.update", "station", station_id, station_id, ",".join(sorted(fields)))
     return _station_payload(request, station_id)
 
 
@@ -263,6 +300,7 @@ def disable_station(request: Request, station_id: str, actor: Actor = Depends(re
     if not _station_in_scope(request, station_id, actor):
         raise HTTPException(status_code=404, detail="站点不存在或无权限")
     ctx_of(request).store.update_station(station_id, disabled=True)
+    _audit(request, actor, "station.disable", "station", station_id, station_id)
     return _station_payload(request, station_id)
 
 
@@ -503,51 +541,91 @@ def case_detail(request: Request, case_id: str, actor: Actor = Depends(require_p
     return case
 
 
+@router.post("/cases/{case_id}/photos", tags=["应用层"])
+async def upload_case_photo(request: Request, case_id: str, file: UploadFile = File(...), kind: str = Query("after", pattern="^(before|after)$"), actor: Actor = Depends(require_permission("/cases", "write"))) -> dict:
+    """处置照片直传 (对象存储替身): multipart 落盘到 /uploads/cases/{id}/, 返回 URL.
+
+    前端先调本接口拿 url, 再在 /cases/{id}/handle 里传 photo_url --
+    工单表只存 URL, 避免把 MB 级 base64 塞进每行记录.
+    """
+    case = _require_case_in_scope(request, case_id, actor)
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in _PHOTO_EXTS or not (file.content_type or "").startswith("image/"):
+        raise HTTPException(status_code=400, detail="仅接受 jpg/jpeg/png/webp 图片")
+    raw = await file.read()
+    if len(raw) > MAX_IMAGE_B64 * 3 // 4:
+        raise HTTPException(status_code=413, detail="照片过大，请压缩后重传")
+    folder = settings.upload_dir / "cases" / case_id
+    folder.mkdir(parents=True, exist_ok=True)
+    name = f"{kind}-{datetime.now().strftime('%Y%m%d%H%M%S%f')}{suffix}"
+    (folder / name).write_bytes(raw)
+    url = f"/uploads/cases/{case_id}/{name}"
+    _audit(request, actor, "case.photo_upload", "case", case_id, case["station_id"], url)
+    return {"case_id": case_id, "kind": kind, "url": url, "photo_url": url, "bytes": len(raw)}
+
+
 @router.post("/cases/{case_id}/ack", response_model=CaseOut, tags=["应用层"])
 def ack_case(request: Request, case_id: str, payload: AckRequest | None = None, actor: Actor = Depends(require_permission("/cases", "write"))) -> dict:
-    _require_case_in_scope(request, case_id, actor)
+    case = _require_case_in_scope(request, case_id, actor)
     ctx = ctx_of(request)
     try:
-        return ctx.pipeline.ack_case(case_id, (payload.operator if payload else None))
+        out = ctx.pipeline.ack_case(case_id, (payload.operator if payload else None))
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    _audit(request, actor, "case.ack", "case", case_id, case["station_id"], (payload.operator if payload else "") or "")
+    return out
 
 
 @router.post("/cases/{case_id}/handle", tags=["应用层"])
 def handle_case(request: Request, case_id: str, payload: HandleRequest, actor: Actor = Depends(require_permission("/cases", "write"))) -> dict:
-    _require_case_in_scope(request, case_id, actor)
+    case = _require_case_in_scope(request, case_id, actor)
     ctx = ctx_of(request)
-    if not payload.photo_base64:
-        raise HTTPException(status_code=400, detail="处置回传必须携带现场照片（photo_base64）")
-    if len(payload.photo_base64) > MAX_IMAGE_B64:
+    photo_b64 = payload.photo_base64
+    if payload.photo_url:
+        # 直传链路: 只允许本工单目录下的文件, 防跨单贴图与路径遍历;
+        # 字节读回给复检用 (VLM/再检测照旧吃 data-url), 但落库的 photo_after 只是 URL
+        path = _case_photo_path(case_id, payload.photo_url)
+        if path is None:
+            raise HTTPException(status_code=400, detail="photo_url 无效：必须是本工单经 /photos 直传返回的地址")
+        photo_b64 = "data:image/jpeg;base64," + base64.b64encode(path.read_bytes()).decode()
+    if not photo_b64:
+        raise HTTPException(status_code=400, detail="处置回传必须携带现场照片（photo_base64 或 photo_url）")
+    if len(photo_b64) > MAX_IMAGE_B64:
         raise HTTPException(status_code=413, detail="照片过大，请压缩后重传")
     try:
-        return ctx.pipeline.handle_case(
+        out = ctx.pipeline.handle_case(
             case_id,
-            photo_b64=payload.photo_base64,
+            photo_b64=photo_b64,
             note=payload.note,
             operator=payload.operator,
             simulate_unresolved=payload.simulate_unresolved,
+            photo_url=payload.photo_url,
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    _audit(request, actor, "case.handle", "case", case_id, case["station_id"],
+           payload.photo_url or "base64")
+    return out
 
 
 @router.post("/cases/{case_id}/escalate", response_model=CaseOut, tags=["应用层"])
 def escalate_case(request: Request, case_id: str, payload: EscalateRequest | None = None, actor: Actor = Depends(require_permission("/cases", "write"))) -> dict:
-    _require_case_in_scope(request, case_id, actor)
+    case = _require_case_in_scope(request, case_id, actor)
     ctx = ctx_of(request)
     try:
-        return ctx.pipeline.manual_escalate(case_id, payload.reason if payload else "人工升级")
+        out = ctx.pipeline.manual_escalate(case_id, payload.reason if payload else "人工升级")
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         # 终态/已到最高等级: 与 ack/handle 一致用 409 表达状态冲突
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    _audit(request, actor, "case.escalate", "case", case_id, case["station_id"],
+           payload.reason if payload else "人工升级")
+    return out
 
 
 @router.get("/tasks", tags=["应用层（小程序）"])
@@ -578,6 +656,33 @@ def pushes(request: Request, limit: int = Query(50, ge=1, le=200), case_id: str 
             limit=limit, case_id=case_id, station_ids=None if case_id else actor.station_ids
         )
     }
+
+
+@router.post("/push/ack", tags=["应用层"])
+def push_ack(request: Request, payload: PushAckRequest, actor: Actor = Depends(require_permission("/pushes", "write"))) -> dict:
+    """外部通道回执: 企微/短信网关送达后回调, 回写 status/detail/acked_at.
+
+    权限走 /pushes write -- 生产环境应给通道系统配专用服务账号 (admin 角色策略).
+    """
+    store = ctx_of(request).store
+    push = store.get_push(payload.push_id)
+    if push is None:
+        raise HTTPException(status_code=404, detail="推送记录不存在")
+    # 回执也要过行级范围: 推送所属工单的站点必须在可见范围, 防止跨站改写台账
+    case = store.get_case(push["case_id"])
+    if case is None or case["station_id"] not in actor.station_ids:
+        raise HTTPException(status_code=404, detail="推送记录不存在或无权限")
+    if push["acked_at"]:
+        raise HTTPException(status_code=409, detail="该推送已有回执，不允许重复回写")
+    store.ack_push(payload.push_id, payload.status, payload.detail)
+    _audit(request, actor, "push.ack", "push", str(payload.push_id), case["station_id"], payload.status)
+    return store.get_push(payload.push_id)
+
+
+@router.get("/audit/logs", tags=["应用层"])
+def audit_logs(request: Request, limit: int = Query(100, ge=1, le=500), actor: Actor = Depends(require_permission("/audit", "read"))) -> dict:
+    """操作审计: 谁、何时、对哪个对象、做了什么 (站点写操作/工单流转/账号管理)."""
+    return {"logs": ctx_of(request).store.list_audit(limit=limit, station_ids=actor.station_ids)}
 
 
 # --------------------------------------------------------------------------- #

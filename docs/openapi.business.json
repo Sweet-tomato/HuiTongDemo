@@ -36,7 +36,7 @@
           "系统"
         ],
         "summary": "Auth Config",
-        "description": "前端启动时探测是否需要登录，以及可用的演示账号（仅邮箱）。",
+        "description": "前端启动时探测是否需要登录, 以及可用的演示账号 (仅邮箱).",
         "operationId": "auth_config_api_v1_auth_config_get",
         "responses": {
           "200": {
@@ -61,7 +61,7 @@
           "系统"
         ],
         "summary": "Auth Me",
-        "description": "当前登录者：角色、社区、可见站点范围（控制台用它显示\"我是谁\"）。",
+        "description": "当前登录者: 角色, 社区, 可见站点范围 (控制台用它显示\"我是谁\").",
         "operationId": "auth_me_api_v1_auth_me_get",
         "responses": {
           "200": {
@@ -91,7 +91,7 @@
           "系统"
         ],
         "summary": "Auth Refresh",
-        "description": "刷新 JWT：旧 token 仍在有效期内时换发新 token。\n\n采用\"有效 token 换新\"的轮换制而非独立 refresh token 表——\n演示规模下不维护吊销状态；token 已过期则 401，前端重新走 /auth/jwt/login。",
+        "description": "刷新 JWT: 旧 token 仍在有效期内时换发新 token.\n\n采用\"有效 token 换新\"的轮换制而非独立 refresh token 表 --\n演示规模下不维护吊销状态; token 已过期则 401, 前端重新走 /auth/jwt/login.",
         "operationId": "auth_refresh_api_v1_auth_refresh_post",
         "responses": {
           "200": {
@@ -454,7 +454,7 @@
           "感知层"
         ],
         "summary": "Disable Station",
-        "description": "停用站点（软删除）：置 disabled 标志而非删行——工单/帧/时序历史全部保留，\n预测与调度不再纳入，模拟 tick 不再驱动；PATCH {\"disabled\": false} 可恢复。",
+        "description": "停用站点 (软删除): 置 disabled 标志而非删行 -- 工单/帧/时序历史全部保留,\n预测与调度不再纳入, 模拟 tick 不再驱动; PATCH {\"disabled\": false} 可恢复.",
         "operationId": "disable_station_api_v1_stations__station_id__delete",
         "security": [
           {
@@ -806,7 +806,7 @@
           "感知层"
         ],
         "summary": "Stream Status",
-        "description": "各站点实时拉流状态：state / frames / reader_fps / reconnects / last_error。",
+        "description": "各站点实时拉流状态: state / frames / reader_fps / reconnects / last_error.",
         "operationId": "stream_status_api_v1_streams_get",
         "responses": {
           "200": {
@@ -836,7 +836,7 @@
           "感知层"
         ],
         "summary": "Stream Control",
-        "description": "启动/停止某个站点的实时拉流；未配置 rtsp_url 时可用 url 参数临时指定。",
+        "description": "启动/停止某个站点的实时拉流; 未配置 rtsp_url 时可用 url 参数临时指定.",
         "operationId": "stream_control_api_v1_stations__station_id__stream__action__post",
         "security": [
           {
@@ -1055,6 +1055,77 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CaseDetailOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cases/{case_id}/photos": {
+      "post": {
+        "tags": [
+          "应用层"
+        ],
+        "summary": "Upload Case Photo",
+        "description": "处置照片直传 (对象存储替身): multipart 落盘到 /uploads/cases/{id}/, 返回 URL.\n\n前端先调本接口拿 url, 再在 /cases/{id}/handle 里传 photo_url --\n工单表只存 URL, 避免把 MB 级 base64 塞进每行记录.",
+        "operationId": "upload_case_photo_api_v1_cases__case_id__photos_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "case_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Case Id"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(before|after)$",
+              "default": "after",
+              "title": "Kind"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_case_photo_api_v1_cases__case_id__photos_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Upload Case Photo Api V1 Cases  Case Id  Photos Post"
                 }
               }
             }
@@ -1377,6 +1448,109 @@
         }
       }
     },
+    "/api/v1/push/ack": {
+      "post": {
+        "tags": [
+          "应用层"
+        ],
+        "summary": "Push Ack",
+        "description": "外部通道回执: 企微/短信网关送达后回调, 回写 status/detail/acked_at.\n\n权限走 /pushes write -- 生产环境应给通道系统配专用服务账号 (admin 角色策略).",
+        "operationId": "push_ack_api_v1_push_ack_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushAckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Push Ack Api V1 Push Ack Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": []
+      }
+    },
+    "/api/v1/audit/logs": {
+      "get": {
+        "tags": [
+          "应用层"
+        ],
+        "summary": "Audit Logs",
+        "description": "操作审计: 谁、何时、对哪个对象、做了什么 (站点写操作/工单流转/账号管理).",
+        "operationId": "audit_logs_api_v1_audit_logs_get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Audit Logs Api V1 Audit Logs Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/dispatch/predictions": {
       "get": {
         "tags": [
@@ -1493,7 +1667,7 @@
           "调度层"
         ],
         "summary": "Fill Series",
-        "description": "各站点最近 N 个负荷率采样，用于控制台画趋势图。",
+        "description": "各站点最近 N 个负荷率采样, 用于控制台画趋势图.",
         "operationId": "fill_series_api_v1_dispatch_series_get",
         "security": [
           {
@@ -1546,7 +1720,7 @@
           "智能层"
         ],
         "summary": "Reviewer Info",
-        "description": "当前研判 / 核销 / 跟踪 / 冷却策略自述（判断用的是真模型还是规则兜底）。",
+        "description": "当前研判 / 核销 / 跟踪 / 冷却策略自述 (判断用的是真模型还是规则兜底).",
         "operationId": "reviewer_info_api_v1_reviewer_get",
         "responses": {
           "200": {
@@ -1576,7 +1750,7 @@
           "应用层"
         ],
         "summary": "Report Summary",
-        "description": "台账报表：24 小时分布、按事件类型统计、状态/等级分布、推送与核销。",
+        "description": "台账报表: 24 小时分布, 按事件类型统计, 状态/等级分布, 推送与核销.",
         "operationId": "report_summary_api_v1_reports_summary_get",
         "responses": {
           "200": {
@@ -1606,7 +1780,7 @@
           "应用层"
         ],
         "summary": "Report Digest",
-        "description": "当日 VLM 运营总结：一段人话总结 + 主要问题 + 处置建议（无 LLM 时走规则化总结）。",
+        "description": "当日 VLM 运营总结: 一段人话总结 + 主要问题 + 处置建议 (无 LLM 时走规则化总结).",
         "operationId": "report_digest_api_v1_reports_digest_get",
         "responses": {
           "200": {
@@ -1922,6 +2096,20 @@
         },
         "type": "object",
         "title": "Body_ingest_frame_api_v1_stations__station_id__frames_post"
+      },
+      "Body_upload_case_photo_api_v1_cases__case_id__photos_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_case_photo_api_v1_cases__case_id__photos_post"
       },
       "CaseDetailOut": {
         "properties": {
@@ -2391,7 +2579,19 @@
               }
             ],
             "title": "Photo Base64",
-            "description": "处置回传照片（Data URL 或裸 base64），必填"
+            "description": "处置回传照片（Data URL 或裸 base64）；与 photo_url 二选一"
+          },
+          "photo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo Url",
+            "description": "先经 POST /cases/{id}/photos 直传拿到的 URL（/uploads/cases/...）；传它则 photo_after 只存 URL，base64 不进库"
           },
           "note": {
             "type": "string",
@@ -2414,6 +2614,36 @@
         },
         "type": "object",
         "title": "HandleRequest"
+      },
+      "PushAckRequest": {
+        "properties": {
+          "push_id": {
+            "type": "integer",
+            "title": "Push Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "delivered",
+              "failed",
+              "read"
+            ],
+            "title": "Status"
+          },
+          "detail": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Detail",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "push_id",
+          "status"
+        ],
+        "title": "PushAckRequest",
+        "description": "外部通道回执: 企微/短信网关送达后回调 /push/ack 回写台账."
       },
       "ScenarioOut": {
         "properties": {
@@ -2758,7 +2988,7 @@
         },
         "type": "object",
         "title": "StationUpdate",
-        "description": "PATCH /stations/{id}：只给 None 哨兵的字段不参与更新（与 create 的全字段必填分开）。"
+        "description": "PATCH /stations/{id}: 只给 None 哨兵的字段不参与更新 (与 create 的全字段必填分开)."
       },
       "UserCreateRequest": {
         "properties": {

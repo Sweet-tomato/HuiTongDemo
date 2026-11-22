@@ -60,7 +60,11 @@ class FrameIngestRequest(BaseModel):
 
 
 class HandleRequest(BaseModel):
-    photo_base64: str | None = Field(None, description="处置回传照片（Data URL 或裸 base64），必填")
+    photo_base64: str | None = Field(None, description="处置回传照片（Data URL 或裸 base64）；与 photo_url 二选一")
+    photo_url: str | None = Field(
+        None,
+        description="先经 POST /cases/{id}/photos 直传拿到的 URL（/uploads/cases/...）；传它则 photo_after 只存 URL，base64 不进库",
+    )
     note: str = Field("", max_length=200, description="处置说明")
     operator: str | None = None
     simulate_unresolved: bool = Field(
@@ -74,6 +78,13 @@ class AckRequest(BaseModel):
 
 class EscalateRequest(BaseModel):
     reason: str = "人工升级"
+
+
+class PushAckRequest(BaseModel):
+    """外部通道回执: 企微/短信网关送达后回调 /push/ack 回写台账."""
+    push_id: int
+    status: Literal["delivered", "failed", "read"]
+    detail: str = Field("", max_length=200)
 
 
 class StationOut(BaseModel):

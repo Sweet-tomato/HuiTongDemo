@@ -272,10 +272,13 @@ $env:ECOSCOUT_API_TIMEOUT="2.5"
 | GET | `/cases` | 工单列表；过滤 `status`（含 `open`）/`station_id`/`event_type`/`role`/`limit`(1–200, 默认 50) |
 | GET | `/cases/{id}` | 工单详情：`verdict`、`verify`、`workorder_body`、`timeline`、`pushes` |
 | POST | `/cases/{id}/ack` | 接单（body 可省：`{operator?}`） |
-| POST | `/cases/{id}/handle` | **拍照回传 + 自动核销**：`{photo_base64, note?, operator?, simulate_unresolved?}` |
+| 🆕 POST | `/cases/{id}/photos` | 处置照片直传（multipart `file` + `?kind=before\|after`），返回 URL；配合 handle 的 `photo_url` 使用，base64 不进库 |
+| POST | `/cases/{id}/handle` | **拍照回传 + 自动核销**：`{photo_base64 或 photo_url, note?, operator?, simulate_unresolved?}` |
 | POST | `/cases/{id}/escalate` | 人工升级（等级 +1 并重新推送，body 可省：`{reason?}`） |
 | GET | `/tasks?role=cleaner` | 角色待办（小程序视角：`cleaner` / `property` / `grid`，`admin` 亦合法） |
 | GET | `/pushes` | 推送台账（通道、角色、接收人、状态、端到端时延）；可按 `case_id` 过滤 |
+| 🆕 POST | `/push/ack` | 外部通道回执：`{push_id, status: delivered\|failed\|read, detail?}` 回写送达状态（admin/服务账号） |
+| 🆕 GET | `/audit/logs` | 操作审计：站点写操作/工单流转/账号管理，`?limit=` 1–500（admin/property） |
 | 🆕 GET | `/reports/summary` | 台账报表：24 小时分布、按事件类型统计、状态/等级分布、推送与核销汇总 |
 | 🆕 GET | `/reports/digest` | 当日运营总结：总结 + 主要问题 + 处置建议（无 LLM 时走规则化） |
 
@@ -662,7 +665,7 @@ python -m pytest tests -q     # 全量用例（当前 52 个）
 1. **真实模型是 FP32 CPU 推理**：`MODEL_FILES` 三个 ONNX（垃圾分类 + 烟火 + 火焰专用）**串行**跑完再按事件键取最高置信度，答辩机型实测约 **0.8–1 s/帧**；`Pipeline.ingest_frame` 内有全局锁，8 站点 × 2s 的节拍在真模型下会排队，现场演示请用数字孪生或单张样张检测。申报表的"INT8 量化 / ≥10 FPS"是部署目标，不是本 demo 的实测值；`/edge/status.fps` 是按平均推理耗时折算的**理论上限**，另有 `sample_fps` 反映实际采样率。
 2. **数字孪生只用于模拟帧**：`HybridDetector` 仅在"无 `image_b64`"或"有 `forced_events` 剧本注入"时走 `SimulatedDetector`；它按站点负荷率与随机种子生成检测结果，**不评估模型精度**，`/detector` 的 `onnx_loaded`/`loaded`/`models` 与控制台检测引擎徽标会说明当前到底跑的是哪套。
 3. **时间被压缩**：`ESCALATION_SECONDS=180s`（文档 30 分钟）、`SIM_TICK_SECONDS=2s`、模拟推理 `SIM_INFER_MS=60ms`；`/meta.demo_config` 与 `doc_note` 会把压缩口径返回给前端。
-4. **单进程；鉴权默认关闭**：SQLite WAL + 进程内 `RLock`，适合 8 站点演示。`AUTH_ENABLED=1` 时启用 JWT + Casbin（登录 `/auth/jwt/login`、当前用户 `/auth/me`，见 §4.7），全部业务接口已挂鉴权并按社区/站点做行级过滤；账号侧的刷新令牌、`/users` 管理与站点编辑停用已补齐，剩余缺口是审计日志、通道回执、台账导出等（见 [`接口说明-正式版.md`](docs/接口说明-正式版.md) §7）。
+4. **单进程；鉴权默认关闭**：SQLite WAL + 进程内 `RLock`，适合 8 站点演示。`AUTH_ENABLED=1` 时启用 JWT + Casbin（登录 `/auth/jwt/login`、当前用户 `/auth/me`，见 §4.7），全部业务接口已挂鉴权并按社区/站点做行级过滤；账号侧的刷新令牌、`/users` 管理、站点编辑停用、照片直传、审计台账与通道回执已补齐，剩余缺口是台账导出与人工满溢校准（见 [`接口说明-正式版.md`](docs/接口说明-正式版.md) §7）。
 5. **图片不落盘**：回传照片以 base64 存在 `cases.photo_after` 字段，`data/uploads` 仅作为静态挂载目录；单张上限 8,000,000 字符（超限 413）。
 6. **外部通道与 VLM 默认关闭**：不配 `APPRISE_URLS` 就只有站内通道；不配 `LLM_*` 就只有规则化 Mock 研判——这是刻意的降级设计，保证断网答辩也能跑完整链路。
 7. **配置项均已接线**：`SUPPRESS_FIRE_MIN_HITS`（研判抑制帧上限）与 `LLM_TIMEOUT`（openai 客户端超时）都在运行路径上生效；原预留的 `PUSH_RETRY_LIMIT` 已移除，避免"配了不生效"。

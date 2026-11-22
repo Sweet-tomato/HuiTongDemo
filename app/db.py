@@ -76,9 +76,17 @@ CREATE TABLE IF NOT EXISTS pushes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     case_id TEXT, channel TEXT, role TEXT, recipient TEXT,
     title TEXT, body TEXT, status TEXT, detail TEXT,
-    sent_at TEXT, latency_ms REAL
+    sent_at TEXT, latency_ms REAL, acked_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_push_case ON pushes(case_id, id);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT, actor_id TEXT, actor_name TEXT, role TEXT,
+    action TEXT, target_type TEXT, target_id TEXT,
+    station_id TEXT, detail TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_audit_station ON audit_logs(station_id, id);
 
 CREATE TABLE IF NOT EXISTS plans (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -203,12 +211,15 @@ class Store:
         self.seed()
 
     def _migrate(self) -> None:
-        """轻量迁移: 老库里补 stations.rtsp_url / stations.disabled."""
+        """轻量迁移: 老库里补 stations.rtsp_url / stations.disabled / pushes.acked_at."""
         columns = {row[1] for row in self._conn.execute("PRAGMA table_info(stations)")}
         if "rtsp_url" not in columns:
             self._conn.execute("ALTER TABLE stations ADD COLUMN rtsp_url TEXT")
         if "disabled" not in columns:
             self._conn.execute("ALTER TABLE stations ADD COLUMN disabled INTEGER DEFAULT 0")
+        push_cols = {row[1] for row in self._conn.execute("PRAGMA table_info(pushes)")}
+        if "acked_at" not in push_cols:
+            self._conn.execute("ALTER TABLE pushes ADD COLUMN acked_at TEXT")
         fill_cols = {row[1] for row in self._conn.execute("PRAGMA table_info(fill_samples)")}
         if "source" not in fill_cols:
             self._conn.execute("ALTER TABLE fill_samples ADD COLUMN source TEXT DEFAULT 'sim'")
@@ -588,6 +599,47 @@ class Store:
             item["role_name"] = taxonomy.ROLES.get(item["role"], {}).get("name", item["role"])
             out.append(item)
         return out
+
+    def get_push(self, push_id: int) -> dict[str, Any] | None:
+        rows = self._query("SELECT * FROM pushes WHERE id=?", (push_id,))
+        return dict(rows[0]) if rows else None
+
+    def ack_push(self, push_id: int, status: str, detail: str) -> None:
+        """外部通道回执: 回写送达状态 + 回执时间 + 通道返回的细节."""
+        self._exec(
+            "UPDATE pushes SET status=?, detail=?, acked_at=? WHERE id=?",
+            (status, detail, ts(now()), push_id),
+        )
+
+    def add_audit(
+        self, actor_id: str, actor_name: str, role: str, action: str,
+        target_type: str, target_id: str, station_id: str | None = None, detail: str = "",
+    ) -> None:
+        """操作审计: 谁、何时、对什么对象、做了什么. 只记 mutating 接口, 不记查询."""
+        self._exec(
+            "INSERT INTO audit_logs(ts, actor_id, actor_name, role, action, target_type, target_id, station_id, detail)"
+            " VALUES (?,?,?,?,?,?,?,?,?)",
+            (ts(now()), actor_id, actor_name, role, action, target_type, target_id, station_id, detail),
+        )
+
+    def list_audit(self, limit: int = 100, station_ids: list[str] | None = None) -> list[dict[str, Any]]:
+        """审计查询按站点范围收窄: station_id 为空的条目 (如账号管理) 对社区级角色可见,
+        有 station_id 的条目必须在调用者可见站点内 -- 与 cases/pushes 同口径."""
+        if station_ids is not None:
+            if not station_ids:
+                rows = self._query(
+                    "SELECT * FROM audit_logs WHERE station_id IS NULL ORDER BY id DESC LIMIT ?", (limit,)
+                )
+            else:
+                marks = ",".join("?" for _ in station_ids)
+                rows = self._query(
+                    f"SELECT * FROM audit_logs WHERE station_id IS NULL OR station_id IN ({marks})"
+                    " ORDER BY id DESC LIMIT ?",
+                    (*station_ids, limit),
+                )
+        else:
+            rows = self._query("SELECT * FROM audit_logs ORDER BY id DESC LIMIT ?", (limit,))
+        return [dict(r) for r in rows]
 
     def add_plan(self, payload: dict[str, Any]) -> None:
         self._exec(

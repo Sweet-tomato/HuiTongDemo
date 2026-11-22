@@ -364,6 +364,7 @@ class Pipeline:
         note: str = "",
         operator: str | None = None,
         simulate_unresolved: bool = False,
+        photo_url: str | None = None,
     ) -> dict[str, Any]:
         case = self._require_case(case_id)
         if case["status"] in ("verified", "closed", "suppressed"):
@@ -412,7 +413,8 @@ class Pipeline:
             status="verified" if outcome.passed else "rejected",
             resolved_at=ts(now()),
             verified_at=ts(now()) if outcome.passed else None,
-            photo_after=photo_b64,
+            # 走对象存储直传时只落 URL, 不把 base64 大图写进工单表
+            photo_after=photo_url or photo_b64,
             verify=json.dumps(
                 {
                     "passed": outcome.passed,
