@@ -7,9 +7,9 @@
 | 版本 | `0.6.0-demo`（`app/config.py: settings.version`） |
 | 后端 | FastAPI + SQLite（单进程、零外部服务） |
 | 控制台 | `/` 与 `/console`（单文件原生 JS，无构建步骤） |
-| 接口 | 全部挂在 `/api/v1` 下，共 **30** 个；`/docs` 为自动生成的 OpenAPI |
+| 接口 | 全部挂在 `/api/v1` 下，共 **39** 个操作（38 个路径）；`/docs` 为自动生成的 OpenAPI |
 | 端口 | `8020` |
-| 测试 | 端到端用例（当前 **40** 个，数量以 `tests/test_flow.py` 为准；未放权重时 ONNX 用例自动 skip） |
+| 测试 | 全量用例 **52** 个（其中 `tests/test_flow.py` 32 个；未放权重时 ONNX 用例自动 skip） |
 | 演示数据 | 8 个站点（`ST-A`…`ST-H`）、6 类事件、6 个一键剧本 |
 
 **文档地图**
@@ -18,7 +18,7 @@
 | --- | --- |
 | `README.md`（本文） | 定位、架构、快速开始、开源件表、接口清单、主链路、规则、环境变量、演示脚本、边界 |
 | `docs/接口说明.md` | 从本文抽出的完整接口表 + 逐接口请求/响应示例（**含演示接口**，联调用） |
-| `docs/接口说明-正式版.md` | **只含真实业务接口**（25 路径 / 26 操作）：不含 `/demo/*`、`/samples*`，也不含 `forced_*`、`simulate_unresolved` 等演示字段；附生产配置与待补接口 |
+| `docs/接口说明-正式版.md` | **只含真实业务接口**（32 路径 / 33 操作）：不含 `/demo/*`、`/samples*`，也不含 `forced_*`、`simulate_unresolved` 等演示字段；附生产配置与待补接口 |
 | `docs/openapi.business.json` | 过滤后的机器可读规范（可生成前端 TS 类型），由 `tools/export_business_openapi.py` 导出 |
 | `docs/架构说明.md` | 五层数据流、模块职责、数据表、关键设计取舍 |
 | `docs/申报表原文.txt` | 申报表 OCR 原文（只读参考，未改动） |
@@ -96,7 +96,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 打开：
 
 - 控制台 <http://127.0.0.1:8020/>（同内容别名 `/console`）
-- 接口文档 <http://127.0.0.1:8020/docs>（OpenAPI，字段与本文接口表一致）
+- 接口文档 <http://127.0.0.1:8020/docs>（OpenAPI；路径/参数与本文接口表一致，响应字段见 `docs/接口说明.md`）
 
 Windows 一键：双击 `start.bat`（内部调 `start.ps1`：检查依赖 → 打开浏览器 → 起 uvicorn）。
 
@@ -239,7 +239,7 @@ $env:ECOSCOUT_API_TIMEOUT="2.5"
 | --- | --- | --- |
 | GET | `/stations` | 站点列表（在线状态、负荷率、ETA、未闭环数） |
 | POST | `/stations` | 新增站点（名称/地址/经纬度/摄像头/边缘设备/三类责任人/初始负荷） |
-| 🆕 GET | `/detector` | 检测引擎自述：`engine`（`hybrid(onnx+twin)`）、`loaded`、`onnx_loaded`、三个模型的类别与映射、`errors`、`conf_threshold`/`iou_threshold`、`twin` |
+| 🆕 GET | `/detector` | 检测引擎自述：`engine`（`hybrid(local+twin)`）、`loaded`、`onnx_loaded`、三个模型的类别与映射、`errors`、`conf_threshold`/`iou_threshold`、`twin` |
 | 🆕 GET | `/samples` | 示例画面列表 `{samples:[{name,size}]}`（扫描 `samples/` 下的 jpg / jpeg / png） |
 | 🆕 GET | `/samples/{name}` | 直接返回示例画面文件（`FileResponse`） |
 | 🆕 POST | `/stations/{id}/samples/{name}` | **用示例画面跑一次真实 ONNX 推理**，返回完整落库结果 + `sample` |
@@ -274,6 +274,7 @@ $env:ECOSCOUT_API_TIMEOUT="2.5"
 | GET | `/tasks?role=cleaner` | 角色待办（小程序视角：`cleaner` / `property` / `grid`，`admin` 亦合法） |
 | GET | `/pushes` | 推送台账（通道、角色、接收人、状态、端到端时延）；可按 `case_id` 过滤 |
 | 🆕 GET | `/reports/summary` | 台账报表：24 小时分布、按事件类型统计、状态/等级分布、推送与核销汇总 |
+| 🆕 GET | `/reports/digest` | 当日运营总结：总结 + 主要问题 + 处置建议（无 LLM 时走规则化） |
 
 ### 4.4 调度层
 
@@ -319,6 +320,9 @@ $env:ECOSCOUT_API_TIMEOUT="2.5"
 | GET | `/auth/config` | 前端探测是否需要登录 + 演示账号列表 |
 
 **隔离规则**（`AUTH_ENABLED=1` 生效）：未登录 401、越权 403；数据范围由 `user_stations` 强制收窄，跨站点/跨社区一律 404 或空列表。
+
+> 例外（代码现状）：`POST /stations/{id}/frames` 未挂鉴权；`/frames`、`/events`、`/overview`、`/reports/*`、`/metrics` 未按社区/站点过滤；`/edge/status` 无鉴权。详见 [`接口说明-正式版.md`](docs/接口说明-正式版.md) §3.0。
+
 演示账号：`admin@demo.local / Admin@12345`、`property@demo.local / Property@123`、`cleaner@demo.local / Cleaner@123`、`grid@demo.local / Grid@123`。
 
 ### 4.8 实时拉流 🆕
@@ -612,7 +616,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 
 ```powershell
 python tools/acceptance.py    # 重置 → 6 个剧本 → 断网补传 → 指标，逐行打印
-python -m pytest tests -q     # 端到端用例（当前 20 个）
+python -m pytest tests -q     # 全量用例（当前 52 个）
 ```
 
 > 关于"复检"的口径：`tools/acceptance.py` 与 `tests/conftest.py` 都用 Pillow 现场生成合法 PNG 作为处置照片，走真实 ONNX 解码路径；控制台「模拟拍照」生成 480×320 示意照片。复检结论取决于这张照片是否还能被模型检出目标事件——想演示"复检不通过"，勾选「模拟未整改」或上传仍含目标的真实照片。
@@ -649,7 +653,7 @@ python -m pytest tests -q     # 端到端用例（当前 20 个）
 1. **真实模型是 FP32 CPU 推理**：`MODEL_FILES` 三个 ONNX（垃圾分类 + 烟火 + 火焰专用）**串行**跑完再按事件键取最高置信度，答辩机型实测约 **0.8–1 s/帧**；`Pipeline.ingest_frame` 内有全局锁，8 站点 × 2s 的节拍在真模型下会排队，现场演示请用数字孪生或单张样张检测。申报表的"INT8 量化 / ≥10 FPS"是部署目标，不是本 demo 的实测值；`/edge/status.fps` 是按平均推理耗时折算的**理论上限**，另有 `sample_fps` 反映实际采样率。
 2. **数字孪生只用于模拟帧**：`HybridDetector` 仅在"无 `image_b64`"或"有 `forced_events` 剧本注入"时走 `SimulatedDetector`；它按站点负荷率与随机种子生成检测结果，**不评估模型精度**，`/detector` 的 `onnx_loaded`/`loaded`/`models` 与控制台检测引擎徽标会说明当前到底跑的是哪套。
 3. **时间被压缩**：`ESCALATION_SECONDS=180s`（文档 30 分钟）、`SIM_TICK_SECONDS=2s`、模拟推理 `SIM_INFER_MS=60ms`；`/meta.demo_config` 与 `doc_note` 会把压缩口径返回给前端。
-4. **单进程、无鉴权**：SQLite WAL + 进程内 `RLock`，适合 8 站点演示；没有登录、多租户、RBAC，接口默认对本机开放。
+4. **单进程；鉴权默认关闭**：SQLite WAL + 进程内 `RLock`，适合 8 站点演示。`AUTH_ENABLED=1` 时可启用 JWT + Casbin（登录 `/auth/jwt/login`、当前用户 `/auth/me`，见 §4.7）；但 `POST /stations/{id}/frames` 尚未挂鉴权，`/frames`、`/events`、`/overview`、`/reports/*`、`/metrics` 尚未按社区过滤（见 [`接口说明-正式版.md`](docs/接口说明-正式版.md) §3.0 已知缺口）。
 5. **图片不落盘**：回传照片以 base64 存在 `cases.photo_after` 字段，`data/uploads` 仅作为静态挂载目录；单张上限 8,000,000 字符（超限 413）。
 6. **外部通道与 VLM 默认关闭**：不配 `APPRISE_URLS` 就只有站内通道；不配 `LLM_*` 就只有规则化 Mock 研判——这是刻意的降级设计，保证断网答辩也能跑完整链路。
 7. **配置项均已接线**：`SUPPRESS_FIRE_MIN_HITS`（研判抑制帧上限）与 `LLM_TIMEOUT`（openai 客户端超时）都在运行路径上生效；原预留的 `PUSH_RETRY_LIMIT` 已移除，避免"配了不生效"。
