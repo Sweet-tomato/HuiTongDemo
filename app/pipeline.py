@@ -38,7 +38,7 @@ from .forecast import EmaForecaster, build_route_planner
 from .ops import DispatchService, ReDetectVerifier
 from .review import build_reviewer
 from .rules import EventRuleEngine
-from .utils import as_dict, new_frame_id, now, p95, ts
+from .utils import as_dict, mask_url_credentials, new_frame_id, now, p95, ts
 
 
 class Pipeline:
@@ -252,6 +252,9 @@ class Pipeline:
             },
         )
         verdict = self.reviewer.review(request)
+        # 兜底钳制：LLM/外部研判可能返回非法等级，下游 taxonomy.LEVELS[level] 会 KeyError
+        if verdict.level not in taxonomy.LEVELS:
+            verdict.level = spec.level
         self.store.add_timeline(
             case["id"],
             "review",
@@ -474,6 +477,12 @@ class Pipeline:
 
     def manual_escalate(self, case_id: str, reason: str = "人工升级") -> dict[str, Any]:
         case = self._require_case(case_id)
+        # 与 ack/handle 同样的终态保护：已结束的工单不能再升级、再推送
+        if case["status"] in ("verified", "closed", "suppressed"):
+            raise ValueError(f"工单 {case_id} 已结束（{case['status']}），无法升级")
+        # 与自动升级扫描（pending_escalation 的 escalated<2）保持同一上限
+        if int(case["escalated"]) >= 2 or case["level"] == "P0":
+            raise ValueError(f"工单 {case_id} 已到最高等级 {case['level']}，无法继续升级")
         target = taxonomy.next_level(case["level"])
         self.store.update_case(
             case_id,
@@ -499,7 +508,6 @@ class Pipeline:
             model="escalator",
         )
         # 只发通道、不改 created_at 的 SLA，避免升级把首响时延算大
-        self.store.get_station(case["station_id"])
         roles = taxonomy.roles_for(level, case["event_type"])
         spec = taxonomy.spec(case["event_type"])
         channels = self.dispatcher.channels_for(level, case["event_type"])
@@ -623,17 +631,25 @@ class Pipeline:
     # ------------------------------------------------------------------ #
     # 总览与指标
     # ------------------------------------------------------------------ #
-    def overview(self) -> dict[str, Any]:
+    def stations_payload(self) -> list[dict[str, Any]]:
+        """站点卡片载荷：/stations 与 /overview 共用。
+
+        刻意只查三类数据：站点表 + 边缘状态（内存）+ 预测/未闭环工单（各一次聚合查询），
+        不跑 stats()/list_pushes()/recent_frames() —— /stations 不需要总览级别的统计，
+        避免为一个站点清单接口付出整页总览的代价。
+        """
         stations = self.store.list_stations()
-        stats = self.store.stats()
-        cases = self.store.list_cases(limit=40)
-        predictions = {p["station_id"]: p for p in self.predictions()}
         edge_status = self.edge.status([s.id for s in stations])
-        station_payload = []
+        predictions = {p["station_id"]: p for p in self.predictions()}
+        # 一次查询拿回所有未闭环工单再按站点分组，替代原来的逐站 list_cases（N+1）
+        open_map: dict[str, list[dict[str, Any]]] = {}
+        for case in self.store.list_cases(status="open", limit=200):
+            open_map.setdefault(case["station_id"], []).append(case)
+        payload = []
         for station in stations:
             prediction = predictions.get(station.id, {})
-            open_cases = self.store.list_cases(status="open", station_id=station.id, limit=5)
-            station_payload.append(
+            open_cases = open_map.get(station.id, [])
+            payload.append(
                 {
                     "id": station.id,
                     "code": station.code,
@@ -642,7 +658,8 @@ class Pipeline:
                     "lat": station.lat,
                     "lng": station.lng,
                     "camera": station.camera,
-                    "rtsp_url": station.rtsp_url,
+                    # rtsp_url 可能内嵌 user:pass 凭据，对外输出一律脱敏
+                    "rtsp_url": mask_url_credentials(station.rtsp_url),
                     "edge_device": station.edge_device,
                     "online": station.online and edge_status.get(station.id, {}).get("online", True),
                     "fill_ratio": round(station.fill_ratio, 3),
@@ -657,10 +674,15 @@ class Pipeline:
                     "edge": edge_status.get(station.id, {}),
                 }
             )
+        return payload
+
+    def overview(self) -> dict[str, Any]:
+        stats = self.store.stats()
+        cases = self.store.list_cases(limit=40)
         return {
             "server_time": ts(now()),
             "started_at": ts(self.started_at),
-            "stations": station_payload,
+            "stations": self.stations_payload(),
             "stats": stats,
             "cases": cases[:12],
             "active_events": self.engine.snapshot(),
@@ -695,9 +717,8 @@ class Pipeline:
         edge_status = self.edge.status([s.id for s in stations])
         latencies = [v["infer_ms_avg"] for v in edge_status.values() if v["infer_ms_avg"]]
         fps_values = [v["fps"] for v in edge_status.values() if v["fps"]]
-        push_latencies = [
-            p["latency_ms"] for p in self.store.list_pushes(limit=500) if p["status"] == "sent"
-        ]
+        # 单列查询代替整行往返（p95 只需要 latency_ms）
+        push_latencies = self.store.push_latencies(limit=500)
         verified = stats["cases_by_status"].get("verified", 0)
         rejected = stats["cases_by_status"].get("rejected", 0)
         reviewed = stats["cases_total"] - stats["cases_by_status"].get("new", 0)
@@ -755,6 +776,12 @@ class Pipeline:
         }
 
     # ------------------------------------------------------------------ #
+    def reset_runtime(self) -> None:
+        """清空内存态：事件状态机、边缘运行时、站点桶体缓存。演示重置时统一调用。"""
+        self.engine.reset()
+        self.edge.reset()
+        self._station_bins.clear()
+
     def _require_case(self, case_id: str) -> dict[str, Any]:
         case = self.store.get_case(case_id)
         if case is None:
@@ -808,7 +835,8 @@ class Pipeline:
         return alerts
 
     @staticmethod
-    def _det_payload(detection: Any) -> dict[str, Any]:        return {
+    def _det_payload(detection: Any) -> dict[str, Any]:
+        return {
             "class_key": detection.class_key,
             "class_name": (
                 "垃圾桶"

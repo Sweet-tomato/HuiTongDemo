@@ -146,6 +146,19 @@ CASE_UPDATABLE: frozenset[str] = frozenset(
     }
 )
 
+# 列表查询用的显式列清单：刻意排除 photo_before/photo_after。
+# 回传照片以 base64 存库（单条上限 8M 字符），如果 SELECT * 会把每行照片都塞进
+# /cases、/tasks、/overview 的响应里，控制台 2.5s 轮询会持续拖着几 MB 流量。
+# 照片只有工单详情页需要，由 get_case 的全列查询单独带出。
+CASE_LIST_COLS: tuple[str, ...] = (
+    "id", "station_id", "station_name", "event_type", "level", "status", "title",
+    "suggestion", "workorder_body", "verdict", "duplicate_count", "hit_frames",
+    "avg_confidence", "role", "assignee", "created_at", "pushed_at", "ack_at",
+    "resolved_at", "verified_at", "escalation_due_at", "escalated",
+    "verify", "closed_reason",
+)
+CASE_LIST_SQL: str = "SELECT " + ", ".join(CASE_LIST_COLS) + " FROM cases"
+
 
 class Store:
     def __init__(self, db_path: Path) -> None:
@@ -324,8 +337,19 @@ class Store:
         )
         return [(datetime.fromisoformat(r["ts"]), float(r["fill_ratio"])) for r in reversed(rows)]
 
-    def recent_frames(self, limit: int = 30) -> list[dict[str, Any]]:
-        rows = self._query("SELECT * FROM edge_frames ORDER BY id DESC LIMIT ?", (limit,))
+    def recent_frames(self, limit: int = 30, station_ids: list[str] | None = None) -> list[dict[str, Any]]:
+        # station_ids 为 None 表示不收窄（内部总览用）；传空列表直接返回空，
+        # 与 list_cases 的行级隔离口径一致。
+        if station_ids is not None:
+            if not station_ids:
+                return []
+            marks = ",".join("?" for _ in station_ids)
+            rows = self._query(
+                f"SELECT * FROM edge_frames WHERE station_id IN ({marks}) ORDER BY id DESC LIMIT ?",
+                (*station_ids, limit),
+            )
+        else:
+            rows = self._query("SELECT * FROM edge_frames ORDER BY id DESC LIMIT ?", (limit,))
         return [
             {
                 "station_id": r["station_id"], "frame_id": r["frame_id"], "ts": r["ts"],
@@ -404,14 +428,14 @@ class Store:
             params.append(role)
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
         rows = self._query(
-            f"SELECT * FROM cases{where} ORDER BY created_at DESC, rowid DESC LIMIT ?",
+            f"{CASE_LIST_SQL}{where} ORDER BY created_at DESC, rowid DESC LIMIT ?",
             (*params, limit),
         )
         return [self._case_row(r) for r in rows]
 
     def open_case_for(self, station_id: str, event_type: str) -> dict[str, Any] | None:
         rows = self._query(
-            "SELECT * FROM cases WHERE station_id=? AND event_type=? AND status IN (%s)"
+            f"{CASE_LIST_SQL} WHERE station_id=? AND event_type=? AND status IN (%s)"
             " ORDER BY created_at DESC LIMIT 1"
             % ",".join("?" for _ in taxonomy.OPEN_CASE_STATUSES),
             (station_id, event_type, *taxonomy.OPEN_CASE_STATUSES),
@@ -427,8 +451,10 @@ class Store:
         return int(row["c"])
 
     def pending_escalation(self) -> list[dict[str, Any]]:
+        # 'rejected'（回退整改）也必须在扫描集里：复检不通过时已重置 escalation_due_at，
+        # 若漏掉它，整改超时的工单会永远停在 rejected，升级链断裂。
         rows = self._query(
-            "SELECT * FROM cases WHERE status IN ('pushed','acked','escalated')"
+            f"{CASE_LIST_SQL} WHERE status IN ('pushed','acked','escalated','rejected')"
             " AND escalation_due_at IS NOT NULL AND escalation_due_at<=? AND escalated<2"
             " ORDER BY created_at LIMIT 20",
             (ts(now()),),
@@ -480,6 +506,27 @@ class Store:
             " VALUES (?,?,?,?,?,?,?,?,?,?)",
             (case_id, channel, role, recipient, title, body, status, detail, ts(now()), latency_ms),
         )
+
+    def push_latencies(self, limit: int = 500) -> list[float]:
+        """只取推送时延一列，给 /metrics 算 p95 —— 避免整行（含推送正文）往返。"""
+        rows = self._query(
+            "SELECT latency_ms FROM pushes WHERE status='sent' ORDER BY id DESC LIMIT ?",
+            (limit,),
+        )
+        return [float(r["latency_ms"] or 0.0) for r in rows]
+
+    def prune_history(self, keep_hours: float = 24.0) -> dict[str, int]:
+        """时序表保留窗口：edge_frames / fill_samples 每 2s 一站一行，无限增长。
+
+        预测窗口只用最近几十个采样，删除 keep_hours 之前的数据不影响调度层。
+        由模拟器的 APScheduler 定时调用（见 sim.py）。
+        """
+        cutoff = ts(now() - timedelta(hours=keep_hours))
+        with self._lock:
+            frames = self._conn.execute("DELETE FROM edge_frames WHERE ts<?", (cutoff,)).rowcount
+            samples = self._conn.execute("DELETE FROM fill_samples WHERE ts<?", (cutoff,)).rowcount
+            self._conn.commit()
+        return {"edge_frames": int(frames), "fill_samples": int(samples)}
 
     def list_pushes(
         self,

@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from datetime import datetime, timedelta
 from typing import Any
@@ -136,7 +137,7 @@ class DispatchService:
             assignee=recipients.get(primary_role, primary_role),
             pushed_at=ts(pushed_at),
             escalation_due_at=ts(pushed_at + timedelta(seconds=settings.escalation_seconds)),
-            verdict=__import__("json").dumps(
+            verdict=json.dumps(
                 {
                     "decision": verdict.decision,
                     "level": verdict.level,

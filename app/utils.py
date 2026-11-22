@@ -51,6 +51,22 @@ def rng(seed: str) -> random.Random:
     return random.Random(f"huitong::{seed}")
 
 
+def mask_url_credentials(url: str | None) -> str | None:
+    """脱敏 URL 内嵌凭据：`rtsp://user:pass@host:554/ch` -> `rtsp://***@host:554/ch`。
+
+    RTSP/HTTP 地址常带用户名密码，站点接口对外返回时必须剥掉，
+    否则会向只有查看权限的角色泄漏摄像头凭据。
+    """
+    if not url or "://" not in url:
+        return url
+    scheme, rest = url.split("://", 1)
+    authority, _, path = rest.partition("/")
+    if "@" not in authority:
+        return url
+    host = authority.rsplit("@", 1)[1]
+    return f"{scheme}://***@{host}" + ("/" + path if path else "")
+
+
 def as_dict(obj: object) -> dict:
     """把 slots dataclass 转成 dict（slots 实例没有 __dict__）。"""
     return {slot: getattr(obj, slot) for slot in getattr(type(obj), "__slots__", ())}

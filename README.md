@@ -422,7 +422,7 @@ python -m uvicorn app.main:app --port 8020
 
 | 参数 | 值 | 位置 |
 | --- | --- | --- |
-| 连续确认帧数 | fire 2、smoke 2、overflow 3、litter 3、mixed_waste 2、dumping 2 | `settings.edge_confirm_frames`（**代码内置，不可用环境变量覆盖**） |
+| 连续确认帧数 | fire 2、smoke 2、overflow 3、litter 3、mixed_waste 2、dumping 2 | `settings.edge_confirm_frames`，可用 `EDGE_CONFIRM_FRAMES` 覆盖 |
 | 自动关闭 | 连续 `EDGE_CLOSE_MISSES=4` 帧无目标 → `close` | `rules._step` |
 | 冷却期 | 关闭后 `EDGE_COOLDOWN_SECONDS=45s` 内重新立案需 `N+2` 帧 | `rules._step` |
 | 持续期内 | 只更新 `hit_frames` / `avg_confidence`（保留最近 30 个置信度），不重复建单 | `pipeline._apply_decision` |
@@ -530,6 +530,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 | `INFER_FPS_TARGET` | `12.0` | `/edge/status.target_fps` 与 `/meta`、`/metrics` 的帧率口径（文档目标 ≥10 FPS） |
 | `EDGE_CLOSE_MISSES` | `4` | 连续无目标帧数达到即 `close` |
 | `EDGE_COOLDOWN_SECONDS` | `45.0` | 事件关闭后的冷却期（冷却内重新立案需 N+2 帧） |
+| `EDGE_CONFIRM_FRAMES` | `fire=2,smoke=2,overflow=3,litter=3,mixed_waste=2,dumping=2` | `key=value` 逗号分隔的逐事件确认帧数，只覆盖写出的键 |
 | `ESCALATION_SECONDS` | `180.0` | 推送后未处置的升级阈值（文档 30 分钟，演示压缩；`1800` 即还原） |
 | `AGGREGATE_WINDOW_SECONDS` | `300.0` | 研判用的"近期同类告警"统计窗口（`recent_same_type`）；同站点同类事件仍有未闭环工单时合并，不受此窗口限制 |
 | `SUPPRESS_MIN_CONFIDENCE` | `0.55` | 研判/复检的最低置信度阈值（满溢抑制、残留判定） |
@@ -568,6 +569,8 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 | `LLM_API_KEY` | 空 | API Key |
 | `LLM_MODEL` | 空 | 模型名（同时作为研判器 `model` 字段） |
 | `LLM_TIMEOUT` | `8.0` | OpenAI 客户端超时（秒），构造 `openai.OpenAI(timeout=...)` 时使用 |
+| `RETENTION_HOURS` | `24.0` | `edge_frames` / `fill_samples` 的保留窗口（小时），`0` = 不清理 |
+| `RTSP_OPEN_TIMEOUT_MS` | `5000` | RTSP/视频源打开超时（毫秒，FFmpeg 后端），防止死地址阻塞拉流线程 |
 
 **非环境变量（代码固定）**
 
@@ -578,7 +581,6 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 | `api_prefix` | `/api/v1` |
 | `upload_dir` | `<demo>/data/uploads`（挂载在 `/uploads`） |
 | `samples_dir` | `<demo>/samples`（🆕 `/samples` 系列接口） |
-| `edge_confirm_frames` | `{fire:2, smoke:2, overflow:3, litter:3, mixed_waste:2, dumping:2}` |
 
 ---
 

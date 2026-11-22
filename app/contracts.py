@@ -1,14 +1,14 @@
 """接口契约（等同于 Java 的 interface）。
 
-五个可替换的实现点，全部用 typing.Protocol 声明，实现类在各自模块里：
+七个可替换的实现点，全部用 typing.Protocol 声明，实现类在各自模块里：
 
-    Detector            边缘检测适配器      -> edge.SimulatedDetector / edge_onnx.HybridDetector(onnx+twin)
-    Reviewer            智能层 VLM 二次研判 -> review.MockVlmReviewer / review.LlmReviewer
-    PushChannel         分级推送通道        -> ops.InAppChannel / ops.WebhookChannel
-    DispositionVerifier 处置回执核销        -> ops.ReDetectVerifier
+    Detector            边缘检测适配器      -> edge.SimulatedDetector / edge_onnx.HybridDetector(onnx+twin+http)
+    Reviewer            智能层 VLM 二次研判 -> review.MockVlmReviewer / review.LlmReviewer / ecoscout_agent.EcoscoutAgentReviewer
+    PushChannel         分级推送通道        -> ops.InAppChannel / ops.AppriseChannel
+    DispositionVerifier 处置回执核销        -> ops.ReDetectVerifier / ecoscout_agent.ChainedVerifier
     Forecaster          满溢趋势预测        -> forecast.EmaForecaster
-    RoutePlanner        清运路线规划        -> forecast.GreedyRoutePlanner
-    FrameSource         感知层取帧          -> sim.StationSimulator
+    RoutePlanner        清运路线规划        -> forecast.OrtoolsRoutePlanner
+    FrameSource         感知层取帧          -> sim.StationSimulator / perception.rtsp.StreamWorker
 
 替换真实模型只需实现 Detector.detect()，上层状态机、研判、工单、调度完全不用改。
 """

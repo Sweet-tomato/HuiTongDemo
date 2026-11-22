@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -16,6 +17,8 @@ from .context import build_context
 
 BASE_DIR = Path(__file__).resolve().parent
 TEMPLATE_DIR = BASE_DIR / "templates"
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -59,7 +62,12 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(Exception)
     async def unhandled_error(request: Request, exc: Exception) -> JSONResponse:
-        return JSONResponse(status_code=500, content={"error": type(exc).__name__, "detail": str(exc)})
+        # 异常细节只进服务端日志，不回客户端（str(exc) 可能含路径/SQL 等内部信息）
+        logger.exception("未处理异常：%s %s", request.method, request.url.path)
+        return JSONResponse(
+            status_code=500,
+            content={"error": "internal_error", "detail": "服务器内部错误，请查看服务端日志"},
+        )
 
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     def console() -> str:

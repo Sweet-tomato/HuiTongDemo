@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import sys
+import time
 import types
 from pathlib import Path
 from typing import Any
@@ -93,6 +94,7 @@ class EcoscoutAgentReviewer:
             verdict = self.fallback.review(request)
             verdict.reason = f"Ecoscout 研判不可用，回退规则研判：{verdict.reason}"
             return verdict
+        started = time.perf_counter()
         try:
             payload = {
                 "site_id": request.station_id,
@@ -163,7 +165,7 @@ class EcoscoutAgentReviewer:
                 ),
                 reason="；".join(reason_parts),
                 model=f"{self.name}:{self.provider_name}",
-                latency_ms=0.0,
+                latency_ms=round((time.perf_counter() - started) * 1000, 1),
                 merged_into=merged_into,
                 incident_category=category,
                 summary=summary,

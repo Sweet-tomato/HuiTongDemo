@@ -682,3 +682,101 @@ def test_dispatch_series_shape(api):
             assert len(point["t"]) == 8, f"时间格式应为 HH:MM:SS：{point['t']}"
             assert 0.0 <= point["v"] <= 1.0
     assert len(by_station["ST-A"]) == 10, "超过 limit 的采样应被截断"
+
+
+def test_rejected_case_escalates_again(api):
+    """回退整改不是终点：rejected 也要进升级扫描，否则整改超时工单永远卡死。"""
+    original = settings.escalation_seconds
+    settings.escalation_seconds = -1.0  # 让所有 due_at 立即过期
+    try:
+        feed(api, "ST-A", ["overflow"], frames=3)
+        case = api.get("/api/v1/cases", params={"station_id": "ST-A"}).json()["cases"][0]
+        handled = api.post(
+            f"/api/v1/cases/{case['id']}/handle",
+            json={"photo_base64": PHOTO, "simulate_unresolved": True},
+        )
+        rejected_case = handled.json()["case"]
+        assert rejected_case["status"] == "rejected"
+
+        escalated = api.app.state.ctx.pipeline.sweep_escalations()
+        assert escalated, "rejected 工单整改超时应继续升级"
+        refreshed = api.get(f"/api/v1/cases/{case['id']}").json()
+        assert refreshed["status"] == "escalated"
+        assert refreshed["level"] == taxonomy.next_level(rejected_case["level"])
+    finally:
+        settings.escalation_seconds = original
+
+
+def test_manual_escalate_rejects_terminal_case(api):
+    """已核销的工单不能再人工升级（与 ack/handle 的终态校验对齐），返回 409。"""
+    feed(api, "ST-A", ["overflow"], frames=3)
+    case = api.get("/api/v1/cases", params={"station_id": "ST-A"}).json()["cases"][0]
+    api.post(
+        f"/api/v1/cases/{case['id']}/handle",
+        json={"photo_base64": PHOTO, "note": "已清运"},
+    )
+    resp = api.post(f"/api/v1/cases/{case['id']}/escalate", json={"reason": "试试"})
+    assert resp.status_code == 409, resp.text
+    assert api.get(f"/api/v1/cases/{case['id']}").json()["status"] == "verified"
+
+
+def test_list_cases_excludes_photo(api):
+    """列表查询不带照片列（base64 动辄数 MB）；详情页才返回 photo_after。"""
+    feed(api, "ST-A", ["overflow"], frames=3)
+    case = api.get("/api/v1/cases", params={"station_id": "ST-A"}).json()["cases"][0]
+    api.post(
+        f"/api/v1/cases/{case['id']}/handle",
+        json={"photo_base64": PHOTO, "note": "已清运"},
+    )
+    listed = api.get("/api/v1/cases", params={"station_id": "ST-A"}).json()["cases"][0]
+    assert "photo_after" not in listed, "列表响应不应携带照片 base64"
+    detail = api.get(f"/api/v1/cases/{case['id']}").json()
+    assert detail["photo_after"] == PHOTO, "详情响应应携带照片"
+
+
+def test_detections_image_too_large(api):
+    """/detections 的 image_base64 超上限应 413（与 handle 的照片上限口径一致）。"""
+    resp = api.post(
+        "/api/v1/detections",
+        json={"station_id": "ST-A", "image_base64": "x" * 8_000_001},
+    )
+    assert resp.status_code == 413
+
+
+def test_prune_history(api):
+    """时序表保留窗口：过期的 fill_samples / edge_frames 被清掉，新数据保留。"""
+    from datetime import datetime, timedelta
+
+    store = api.app.state.ctx.store
+    old = datetime.now() - timedelta(hours=48)
+    store.add_fill_sample("ST-A", 0.5, at=old)
+    store.add_fill_sample("ST-A", 0.6)  # 新采样应保留
+
+    removed = store.prune_history(keep_hours=24.0)
+    assert removed["fill_samples"] >= 1
+
+    samples = store.fill_samples("ST-A", limit=50)
+    assert all((datetime.now() - t) < timedelta(hours=24) for t, _ in samples)
+
+
+def test_tracker_is_scoped_per_station(api):
+    """IoU 跟踪按站点隔离：不同站点的框不能续上同一 track_id。"""
+    from datetime import datetime
+
+    from app.contracts import Detection, FramePacket
+    from app.tracker import IoUTracker
+
+    tracker = IoUTracker()
+    if not tracker.available:
+        import pytest
+
+        pytest.skip("Ecoscout TrackEngine 不可用")
+
+    frame_a = FramePacket(station_id="ST-A", ts=datetime.now())
+    frame_b = FramePacket(station_id="ST-B", ts=datetime.now())
+    bbox = (0.3, 0.4, 0.6, 0.8)
+    tracker.annotate([Detection("overflow", 0.8, bbox)], frame_a)
+    tracker.annotate([Detection("overflow", 0.81, bbox)], frame_a)
+    tracker.annotate([Detection("overflow", 0.82, bbox)], frame_b)
+
+    assert set(tracker._engines) == {"ST-A", "ST-B"}, "跟踪状态应按站点隔离"

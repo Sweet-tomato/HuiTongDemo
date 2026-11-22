@@ -7,6 +7,7 @@ from collections import Counter
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 
 from . import taxonomy
@@ -28,6 +29,10 @@ from .contracts import FramePacket
 from .utils import new_frame_id, now, ts
 
 router = APIRouter()
+
+# 入站图像体积上限（base64 字符数）：与 /cases/{id}/handle 的照片上限保持一致，
+# 防止超大 base64 / multipart 直接把进程内存顶爆
+MAX_IMAGE_B64 = 8_000_000
 
 
 def ctx_of(request: Request):
@@ -120,9 +125,9 @@ def meta() -> dict[str, object]:
 # --------------------------------------------------------------------------- #
 @router.get("/stations", response_model=list[StationOut], tags=["感知层"])
 def list_stations(request: Request, actor: Actor = Depends(require_permission("/stations", "read"))) -> list[dict]:
-    data = ctx_of(request).pipeline.overview()["stations"]
+    # 走轻量载荷而非完整 overview()：站点列表不需要 stats/工单/帧/推送
+    data = ctx_of(request).pipeline.stations_payload()
     return [s for s in data if s["id"] in actor.station_ids]
-    return ctx_of(request).pipeline.overview()["stations"]
 
 
 @router.post("/stations", response_model=StationOut, tags=["感知层"])
@@ -140,11 +145,11 @@ def create_station(request: Request, payload: StationCreate, actor: Actor = Depe
         property_owner=payload.property_owner,
         fill_ratio=payload.fill_ratio,
     )
-    return next(s for s in ctx.pipeline.overview()["stations"] if s["id"] == station.id)
+    return next(s for s in ctx.pipeline.stations_payload() if s["id"] == station.id)
 
 
 @router.get("/detector", tags=["边缘层"])
-def detector_info(request: Request) -> dict:
+def detector_info(request: Request, actor: Actor = Depends(require_permission("/stations", "read"))) -> dict:
     ctx = ctx_of(request)
     describe = getattr(ctx.pipeline.detector, "describe", None)
     return describe() if describe else {"engine": getattr(ctx.pipeline.detector, "name", "?")}
@@ -171,8 +176,8 @@ def get_sample(name: str) -> FileResponse:
 
 @router.post("/stations/{station_id}/samples/{name}", tags=["边缘层"])
 def detect_sample(request: Request, station_id: str, name: str, actor: Actor = Depends(require_permission("/detect", "write"))) -> dict:
-    require_station(actor, station_id)
     """用示例画面跑一次真实 ONNX 推理（控制台“示例画面检测”按钮）。"""
+    require_station(actor, station_id)
     ctx = ctx_of(request)
     path = settings.samples_dir / Path(name).name
     if not path.exists():
@@ -202,12 +207,17 @@ async def ingest_frame(
     forced_events: str = Form(""),
     fill_ratio: float | None = Form(None),
     phase: str | None = Form(None),
+    actor: Actor = Depends(require_permission("/detect", "write")),
 ) -> dict:
+    # 与 /detections 同一口径：登录 + 站点范围（原先漏挂依赖，鉴权模式下可匿名注入帧）
+    require_station(actor, station_id)
     ctx = ctx_of(request)
     keys = tuple(k.strip() for k in forced_events.split(",") if k.strip())
     image_b64 = None
     if file is not None:
         raw = await file.read()
+        if len(raw) > MAX_IMAGE_B64:
+            raise HTTPException(status_code=413, detail="画面文件过大，请压缩后重传")
         if raw:
             image_b64 = "data:image/jpeg;base64," + base64.b64encode(raw).decode()
     frame = FramePacket(
@@ -221,7 +231,8 @@ async def ingest_frame(
         forced_events=keys,
     )
     try:
-        result = ctx.pipeline.ingest_frame(frame)
+        # ingest_frame 内含推理/研判等阻塞调用，扔线程池避免堵住事件循环
+        result = await run_in_threadpool(ctx.pipeline.ingest_frame, frame)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     result["image_received"] = bool(image_b64)
@@ -236,6 +247,8 @@ async def ingest_frame(
 @router.post("/detections", tags=["边缘层"])
 def detect_json(request: Request, payload: FrameIngestRequest, actor: Actor = Depends(require_permission("/detect", "write"))) -> dict:
     require_station(actor, payload.station_id)
+    if payload.image_base64 and len(payload.image_base64) > MAX_IMAGE_B64:
+        raise HTTPException(status_code=413, detail="图像过大，请压缩后重传")
     ctx = ctx_of(request)
     frame = FramePacket(
         station_id=payload.station_id,
@@ -255,16 +268,17 @@ def detect_json(request: Request, payload: FrameIngestRequest, actor: Actor = De
 
 
 @router.get("/edge/status", tags=["边缘层"])
-def edge_status(request: Request) -> dict:
+def edge_status(request: Request, actor: Actor = Depends(require_permission("/stations", "read"))) -> dict:
     ctx = ctx_of(request)
-    stations = ctx.store.list_stations()
+    # 行级隔离：只回报告前操作者可见站点的边缘状态
+    stations = [s for s in ctx.store.list_stations() if s.id in actor.station_ids]
     status = ctx.pipeline.edge.status([s.id for s in stations])
     return {
         "target_fps": settings.infer_fps_target,
         "stations": [
             {"station_id": s.id, "station_name": s.name, **status[s.id]} for s in stations
         ],
-        "backlog_total": sum(v["backlog"] for v in status.values()),
+        "backlog_total": sum(status[s.id]["backlog"] for s in stations),
     }
 
 
@@ -281,13 +295,19 @@ def edge_link(request: Request, station_id: str, action: str, actor: Actor = Dep
 
 @router.get("/frames", tags=["边缘层"])
 def recent_frames(request: Request, limit: int = Query(20, ge=1, le=100), actor: Actor = Depends(require_permission("/stations", "read"))) -> dict:
-    return {"frames": ctx_of(request).store.recent_frames(limit)}
+    return {"frames": ctx_of(request).store.recent_frames(limit, station_ids=actor.station_ids)}
 
 
 @router.get("/events", tags=["智能层"])
 def events(request: Request, actor: Actor = Depends(require_permission("/cases", "read"))) -> dict:
     ctx = ctx_of(request)
-    return {"active": ctx.pipeline.engine.snapshot(), "recent": ctx.store.recent_frames(15)}
+    return {
+        # 活动事件与最近帧都按行级范围收窄，避免保洁员看到其他站点的实时态势
+        "active": [
+            e for e in ctx.pipeline.engine.snapshot() if e["station_id"] in actor.station_ids
+        ],
+        "recent": ctx.store.recent_frames(15, station_ids=actor.station_ids),
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -381,7 +401,7 @@ def handle_case(request: Request, case_id: str, payload: HandleRequest, actor: A
     ctx = ctx_of(request)
     if not payload.photo_base64:
         raise HTTPException(status_code=400, detail="处置回传必须携带现场照片（photo_base64）")
-    if len(payload.photo_base64) > 8_000_000:
+    if len(payload.photo_base64) > MAX_IMAGE_B64:
         raise HTTPException(status_code=413, detail="照片过大，请压缩后重传")
     try:
         return ctx.pipeline.handle_case(
@@ -405,6 +425,9 @@ def escalate_case(request: Request, case_id: str, payload: EscalateRequest | Non
         return ctx.pipeline.manual_escalate(case_id, payload.reason if payload else "人工升级")
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        # 终态/已到最高等级：与 ack/handle 一致用 409 表达状态冲突
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.get("/tasks", tags=["应用层（小程序）"])
@@ -483,7 +506,7 @@ def fill_series(request: Request, limit: int = Query(40, ge=5, le=200), actor: A
 # 总览 / 指标 / 演示
 # --------------------------------------------------------------------------- #
 @router.get("/reviewer", tags=["智能层"])
-def reviewer_info(request: Request) -> dict:
+def reviewer_info(request: Request, actor: Actor = Depends(require_permission("/stations", "read"))) -> dict:
     """当前研判 / 核销 / 跟踪 / 冷却策略自述（判断用的是真模型还是规则兜底）。"""
     ctx = ctx_of(request)
     pipeline = ctx.pipeline

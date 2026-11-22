@@ -789,7 +789,8 @@ async function uploadFrame(){
   fd.append("forced_events", ev||"");
   if(fill) fd.append("fill_ratio", fill);
   try{
-    const res = await fetch(`${API}/stations/${station}/frames`, {method:"POST", body:fd});
+    // 该接口已纳入鉴权（与 /detections 同一 /detect 写权限），需要带 token
+    const res = await fetch(`${API}/stations/${station}/frames`, {method:"POST", headers:(authToken?{Authorization:"Bearer "+authToken}:{}) , body:fd});
     const data = await res.json();
     if(!res.ok) throw new Error(data.detail||res.statusText);
     document.getElementById("last-frame").innerHTML = renderFrameResult(data);

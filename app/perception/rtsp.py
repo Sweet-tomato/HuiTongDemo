@@ -16,6 +16,7 @@ from datetime import datetime
 from typing import Any, Callable
 
 from ..config import settings
+from ..utils import mask_url_credentials
 
 
 @dataclass(slots=True)
@@ -57,7 +58,14 @@ class _Capture:
 
         self.url = url
         self.loop = loop
-        self.cap = cv2.VideoCapture(url)
+        # 显式 FFmpeg 后端 + 打开超时：默认超时对死地址可能阻塞数十秒，
+        # 会让拉流线程的"重连退避"机制失效（OpenCV>=4.8 才支持该参数）
+        if hasattr(cv2, "CAP_PROP_OPEN_TIMEOUT_MSEC"):
+            self.cap = cv2.VideoCapture(
+                url, cv2.CAP_FFMPEG, [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, int(settings.rtsp_open_timeout_ms)]
+            )
+        else:
+            self.cap = cv2.VideoCapture(url)
         if not self.cap.isOpened():
             raise RuntimeError(f"无法打开视频源：{url}")
 
@@ -246,7 +254,8 @@ class StreamManager:
                 {
                     "station_id": s.id,
                     "station_name": s.name,
-                    "rtsp_url": getattr(s, "rtsp_url", None),
+                    # 对外输出脱敏，避免把 rtsp://user:pass@ 凭据带给前端
+                    "rtsp_url": mask_url_credentials(getattr(s, "rtsp_url", None)),
                     **workers.get(s.id, {"state": "idle", "frames": 0}),
                 }
                 for s in stations

@@ -42,7 +42,8 @@ class StationSimulator:
             "interval",
             seconds=settings.sim_tick_seconds,
             id="station_tick",
-            max_instances=3,
+            # tick 内部持锁串行，多实例只会在锁前排队，1 个足够（与架构文档一致）
+            max_instances=1,
             coalesce=True,
             misfire_grace_time=10,
         )
@@ -51,10 +52,21 @@ class StationSimulator:
             "interval",
             seconds=max(settings.sim_tick_seconds * 3, 3),
             id="escalation_sweep",
-            max_instances=2,
+            max_instances=1,
             coalesce=True,
             misfire_grace_time=10,
         )
+        # 时序表保留窗口：edge_frames/fill_samples 按小时裁剪，防止库无限膨胀
+        if settings.retention_hours > 0:
+            scheduler.add_job(
+                self.store.prune_history,
+                "interval",
+                hours=1,
+                args=(settings.retention_hours,),
+                id="history_prune",
+                max_instances=1,
+                coalesce=True,
+            )
         scheduler.start()
         self._scheduler = scheduler
 
@@ -77,8 +89,11 @@ class StationSimulator:
                         continue
                     phase = "day" if 6 <= now().hour < 19 else "night"
                     if settings.fill_source == "vision":
-                        # 视觉反推模式下负荷率由检测结果驱动，模拟器只负责产生帧
+                        # 视觉反推模式下负荷率由检测结果驱动，模拟器只负责产生帧；
+                        # 但 phase 仍要按钟点写回，否则站点永远是种子值 "day"，
+                        # 夜间违规投放类事件永远不会触发
                         fill = station.fill_ratio
+                        self.store.update_station(station.id, phase=phase)
                     else:
                         rate = settings.sim_fill_rate_per_min * settings.sim_tick_seconds / 60.0
                         fill = min(0.99, station.fill_ratio + rate)
@@ -103,8 +118,8 @@ class StationSimulator:
         with self._lock:
             self._injections.clear()
             self.store.reset()
-            self.pipeline.engine.reset()
-            self.pipeline.edge.reset()
+            # reset_runtime 一并清空事件状态机、边缘运行时与站点桶体缓存
+            self.pipeline.reset_runtime()
             return {"reset": True, "stations": len(self.store.list_stations())}
 
     def _consume_injection(self, station_id: str) -> tuple[tuple[str, ...], float]:

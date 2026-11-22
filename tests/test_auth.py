@@ -101,3 +101,61 @@ def test_dev_mode_keeps_working(api):
     assert settings.auth_enabled is False
     assert api.get("/api/v1/cases").status_code == 200
     assert api.get("/api/v1/overview").status_code == 200
+
+
+def test_property_sees_all_stations(auth_on):
+    """物业是社区级角色：站点可见范围=本社区全部站点（原先依赖空绑定，看到 0 个）。"""
+    admin = _login(auth_on, "admin@demo.local", "Admin@12345")
+    auth_on.post("/api/v1/demo/scenario/closed_loop", headers=admin)
+
+    prop = _login(auth_on, "property@demo.local", "Property@123")
+    stations = auth_on.get("/api/v1/stations", headers=prop).json()
+    assert len(stations) == 8, "property 应看到社区全部站点"
+
+    cases = auth_on.get("/api/v1/cases", headers=prop).json()["cases"]
+    assert cases, "property 应能看到工单"
+
+
+def test_frames_upload_requires_auth(auth_on):
+    """POST /stations/{id}/frames 与 /detections 同口径：匿名 401、越界站点 404。"""
+    assert (
+        auth_on.post(
+            "/api/v1/stations/ST-A/frames",
+            data={"forced_events": "fire"},
+        ).status_code
+        == 401
+    )
+
+    cleaner = _login(auth_on, "cleaner@demo.local", "Cleaner@123")
+    # 范围内站点放行（cleaner 绑定 ST-A/ST-B，有 /detect write）
+    assert (
+        auth_on.post(
+            "/api/v1/stations/ST-A/frames",
+            headers=cleaner,
+            data={"forced_events": "fire"},
+        ).status_code
+        == 200
+    )
+    # 范围外站点 404（不暴露站点是否存在）
+    assert (
+        auth_on.post(
+            "/api/v1/stations/ST-D/frames",
+            headers=cleaner,
+            data={"forced_events": "fire"},
+        ).status_code
+        == 404
+    )
+
+
+def test_frames_and_events_scoped_by_stations(auth_on):
+    """/frames、/events 按行级范围过滤：cleaner 看不到其他站点的帧与活动事件。"""
+    admin = _login(auth_on, "admin@demo.local", "Admin@12345")
+    auth_on.post("/api/v1/demo/scenario/mixed_waste", headers=admin)  # ST-D
+
+    cleaner = _login(auth_on, "cleaner@demo.local", "Cleaner@123")
+    frames = auth_on.get("/api/v1/frames", headers=cleaner).json()["frames"]
+    assert {f["station_id"] for f in frames} <= {"ST-A", "ST-B"}
+
+    body = auth_on.get("/api/v1/events", headers=cleaner).json()
+    assert {e["station_id"] for e in body["active"]} <= {"ST-A", "ST-B"}
+    assert {f["station_id"] for f in body["recent"]} <= {"ST-A", "ST-B"}

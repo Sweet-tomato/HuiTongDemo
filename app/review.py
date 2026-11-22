@@ -247,7 +247,7 @@ class LlmReviewer:
         try:
             resp = self.client.chat.completions.create(
                 model=settings.llm_model,
-                temperature=0.1,
+                temperature=settings.llm_temperature,
                 messages=[
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": json.dumps(self._brief(request), ensure_ascii=False)},
@@ -261,10 +261,19 @@ class LlmReviewer:
                 for role, text in (data.get("notifications") or {}).items()
                 if role in ("cleaner", "property", "grid", "admin") and text
             }
+            # 白名单钳制：LLM 可能返回 "high"/"P3" 等非法值，
+            # 下游 taxonomy.LEVELS[level] 索引会 KeyError 直接 500
+            decision = str(data.get("decision") or "confirm").lower()
+            if decision not in ("confirm", "suppress", "merge"):
+                decision = "confirm"
+            level = str(data.get("level") or spec.level).upper()
+            if level not in taxonomy.LEVELS:
+                level = spec.level
+            risk = float(data.get("false_positive_risk", 0.2))
             return ReviewVerdict(
-                decision=str(data.get("decision", "confirm")),
-                level=str(data.get("level", spec.level)),
-                false_positive_risk=float(data.get("false_positive_risk", 0.2)),
+                decision=decision,
+                level=level,
+                false_positive_risk=round(min(max(risk, 0.0), 1.0), 4),
                 suggestion=str(data.get("suggestion", spec.suggestion)),
                 workorder_title=str(data.get("workorder_title", f"{request.station_name}·{spec.name}")),
                 workorder_body=str(data.get("workorder_body", "")),

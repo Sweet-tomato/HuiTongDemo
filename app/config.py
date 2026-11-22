@@ -27,6 +27,24 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
+def _env_int_map(name: str, default: dict[str, int]) -> dict[str, int]:
+    """解析 `key=value,key=value` 形式的整数映射并覆盖到默认值上。
+
+    例如 EDGE_CONFIRM_FRAMES="fire=2,overflow=5" 只改这两个事件的确认帧数，
+    其余沿用内置表；格式错误或空值静默忽略，保证配置永远可用。
+    """
+    result = dict(default)
+    for item in os.environ.get(name, "").split(","):
+        key, sep, value = item.partition("=")
+        if not sep:
+            continue
+        try:
+            result[key.strip()] = int(value)
+        except ValueError:
+            continue
+    return result
+
+
 @dataclass(slots=True)
 class Settings:
     app_name: str = "慧瞳净界 —— 社区垃圾站点智能识别与预警系统"
@@ -42,14 +60,17 @@ class Settings:
     # 边缘侧（文档指标：单路 ≥10 FPS，端侧响应 ≤3 秒）
     infer_fps_target: float = _env_float("INFER_FPS_TARGET", 12.0)
     edge_confirm_frames: dict[str, int] = field(
-        default_factory=lambda: {
-            "fire": 2,
-            "smoke": 2,
-            "overflow": 3,
-            "litter": 3,
-            "mixed_waste": 2,
-            "dumping": 2,
-        }
+        default_factory=lambda: _env_int_map(
+            "EDGE_CONFIRM_FRAMES",
+            {
+                "fire": 2,
+                "smoke": 2,
+                "overflow": 3,
+                "litter": 3,
+                "mixed_waste": 2,
+                "dumping": 2,
+            },
+        )
     )
     edge_close_misses: int = _env_int("EDGE_CLOSE_MISSES", 4)
     edge_cooldown_seconds: float = _env_float("EDGE_COOLDOWN_SECONDS", 45.0)
@@ -129,6 +150,10 @@ class Settings:
     frame_source: str = os.environ.get("FRAME_SOURCE", "sim").lower()
     rtsp_target_fps: float = _env_float("RTSP_TARGET_FPS", 2.0)
     rtsp_reconnect_seconds: float = _env_float("RTSP_RECONNECT_SECONDS", 3.0)
+    # cv2.VideoCapture 打开超时（FFmpeg 后端）：死地址不设超时会让拉流线程长时间阻塞
+    rtsp_open_timeout_ms: int = _env_int("RTSP_OPEN_TIMEOUT_MS", 5000)
+    # 时序表保留窗口（edge_frames / fill_samples）：0 = 不清理
+    retention_hours: float = _env_float("RETENTION_HOURS", 24.0)
     rtsp_urls: dict[str, str] = field(
         default_factory=lambda: {
             key.strip(): value.strip()

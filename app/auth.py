@@ -31,6 +31,10 @@ SECURITY_DIR = Path(__file__).resolve().parent / "security"
 MODEL_PATH = SECURITY_DIR / "model.conf"
 POLICY_PATH = SECURITY_DIR / "policy.csv"
 
+# 站点资源目前只归属一个默认社区（stations 表没有 community 字段），
+# 非本社区的账号一律看不到站点数据，保证跨社区隔离
+DEFAULT_COMMUNITY = "C-001"
+
 
 # --------------------------------------------------------------------------- #
 # 数据模型（独立 sqlite 文件 + aiosqlite，避免与业务库的原始 sqlite3 连接抢写锁）
@@ -175,19 +179,25 @@ def _dev_actor(request: Request | None = None) -> Actor:
 
 
 async def _stations_of(user: User, request: Request) -> list[str]:
-    """管理员 = 本社区全部站点；其他人 = user_stations 绑定的站点（且必须在社区内）。"""
+    """行级数据范围：
+
+    - admin / property 是社区级角色，可见本社区全部站点（物业要统筹整个社区）；
+    - cleaner / grid 按 user_stations 绑定收窄；
+    - 站点只归属默认社区，其他社区账号一律看不到（跨社区隔离）。
+    """
     ctx = getattr(request.app.state, "ctx", None)
     community_stations: list[str] = [s.id for s in ctx.store.list_stations()] if ctx is not None else []
-    if user.role == "admin":
+    if user.community_id != DEFAULT_COMMUNITY:
+        return []
+    if user.role in ("admin", "property"):
         return community_stations
     session_factory = _ensure_engine()
     async with session_factory() as session:
         rows = await session.execute(
             select(UserStation.station_id).where(UserStation.user_id == user.id)
         )
-    bound = [row[0] for row in rows]
-    allowed = set(bound if user.community_id == "C-001" else [])
-    return [sid for sid in community_stations if sid in allowed]
+    bound = {row[0] for row in rows}
+    return [sid for sid in community_stations if sid in bound]
 
 
 async def _actor_of(user: User, request: Request) -> Actor:

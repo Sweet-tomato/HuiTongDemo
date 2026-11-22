@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import random
+import threading
 import time
 from collections import deque
 from datetime import datetime
@@ -91,7 +92,7 @@ class EdgeNode:
         self.detector = detector
         self.tracker = tracker
         self._state: dict[str, dict[str, Any]] = {}
-        self._lock = __import__("threading").RLock()
+        self._lock = threading.RLock()
 
     def state_of(self, station_id: str) -> dict[str, Any]:
         with self._lock:

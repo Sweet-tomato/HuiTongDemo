@@ -60,20 +60,31 @@ class IoUTracker:
     def __init__(self, frame_w: int = 1280, frame_h: int = 720) -> None:
         self.frame_w = frame_w
         self.frame_h = frame_h
-        engine_cls = _load_track_engine() if settings.tracker_enabled else None
-        self.engine = engine_cls() if engine_cls else None
-        self.available = self.engine is not None
+        # 每站点一个 TrackEngine：各站点画面共用同一套归一化坐标（1280x720），
+        # 若全局单实例，A 站点与 B 站点同位置的同类框会被错配成同一 track_id。
+        self._engine_cls = _load_track_engine() if settings.tracker_enabled else None
+        self._engines: dict[str, Any] = {}
+        self._probe = self._engine_cls() if self._engine_cls else None
+        self.available = self._engine_cls is not None
+
+    def _engine_for(self, station_id: str) -> Any:
+        engine = self._engines.get(station_id)
+        if engine is None:
+            engine = self._engine_cls()
+            self._engines[station_id] = engine
+        return engine
 
     def describe(self) -> dict[str, Any]:
         return {
             "engine": self.name,
             "available": self.available,
-            "iou_match_threshold": getattr(self.engine, "iou_match_threshold", None),
-            "max_age_seconds": getattr(self.engine, "max_age_seconds", None),
+            "stations_tracked": len(self._engines),
+            "iou_match_threshold": getattr(self._probe, "iou_match_threshold", None),
+            "max_age_seconds": getattr(self._probe, "max_age_seconds", None),
         }
 
     def annotate(self, detections: list[Detection], frame: FramePacket) -> list[Detection]:
-        """给每条检测补 track_id（原地修改并返回）。"""
+        """给每条检测补 track_id（原地修改并返回）。跟踪状态按 station_id 隔离。"""
         if not self.available or not detections:
             return detections
         try:
@@ -91,7 +102,8 @@ class IoUTracker:
                 )
                 for det in detections
             ]
-            tracks = self.engine.update(payload)
+            tracks = self._engine_for(frame.station_id).update(payload)
+            # zip 天然容错：track 数少于检测数时多余检测保持 track_id=None
             for det, track in zip(detections, tracks):
                 det.track_id = int(track.track_id)
         except Exception:  # noqa: BLE001 - 跟踪失败不影响检测
