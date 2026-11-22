@@ -4,3 +4,5 @@ __pycache__/
 .venv/
 _*.py
 !**/__init__.py
+tools/bench/sidecar
+tools/bench/huitong_rs/target/
