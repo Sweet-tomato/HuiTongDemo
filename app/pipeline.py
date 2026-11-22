@@ -593,6 +593,9 @@ class Pipeline:
         stations = {s.id: s for s in self.store.list_stations()}
         out = []
         for station in stations.values():
+            # 停用站点不再参与满溢预测——点位都下线了，预测和派车都不应再看到它
+            if station.disabled:
+                continue
             samples = [FillSample(ts=t, fill_ratio=v) for t, v in self.store.fill_samples(station.id)]
             prediction = self.forecaster.predict(station, samples)
             out.append(
@@ -616,6 +619,8 @@ class Pipeline:
         stations = {s.id: s for s in self.store.list_stations()}
         preds = []
         for station in stations.values():
+            if station.disabled:
+                continue
             samples = [FillSample(ts=t, fill_ratio=v) for t, v in self.store.fill_samples(station.id)]
             preds.append(self.forecaster.predict(station, samples))
         plan = self.planner.plan(preds, stations)
@@ -677,6 +682,7 @@ class Pipeline:
                     "property_owner": station.property_owner,
                     "eta_minutes": prediction.get("eta_minutes"),
                     "confidence": prediction.get("confidence"),
+                    "disabled": station.disabled,
                     "open_cases": open_count,
                     "top_case": top_case,
                     "edge": edge_status.get(station.id, {}),

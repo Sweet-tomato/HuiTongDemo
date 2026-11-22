@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS stations (
     fill_ratio REAL DEFAULT 0.2,
     phase TEXT DEFAULT 'day',
     cleaner TEXT, grid_member TEXT, property_owner TEXT,
-    last_seen TEXT
+    last_seen TEXT,
+    disabled INTEGER DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS fill_samples (
@@ -202,10 +203,12 @@ class Store:
         self.seed()
 
     def _migrate(self) -> None:
-        """轻量迁移：老库里补 stations.rtsp_url。"""
+        """轻量迁移：老库里补 stations.rtsp_url / stations.disabled。"""
         columns = {row[1] for row in self._conn.execute("PRAGMA table_info(stations)")}
         if "rtsp_url" not in columns:
             self._conn.execute("ALTER TABLE stations ADD COLUMN rtsp_url TEXT")
+        if "disabled" not in columns:
+            self._conn.execute("ALTER TABLE stations ADD COLUMN disabled INTEGER DEFAULT 0")
         fill_cols = {row[1] for row in self._conn.execute("PRAGMA table_info(fill_samples)")}
         if "source" not in fill_cols:
             self._conn.execute("ALTER TABLE fill_samples ADD COLUMN source TEXT DEFAULT 'sim'")
@@ -254,6 +257,8 @@ class Store:
             cleaner=row["cleaner"], grid_member=row["grid_member"], property_owner=row["property_owner"],
             rtsp_url=row["rtsp_url"] if "rtsp_url" in row.keys() else None,
             last_seen=datetime.fromisoformat(row["last_seen"]) if row["last_seen"] else None,
+            # 老库没有 disabled 列时按未停用处理（_migrate 会补列，这里再防一手）
+            disabled=bool(row["disabled"]) if "disabled" in row.keys() else False,
         )
 
     def add_station(

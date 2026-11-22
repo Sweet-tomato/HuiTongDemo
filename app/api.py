@@ -23,8 +23,22 @@ from .schemas import (
     ScenarioOut,
     StationCreate,
     StationOut,
+    StationUpdate,
+    UserCreateRequest,
+    UserOut,
+    UserUpdateRequest,
 )
-from .auth import Actor, require_permission, require_station
+from .auth import (
+    Actor,
+    User,
+    create_community_user,
+    current_user_optional,
+    get_jwt_strategy,
+    list_community_users,
+    require_permission,
+    require_station,
+    update_community_user,
+)
 from .contracts import FramePacket
 from .utils import new_frame_id, now, ts
 
@@ -93,6 +107,70 @@ def auth_me(actor: Actor = Depends(require_permission("/cases", "read"))) -> dic
     }
 
 
+@router.post("/auth/refresh", tags=["系统"])
+async def auth_refresh(user: User | None = Depends(current_user_optional)) -> dict:
+    """刷新 JWT：旧 token 仍在有效期内时换发新 token。
+
+    采用"有效 token 换新"的轮换制而非独立 refresh token 表——
+    演示规模下不维护吊销状态；token 已过期则 401，前端重新走 /auth/jwt/login。
+    """
+    if not settings.auth_enabled:
+        return {"access_token": None, "token_type": "bearer", "detail": "开发态未启用认证，无需令牌"}
+    if user is None:
+        raise HTTPException(status_code=401, detail="未登录或登录态已失效")
+    return {"access_token": await get_jwt_strategy().write_token(user), "token_type": "bearer"}
+
+
+# --------------------------------------------------------------------------- #
+# 账号管理（admin 专属，社区内收窄）：/users 走 Casbin '*' 通配，非 admin 一律 403
+# --------------------------------------------------------------------------- #
+@router.get("/users", response_model=list[UserOut], tags=["系统"])
+async def list_users(actor: Actor = Depends(require_permission("/users", "read"))) -> list[dict]:
+    return await list_community_users(actor.community_id)
+
+
+@router.post("/users", response_model=UserOut, status_code=201, tags=["系统"])
+async def create_user(request: Request, payload: UserCreateRequest, actor: Actor = Depends(require_permission("/users", "write"))) -> dict:
+    # station_ids 先对照业务库校验，避免绑到不存在的站点（错绑=行级范围永远为空）
+    bad = [sid for sid in payload.station_ids if ctx_of(request).store.get_station(sid) is None]
+    if bad:
+        raise HTTPException(status_code=400, detail=f"未知站点：{bad}")
+    try:
+        return await create_community_user(
+            email=payload.email,
+            password=payload.password,
+            role=payload.role,
+            display_name=payload.display_name,
+            community_id=actor.community_id,
+            station_ids=payload.station_ids,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+
+@router.patch("/users/{user_id}", response_model=UserOut, tags=["系统"])
+async def update_user(request: Request, user_id: str, payload: UserUpdateRequest, actor: Actor = Depends(require_permission("/users", "write"))) -> dict:
+    # 自锁保护：把自己停用/降级会立刻失去管理能力且无人能救回（单 admin 场景直接死锁）
+    if user_id == actor.id and (payload.is_active is False or (payload.role is not None and payload.role != actor.role)):
+        raise HTTPException(status_code=400, detail="不能停用或降级自己的账号")
+    if payload.station_ids is not None:
+        bad = [sid for sid in payload.station_ids if ctx_of(request).store.get_station(sid) is None]
+        if bad:
+            raise HTTPException(status_code=400, detail=f"未知站点：{bad}")
+    user = await update_community_user(
+        user_id,
+        actor.community_id,
+        role=payload.role,
+        display_name=payload.display_name,
+        station_ids=payload.station_ids,
+        is_active=payload.is_active,
+        password=payload.password,
+    )
+    if user is None:
+        raise HTTPException(status_code=404, detail="用户不存在或无权限")
+    return user
+
+
 @router.get("/meta", tags=["系统"])
 def meta() -> dict[str, object]:
     return {
@@ -146,6 +224,46 @@ def create_station(request: Request, payload: StationCreate, actor: Actor = Depe
         fill_ratio=payload.fill_ratio,
     )
     return next(s for s in ctx.pipeline.stations_payload() if s["id"] == station.id)
+
+
+def _station_in_scope(request: Request, station_id: str, actor: Actor) -> bool:
+    """行级范围检查：不存在或不在可见站点内都判 False（路由层 404，不泄露存在性）。"""
+    station = ctx_of(request).store.get_station(station_id)
+    return station is not None and station.id in actor.station_ids
+
+
+def _station_payload(request: Request, station_id: str) -> dict | None:
+    # stations_payload 内含预测+工单聚合，调用方应先用 _station_in_scope 判过再取
+    return next((s for s in ctx_of(request).pipeline.stations_payload() if s["id"] == station_id), None)
+
+
+@router.get("/stations/{station_id}", response_model=StationOut, tags=["感知层"])
+def get_station(request: Request, station_id: str, actor: Actor = Depends(require_permission("/stations", "read"))) -> dict:
+    if not _station_in_scope(request, station_id, actor):
+        raise HTTPException(status_code=404, detail="站点不存在或无权限")
+    return _station_payload(request, station_id)
+
+
+@router.patch("/stations/{station_id}", response_model=StationOut, tags=["感知层"])
+def update_station(request: Request, station_id: str, payload: StationUpdate, actor: Actor = Depends(require_permission("/stations", "write"))) -> dict:
+    if not _station_in_scope(request, station_id, actor):
+        raise HTTPException(status_code=404, detail="站点不存在或无权限")
+    # 白名单来自 StationUpdate 的字段定义；exclude_unset 保证"没传的字段不碰"
+    fields = payload.model_dump(exclude_unset=True)
+    if fields.get("rtsp_url") == "":
+        fields["rtsp_url"] = None  # 空字符串语义 = 清除拉流地址
+    ctx_of(request).store.update_station(station_id, **fields)
+    return _station_payload(request, station_id)
+
+
+@router.delete("/stations/{station_id}", response_model=StationOut, tags=["感知层"])
+def disable_station(request: Request, station_id: str, actor: Actor = Depends(require_permission("/stations", "write"))) -> dict:
+    """停用站点（软删除）：置 disabled 标志而非删行——工单/帧/时序历史全部保留，
+    预测与调度不再纳入，模拟 tick 不再驱动；PATCH {"disabled": false} 可恢复。"""
+    if not _station_in_scope(request, station_id, actor):
+        raise HTTPException(status_code=404, detail="站点不存在或无权限")
+    ctx_of(request).store.update_station(station_id, disabled=True)
+    return _station_payload(request, station_id)
 
 
 @router.get("/detector", tags=["边缘层"])

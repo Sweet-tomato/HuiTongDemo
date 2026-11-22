@@ -41,6 +41,8 @@ class Station:
     property_owner: str = "物业-王主管"
     rtsp_url: str | None = None
     last_seen: datetime | None = None
+    # 软停用：DELETE /stations/{id} 只置位不删行，保留工单/帧历史，可 PATCH 恢复
+    disabled: bool = False
 
 
 @dataclass(slots=True)

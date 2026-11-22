@@ -85,7 +85,8 @@ class StationSimulator:
                 self._tick_count += 1
                 self.last_tick_at = now().isoformat(timespec="seconds")
                 for station in self.store.list_stations():
-                    if not station.online:
+                    # 停用站点不再产生模拟帧；offline 的是设备断线（仍可能是临时状态）
+                    if not station.online or station.disabled:
                         continue
                     phase = "day" if 6 <= now().hour < 19 else "night"
                     if settings.fill_source == "vision":

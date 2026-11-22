@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "慧瞳净界 —— 社区垃圾站点智能识别与预警系统（正式业务版）",
-    "description": "仅包含生产环境对外的业务接口：站点接入、边缘状态、事件与工单闭环、角色待办、推送台账、日报、满溢预测与清运调度、总览与指标。\n\n已剔除演示接口（/demo/*、/samples*）与演示字段（forced_events、forced_confidence、simulate_unresolved）。",
+    "description": "仅包含生产环境对外的业务接口：站点接入、边缘状态、事件与工单闭环、角色待办、推送台账、日报、满溢预测与清运调度、总览与指标、账号管理与令牌刷新。\n\n已剔除演示接口（/demo/*、/samples*）与演示字段（forced_events、forced_confidence、simulate_unresolved）。",
     "version": "0.6.0-demo"
   },
   "paths": {
@@ -26,7 +26,8 @@
               }
             }
           }
-        }
+        },
+        "parameters": []
       }
     },
     "/api/v1/auth/config": {
@@ -50,7 +51,8 @@
               }
             }
           }
-        }
+        },
+        "parameters": []
       }
     },
     "/api/v1/auth/me": {
@@ -79,7 +81,171 @@
           {
             "OAuth2PasswordBearer": []
           }
-        ]
+        ],
+        "parameters": []
+      }
+    },
+    "/api/v1/auth/refresh": {
+      "post": {
+        "tags": [
+          "系统"
+        ],
+        "summary": "Auth Refresh",
+        "description": "刷新 JWT：旧 token 仍在有效期内时换发新 token。\n\n采用\"有效 token 换新\"的轮换制而非独立 refresh token 表——\n演示规模下不维护吊销状态；token 已过期则 401，前端重新走 /auth/jwt/login。",
+        "operationId": "auth_refresh_api_v1_auth_refresh_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Auth Refresh Api V1 Auth Refresh Post"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": []
+      }
+    },
+    "/api/v1/users": {
+      "get": {
+        "tags": [
+          "系统"
+        ],
+        "summary": "List Users",
+        "operationId": "list_users_api_v1_users_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/UserOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Users Api V1 Users Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": []
+      },
+      "post": {
+        "tags": [
+          "系统"
+        ],
+        "summary": "Create User",
+        "operationId": "create_user_api_v1_users_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": []
+      }
+    },
+    "/api/v1/users/{user_id}": {
+      "patch": {
+        "tags": [
+          "系统"
+        ],
+        "summary": "Update User",
+        "operationId": "update_user_api_v1_users__user_id__patch",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/meta": {
@@ -102,7 +268,8 @@
               }
             }
           }
-        }
+        },
+        "parameters": []
       }
     },
     "/api/v1/stations": {
@@ -132,7 +299,8 @@
           {
             "OAuth2PasswordBearer": []
           }
-        ]
+        ],
+        "parameters": []
       },
       "post": {
         "tags": [
@@ -176,7 +344,156 @@
           {
             "OAuth2PasswordBearer": []
           }
-        ]
+        ],
+        "parameters": []
+      }
+    },
+    "/api/v1/stations/{station_id}": {
+      "get": {
+        "tags": [
+          "感知层"
+        ],
+        "summary": "Get Station",
+        "operationId": "get_station_api_v1_stations__station_id__get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "station_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Station Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StationOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "感知层"
+        ],
+        "summary": "Update Station",
+        "operationId": "update_station_api_v1_stations__station_id__patch",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "station_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Station Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StationUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StationOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "感知层"
+        ],
+        "summary": "Disable Station",
+        "description": "停用站点（软删除）：置 disabled 标志而非删行——工单/帧/时序历史全部保留，\n预测与调度不再纳入，模拟 tick 不再驱动；PATCH {\"disabled\": false} 可恢复。",
+        "operationId": "disable_station_api_v1_stations__station_id__delete",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "station_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Station Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StationOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/detector": {
@@ -199,7 +516,13 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": []
       }
     },
     "/api/v1/stations/{station_id}/frames": {
@@ -209,6 +532,11 @@
         ],
         "summary": "Ingest Frame",
         "operationId": "ingest_frame_api_v1_stations__station_id__frames_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "station_id",
@@ -300,7 +628,8 @@
           {
             "OAuth2PasswordBearer": []
           }
-        ]
+        ],
+        "parameters": []
       }
     },
     "/api/v1/edge/status": {
@@ -323,7 +652,13 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": []
       }
     },
     "/api/v1/stations/{station_id}/edge/{action}": {
@@ -461,7 +796,8 @@
           {
             "OAuth2PasswordBearer": []
           }
-        ]
+        ],
+        "parameters": []
       }
     },
     "/api/v1/streams": {
@@ -490,7 +826,8 @@
           {
             "OAuth2PasswordBearer": []
           }
-        ]
+        ],
+        "parameters": []
       }
     },
     "/api/v1/stations/{station_id}/stream/{action}": {
@@ -1065,7 +1402,8 @@
           {
             "OAuth2PasswordBearer": []
           }
-        ]
+        ],
+        "parameters": []
       }
     },
     "/api/v1/dispatch/plan": {
@@ -1093,7 +1431,8 @@
           {
             "OAuth2PasswordBearer": []
           }
-        ]
+        ],
+        "parameters": []
       }
     },
     "/api/v1/dispatch/plans": {
@@ -1222,7 +1561,13 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": []
       }
     },
     "/api/v1/reports/summary": {
@@ -1251,7 +1596,8 @@
           {
             "OAuth2PasswordBearer": []
           }
-        ]
+        ],
+        "parameters": []
       }
     },
     "/api/v1/reports/digest": {
@@ -1280,7 +1626,8 @@
           {
             "OAuth2PasswordBearer": []
           }
-        ]
+        ],
+        "parameters": []
       }
     },
     "/api/v1/overview": {
@@ -1308,7 +1655,8 @@
           {
             "OAuth2PasswordBearer": []
           }
-        ]
+        ],
+        "parameters": []
       }
     },
     "/api/v1/metrics": {
@@ -1336,7 +1684,8 @@
           {
             "OAuth2PasswordBearer": []
           }
-        ]
+        ],
+        "parameters": []
       }
     },
     "/api/v1/auth/jwt/login": {
@@ -1405,7 +1754,8 @@
               }
             }
           }
-        }
+        },
+        "parameters": []
       }
     },
     "/api/v1/auth/jwt/logout": {
@@ -1432,7 +1782,8 @@
           {
             "OAuth2PasswordBearer": []
           }
-        ]
+        ],
+        "parameters": []
       }
     }
   },
@@ -2229,10 +2580,26 @@
             ],
             "title": "Eta Minutes"
           },
+          "rtsp_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rtsp Url"
+          },
           "open_cases": {
             "type": "integer",
             "title": "Open Cases",
             "default": 0
+          },
+          "disabled": {
+            "type": "boolean",
+            "title": "Disabled",
+            "default": false
           }
         },
         "type": "object",
@@ -2251,6 +2618,312 @@
           "property_owner"
         ],
         "title": "StationOut"
+      },
+      "StationUpdate": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "address": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "lat": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 90.0,
+                "minimum": -90.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lat"
+          },
+          "lng": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 180.0,
+                "minimum": -180.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lng"
+          },
+          "camera": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Camera"
+          },
+          "edge_device": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edge Device"
+          },
+          "cleaner": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cleaner"
+          },
+          "grid_member": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grid Member"
+          },
+          "property_owner": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Property Owner"
+          },
+          "rtsp_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rtsp Url",
+            "description": "拉流地址；传空字符串清除"
+          },
+          "disabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disabled",
+            "description": "停用/恢复站点（DELETE 的软删除也是置这个位）"
+          }
+        },
+        "type": "object",
+        "title": "StationUpdate",
+        "description": "PATCH /stations/{id}：只给 None 哨兵的字段不参与更新（与 create 的全字段必填分开）。"
+      },
+      "UserCreateRequest": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 120,
+            "pattern": "^[^@\\s]+@[^@\\s]+$",
+            "title": "Email"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 8,
+            "title": "Password"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role",
+            "default": "cleaner"
+          },
+          "display_name": {
+            "type": "string",
+            "maxLength": 40,
+            "title": "Display Name",
+            "default": ""
+          },
+          "station_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Station Ids",
+            "description": "cleaner/grid 的行级数据范围；admin/property 为社区级，绑定无作用"
+          }
+        },
+        "type": "object",
+        "required": [
+          "email",
+          "password"
+        ],
+        "title": "UserCreateRequest"
+      },
+      "UserOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "role_name": {
+            "type": "string",
+            "title": "Role Name"
+          },
+          "community_id": {
+            "type": "string",
+            "title": "Community Id"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active"
+          },
+          "is_superuser": {
+            "type": "boolean",
+            "title": "Is Superuser"
+          },
+          "station_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Station Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "email",
+          "role",
+          "role_name",
+          "community_id",
+          "display_name",
+          "is_active",
+          "is_superuser"
+        ],
+        "title": "UserOut"
+      },
+      "UserUpdateRequest": {
+        "properties": {
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "station_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Station Ids"
+          },
+          "is_active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Active",
+            "description": "停用账号：已签发 JWT 立即失效（active=True 依赖会拒收）"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 8
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password",
+            "description": "管理员重置密码"
+          }
+        },
+        "type": "object",
+        "title": "UserUpdateRequest"
       },
       "ValidationError": {
         "properties": {

@@ -21,10 +21,11 @@ from fastapi_users import BaseUserManager, FastAPIUsers, UUIDIDMixin, schemas
 from fastapi_users.authentication import AuthenticationBackend, BearerTransport, JWTStrategy
 from fastapi_users.db import SQLAlchemyBaseUserTableUUID, SQLAlchemyUserDatabase
 from fastapi_users.password import PasswordHelper
-from sqlalchemy import ForeignKey, String, select
+from sqlalchemy import ForeignKey, String, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from . import taxonomy
 from .config import settings
 
 SECURITY_DIR = Path(__file__).resolve().parent / "security"
@@ -297,3 +298,118 @@ async def init_auth() -> None:
     await create_tables()
     get_enforcer()
     await seed_users()
+
+
+# --------------------------------------------------------------------------- #
+# 账号管理（/users 接口）：查询与写入一律按操作者社区收窄，
+# admin 也看不到/改不到其他社区的账号（与业务数据的跨社区隔离同口径）。
+# --------------------------------------------------------------------------- #
+def user_public(user: User, station_ids: list[str]) -> dict[str, Any]:
+    """对外用户对象：只放安全字段，hashed_password 等内部列永远不出这个函数。"""
+    return {
+        "id": str(user.id),
+        "email": user.email,
+        "role": user.role,
+        "role_name": taxonomy.ROLES.get(user.role, {}).get("name", user.role),
+        "community_id": user.community_id,
+        "display_name": user.display_name,
+        "is_active": user.is_active,
+        "is_superuser": user.is_superuser,
+        "station_ids": station_ids,
+    }
+
+
+async def _user_station_ids(session: AsyncSession, user_id: uuid.UUID) -> list[str]:
+    rows = await session.execute(
+        select(UserStation.station_id).where(UserStation.user_id == user_id).order_by(UserStation.station_id)
+    )
+    return [row[0] for row in rows]
+
+
+async def list_community_users(community_id: str) -> list[dict[str, Any]]:
+    session_factory = _ensure_engine()
+    async with session_factory() as session:
+        users = (
+            await session.execute(
+                select(User).where(User.community_id == community_id).order_by(User.email)
+            )
+        ).scalars().all()
+        bindings: dict[uuid.UUID, list[str]] = {u.id: [] for u in users}
+        if users:
+            rows = await session.execute(
+                select(UserStation.user_id, UserStation.station_id).where(
+                    UserStation.user_id.in_([u.id for u in users])
+                )
+            )
+            for uid, sid in rows:
+                bindings[uid].append(sid)
+    return [user_public(u, sorted(bindings[u.id])) for u in users]
+
+
+async def create_community_user(
+    *, email: str, password: str, role: str, display_name: str,
+    community_id: str, station_ids: list[str],
+) -> dict[str, Any]:
+    """创建账号；邮箱重复抛 ValueError（路由层映射 409）。
+
+    community_id 由路由层强制传操作者的社区——接口层不接受跨社区开户请求体字段。
+    """
+    session_factory = _ensure_engine()
+    async with session_factory() as session:
+        exists = await session.execute(select(User.id).where(User.email == email))
+        if exists.first() is not None:
+            raise ValueError("该邮箱已被注册")
+        user = User(
+            email=email,
+            hashed_password=_password_helper.hash(password),
+            is_active=True,
+            is_verified=True,
+            is_superuser=False,
+            role=role,
+            community_id=community_id,
+            display_name=display_name,
+        )
+        session.add(user)
+        await session.flush()
+        for sid in station_ids:
+            session.add(UserStation(user_id=user.id, station_id=sid))
+        await session.commit()
+        return user_public(user, sorted(station_ids))
+
+
+async def update_community_user(
+    user_id: str,
+    community_id: str,
+    *,
+    role: str | None = None,
+    display_name: str | None = None,
+    station_ids: list[str] | None = None,
+    is_active: bool | None = None,
+    password: str | None = None,
+) -> dict[str, Any] | None:
+    """更新账号；用户不存在或属于其他社区返回 None（路由层按 404，不泄露存在性）。"""
+    try:
+        uid = uuid.UUID(user_id)
+    except ValueError:
+        return None
+    session_factory = _ensure_engine()
+    async with session_factory() as session:
+        user = await session.get(User, uid)
+        if user is None or user.community_id != community_id:
+            return None
+        if role is not None:
+            user.role = role
+        if display_name is not None:
+            user.display_name = display_name
+        if is_active is not None:
+            user.is_active = is_active
+        if password:
+            user.hashed_password = _password_helper.hash(password)
+        if station_ids is not None:
+            # 绑定是整组替换而非增量合并：PATCH 语义里给什么就是什么，
+            # 避免"加一个绑定还得先查旧绑定"的竞态
+            await session.execute(delete(UserStation).where(UserStation.user_id == uid))
+            for sid in station_ids:
+                session.add(UserStation(user_id=uid, station_id=sid))
+        await session.commit()
+        return user_public(user, await _user_station_ids(session, uid))
