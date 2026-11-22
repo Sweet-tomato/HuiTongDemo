@@ -35,15 +35,31 @@ jobs:
       SIM_ENABLED: "0"
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: HuiTongDemo
+
+      # HuiTongDemo 通过 BASE_DIR.parent / "Ecoscout" 引用兄弟仓库；放到同级目录。
+      # sparse-checkout 只取代码，排除 app/models/ 下 218MB 权重（用例只需源码模块）。
+      - name: 检出 Ecoscout 源码（排除大权重）
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/Nyzeep/Ecoscout.git ../Ecoscout
+          cd ../Ecoscout
+          git sparse-checkout set app
+          git rm -r --cached app/models -q 2>/dev/null || true
+          rm -rf app/models
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - name: 安装精简依赖（去掉 torch/torchvision 大件）
+        working-directory: HuiTongDemo
         run: |
           grep -vE '^(torch|torchvision)([<>!=]|$)' requirements.txt > /tmp/requirements-ci.txt
           cat /tmp/requirements-ci.txt
           pip install -r /tmp/requirements-ci.txt
       - name: 单元测试
+        working-directory: HuiTongDemo
         run: python -m pytest -q tests
       - name: 文档一致性校验（离线，无需启动 8020）
+        working-directory: HuiTongDemo
         run: python tools/check_business_doc.py
