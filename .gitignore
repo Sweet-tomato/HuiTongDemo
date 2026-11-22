@@ -3,3 +3,4 @@ __pycache__/
 *.pyc
 .venv/
 _*.py
+!**/__init__.py
