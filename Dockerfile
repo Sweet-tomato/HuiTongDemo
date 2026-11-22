@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # =============================================================================
 # 慧瞳净界 Demo —— 一体化镜像
 #
@@ -40,14 +39,14 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-# ---- 运行期系统库 ---------------------------------------------------------------
+# ---- 运行期系统库---------------------------------------------------------------
 # opencv-python-headless 需要 libglib2.0（去掉 GUI 依赖后仍要 glib），
 # onnxruntime 的 OpenMP 算子需要 libgomp；tzdata 供日志/时区显示。
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libglib2.0-0 libgomp1 tzdata \
     && rm -rf /var/lib/apt/lists/*
 
-# ---- Python 依赖 ---------------------------------------------------------------
+# ---- Python 依赖--------------------------------------------------------------
 # 先只拷依赖清单，最大化利用 Docker 层缓存：改业务代码不会重装依赖。
 COPY requirements.txt ./
 
@@ -62,11 +61,11 @@ RUN if [ "${INSTALL_TORCH}" = "1" ]; then \
         && uv pip install --system -r /tmp/requirements-slim.txt; \
     fi
 
-# ---- 应用代码 -------------------------------------------------------------------
+# ---- 应用代码------------------------------------------------------------------
 # 只拷运行必需的部分（tests/tools/docs 不进镜像，见 .dockerignore）
 COPY app ./app
 
-# ---- 非 root 用户与数据目录 -------------------------------------------------------
+# ---- 非 root 用户与数据目录-----------------------------------------------------
 # SQLite 两个库（业务库 + 认证库）都放 /data，挂卷即可持久化
 RUN useradd --create-home --uid 10001 huitong \
     && mkdir -p /data /app/samples \
