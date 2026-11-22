@@ -51,7 +51,8 @@ HuiTongDemo/
 │  ├─ schemas.py      # API 请求/响应模型（Pydantic v2）
 │  ├─ db.py           # SQLite 存储（7 张表）+ 种子站点
 │  ├─ edge.py         # SimulatedDetector（数字孪生）+ EdgeNode（帧率/离线缓存）
-│  ├─ edge_onnx.py    # OnnxDetector（复用 Ecoscout 权重与解码）+ HybridDetector
+│  ├─ edge_onnx.py    # OnnxDetector（YOLOv8 权重 + 自包含解码）+ HybridDetector
+│  ├─ yolo_backend.py # 自包含 ONNX 后端（letterbox/解码/NMS）
 │  ├─ rules.py        # 事件规则引擎：连续 N 帧、冷却、状态机
 │  ├─ review.py       # MockVlmReviewer（规则化）/ LlmReviewer（openai SDK）
 │  ├─ ops.py          # 分级推送 + 复检核销
@@ -110,17 +111,18 @@ Windows 一键：双击 `start.bat`（内部调 `start.ps1`：检查依赖 → �
 - **业务**：`torch`+`torchvision`（桶体颜色，可关）/ `ortools` / `apscheduler` / `apprise` / `openai`
 - **测试**：`pytest` / `Pillow`；截图工具另需 `playwright`（可选，注释在文件末尾）
 
-真实 ONNX 推理要求 demo 目录与 Ecoscout 工程**同级**：
+真实 ONNX 推理只需把权重放进 `model/`（已 gitignore，属本机资产）：
 
 ```text
-智能体/
-├─ Ecoscout/                 # 权重与解码代码来源
-│  ├─ app/services/inference.py   # OnnxYoloBackend（被本 demo 动态导入）
-│  └─ app/models/{garbege,fire_smoke,only_fire}.onnx
-└─ HuiTongDemo/              # 本 demo
+HuiTongDemo/
+├─ model/
+│  ├─ garbage_se.onnx         # 垃圾检测 (Garbage/GarbageBin/Overflow)
+│  ├─ fire_smoke_p2.onnx      # 烟火检测 (tools/export_onnx.py 从 .pt 导出)
+│  └─ bin_color_resnet18.pt   # 桶体颜色分类 (torch, 可关)
+└─ samples/                   # 示例画面 (jpg/png, 控制台可直接跑)
 ```
 
-默认路径就是 `../Ecoscout` 与 `../Ecoscout/app/models`（见 `ECOSCOUT_ROOT` / `MODEL_DIR`）。权重缺失时不会阻断启动，`GET /api/v1/detector` 的 `errors` 会说明原因，主链路自动只走数字孪生。
+解码与桶色推理均为本仓库自包含实现（`app/yolo_backend.py` / `app/bin_color.py`），不再要求 Ecoscout 同级目录。权重缺失时不会阻断启动，`GET /api/v1/detector` 的 `errors` 会说明原因，主链路自动只走数字孪生。Docker 运行时挂载：`-v ./model:/app/model:ro`。
 
 ### 2.4 验证
 
@@ -157,8 +159,8 @@ python -m pytest tests -q
 | **FastAPI** + uvicorn + Pydantic v2 + python-multipart | REST 路由、请求校验、OpenAPI、静态资源与控制台托管 | 手写 `http.server` 路由表、手写参数解析与校验、手写 Swagger | `app/main.py`、`app/api.py`、`app/schemas.py`、`requirements.txt` |
 | **SQLite**（stdlib `sqlite3`，WAL 模式） | 站点 / 帧 / 工单 / 时间线 / 推送 / 满溢时序 / 计划 共 7 张表 | 自研文件存储或进程内字典（重启即丢） | `app/db.py` |
 | **onnxruntime**（CPU）+ **opencv-python-headless** | YOLOv8 ONNX 推理；base64 图像解码（`cv2.imdecode`） | 手写推理后端、手写解码 | `app/edge_onnx.py: OnnxDetector.detect/_decode` |
-| **Ecoscout 推理代码复用**（`app/services/inference.py: OnnxYoloBackend`） | letterbox 预处理、YOLOv8 输出解码、按类 NMS | 原本要自己实现的预处理 / DFL 解码 / NMS | `app/edge_onnx.py: _load_ecoscout_backend()`（按文件路径 `importlib` 导入，不引入 Ecoscout 的包级依赖）、`_read_names()`（读 ONNX 元数据 `names`）、`_NAME_TO_KEY` 类别映射、`_merge()` 多模型去重 |
-| **Ecoscout 桶体颜色模型复用**（`bin_color_resnet18.pt` + `bin_color_service.py`） | 桶体裁剪后跑 ResNet18，补 `bin_color` / `bin_type`（蓝可回收 / 绿厨余 / 红有害 / 灰其他），作为混投研判证据 | 手写颜色阈值判定（受光照影响大） | `app/bin_color.py: BinColorService`、`app/edge_onnx.py` 桶体分支、`app/review.py` 证据链 |
+| **本仓库 YOLOv8 解码**（`app/yolo_backend.py: YoloOnnxBackend`） | letterbox 预处理、YOLOv8 输出解码、按类 NMS | 原本要复用外部工程的推理代码 | `app/edge_onnx.py: OnnxDetector`、`_read_names()`（读 ONNX 元数据 `names`）、`_NAME_TO_KEY` 类别映射、`_merge()` 多模型去重 |
+| **桶体颜色分类**（`bin_color_resnet18.pt` + `app/bin_color.py` 自包含推理） | 桶体裁剪后跑 ResNet18，补 `bin_color` / `bin_type`（蓝可回收 / 绿厨余 / 红有害 / 灰其他），作为混投研判证据 | 手写颜色阈值判定（受光照影响大） | `app/bin_color.py: BinColorService/_ResNet18Classifier`、`app/edge_onnx.py` 桶体分支、`app/review.py` 证据链 |
 | **Ecoscout HTTP 服务**（`POST /api/detect/base64`） | 检测下沉到独立进程：进程/版本解耦、多机部署，超时或不可用自动降级数字孪生 | 进程内 import 的强耦合（模型升级要重启 demo） | `app/edge_http.py: EcoscoutHttpDetector`、`app/edge_onnx.py: HybridDetector(mode="http")` |
 | **Google OR-Tools**（`ortools.constraint_solver`） | CVRPTW 清运路线：以预测满溢时间为最迟到达时间窗，最小化总里程 | 手写"最近邻贪心 + 排序"（旧实现） | `app/forecast.py: OrtoolsRoutePlanner.plan()` |
 | **APScheduler**（`BackgroundScheduler`） | ① 站点模拟 tick（`SIM_TICK_SECONDS`）② 超时升级扫描（`max(3s, 3×tick)`） | 手写 `threading.Timer` 循环 / 自建调度器 | `app/sim.py: StationSimulator.start()` |
@@ -173,7 +175,7 @@ python -m pytest tests -q
 
 | 缺什么 | 系统行为 | 看哪里 |
 | --- | --- | --- |
-| 缺 ONNX 权重或 Ecoscout 工程 | `OnnxDetector.loaded=False`，`HybridDetector` 全走数字孪生；`/detector` 返回 `errors` | `app/edge_onnx.py` |
+| 缺 ONNX 权重 | `OnnxDetector.loaded=False`，`HybridDetector` 全走数字孪生；`/detector` 返回 `errors` | `app/edge_onnx.py` |
 | 未配置 `APPRISE_URLS` | 只有站内通道 `inapp`；高危事件也不会有第二通道 | `app/ops.py: channels_for()` |
 | 未配置 `LLM_*`（三者任一为空） | 走 `MockVlmReviewer`，结果可复现；配齐后自动切 `LlmReviewer`，调用异常再回退 Mock | `app/review.py: build_reviewer()` |
 | 未装 OR-Tools | `/dispatch/plan` 在 `import ortools` 处失败 → 全局 500（不会静默给错方案） | `app/forecast.py` |
@@ -184,7 +186,7 @@ python -m pytest tests -q
 ### 3.2 与 Ecoscout 的两种联动模式
 
 ```powershell
-# 模式 1（默认）：本进程直接跑 ONNX，复用 Ecoscout 权重 + 解码代码 + 颜色模型
+# 模式 1（默认）：本进程直接跑 ONNX，权重在 ./model，解码与颜色分类自包含
 $env:DETECTOR_MODE="local"
 
 # 模式 2：检测下沉到独立 Ecoscout 服务（先把它跑起来）
@@ -199,7 +201,7 @@ $env:ECOSCOUT_API_TIMEOUT="2.5"
 
 | | `local` | `http` |
 | --- | --- | --- |
-| 依赖 | 只读 Ecoscout 的权重与 `inference.py` | Ecoscout 服务在线（8010） |
+| 依赖 | 只读 `./model` 下的权重 | Ecoscout 服务在线（8010） |
 | 延迟 | 进程内 ~0.8–1s/帧（三模型 CPU） | 多一跳 HTTP（本机 ~10ms + 对端推理） |
 | 解耦 | 模型升级需重启 demo | Ecoscout 可独立升级/重启，demo 无感 |
 | 副作用 | 无 | 默认 `ECOSCOUT_PERSIST=0`：调 Ecoscout 时带 `persist=false&with_image=false`，**只推理不落库**；不会产生第二份台账 |

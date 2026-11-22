@@ -15,6 +15,9 @@ data/
 *.db-wal
 *.db-shm
 
+# ---- 模型权重（约 80MB, 运行时 -v 挂载到 /app/model, 不进构建上下文）----
+model/
+
 # ---- 测试与工具（运行镜像不需要）----
 tests/
 tools/

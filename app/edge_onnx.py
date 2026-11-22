@@ -1,8 +1,8 @@
-"""真实边缘检测: 直接复用 Ecoscout 工程的 YOLOv8 ONNX 权重与解码代码.
+"""真实边缘检测: YOLOv8 ONNX 权重 + 本仓库自包含解码后端.
 
-- 权重: `Ecoscout/app/models/*.onnx`(Ultralytics 导出, 元数据带 `names`)
-- 解码: import Ecoscout 的 `app/services/inference.py:OnnxYoloBackend`
- (letterbox 预处理, YOLOv8 输出解码, 按类 NMS), 不重复实现
+- 权重: `model/*.onnx`(Ultralytics 导出, 元数据带 `names`)
+- 解码: `app/yolo_backend.py:YoloOnnxBackend`
+ (letterbox 预处理, YOLOv8 输出解码, 按类 NMS)
 - 后端: onnxruntime(CPU)+ opencv-python
 
 导入或加载失败时 `loaded=False`, 主链路自动只走数字孪生检测器, 不会阻断启动.
@@ -11,14 +11,13 @@
 from __future__ import annotations
 
 import base64
-import importlib.util
 import re
-import sys
 from pathlib import Path
 from typing import Any
 
 from .config import settings
 from .contracts import Detection, FramePacket
+from .yolo_backend import YoloOnnxBackend
 
 # Ultralytics 类别名 -> 本系统事件键 (bin 表示桶体, 只做颜色/类型标注, 不单独告警)
 _NAME_TO_KEY: dict[str, str | None] = {
@@ -43,25 +42,8 @@ def _normalize(name: str) -> str:
     return re.sub(r"[^a-z]", "", name.lower())
 
 
-def _load_ecoscout_backend() -> Any:
-    """按文件路径导入 Ecoscout 的 OnnxYoloBackend, 避免引入其包级依赖."""
-    path = Path(settings.ecoscout_root) / "app" / "services" / "inference.py"
-    if not path.exists():
-        return None
-    try:
-        spec = importlib.util.spec_from_file_location("ecoscout_inference", path)
-        if not spec or not spec.loader:
-            return None
-        module = importlib.util.module_from_spec(spec)
-        sys.modules["ecoscout_inference"] = module
-        spec.loader.exec_module(module)
-        return module.OnnxYoloBackend
-    except Exception:  # noqa: BLE001 - 复用外部工程, 导入失败不应影响主链路
-        return None
-
-
 class OnnxDetector:
-    """多模型集成: 垃圾分类模型 + 烟火模型 + 火焰专用模型, 桶体再补颜色分类."""
+    """多模型集成: 垃圾检测模型 + 烟火模型, 桶体再补颜色分类."""
 
     name = "onnx-yolov8"
 
@@ -72,18 +54,14 @@ class OnnxDetector:
         self.bin_color = bin_color
         self.models: list[dict[str, Any]] = []
         self.errors: list[str] = []
-        backend_cls = _load_ecoscout_backend()
-        if backend_cls is None:
-            self.errors.append(f"未找到 Ecoscout 推理代码：{settings.ecoscout_root}")
-            return
-        self.backend_name = "ecoscout.OnnxYoloBackend"
+        self.backend_name = "app.yolo_backend.YoloOnnxBackend"
         for filename in settings.model_files:
             path = self.model_dir / filename
             if not path.exists():
                 self.errors.append(f"{filename}: 文件不存在")
                 continue
             try:
-                backend = backend_cls(path)
+                backend = YoloOnnxBackend(path)
                 names = self._read_names(path)
                 class_map = {
                     cid: _NAME_TO_KEY.get(_normalize(name)) for cid, name in names.items()

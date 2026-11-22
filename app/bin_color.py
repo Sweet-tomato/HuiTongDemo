@@ -1,13 +1,16 @@
-"""桶体颜色分类: 复用 Ecoscout 的 ResNet18 权重与预处理代码 (torch + torchvision).
+"""桶体颜色分类: ResNet18 权重 + 本仓库自包含推理 (torch + torchvision).
 
 作用: 给检测到的垃圾桶补 `bin_color` / `bin_type`,
 让"混投错投"从纯行为猜测变成"颜色 + 类别"证据 (如蓝色可回收桶里检出厨余袋).
+
+权重约定: torch.save 的 dict 检查点, 含
+`state_dict`(ResNet18, fc 为 N 类线性层)/ `idx_to_class` / `img_size` /
+`normalize_mean` / `normalize_std`.
 """
 
 from __future__ import annotations
 
-import importlib.util
-import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -36,21 +39,48 @@ COLOR_NAMES: dict[str, str] = {
 }
 
 
-def _load_ecoscout_bin_service() -> Any:
-    """按文件路径导入 Ecoscout 的 ResNet18BinColorService(避免引入其包级依赖)."""
-    path = Path(settings.ecoscout_root) / "app" / "services" / "bin_color_service.py"
-    if not path.exists():
-        return None
-    try:
-        spec = importlib.util.spec_from_file_location("ecoscout_bin_color", path)
-        if not spec or not spec.loader:
-            return None
-        module = importlib.util.module_from_spec(spec)
-        sys.modules["ecoscout_bin_color"] = module
-        spec.loader.exec_module(module)
-        return module.ResNet18BinColorService
-    except Exception:  # noqa: BLE001 - 外部工程依赖 (torch) 缺失时静默降级
-        return None
+@dataclass
+class _ColorPrediction:
+    label: str
+    confidence: float
+
+
+class _ResNet18Classifier:
+    """自包含 ResNet18 分类器: 裁剪图 resize -> ImageNet 归一化 -> softmax 取 Top-1."""
+
+    def __init__(self, checkpoint: str | Path) -> None:
+        import torch
+        import torchvision
+
+        payload = torch.load(str(checkpoint), map_location="cpu", weights_only=False)
+        self.idx_to_class: dict[int, str] = {
+            int(k): str(v) for k, v in dict(payload.get("idx_to_class", {})).items()
+        }
+        if not self.idx_to_class:
+            raise ValueError("checkpoint 缺少 idx_to_class")
+        self.img_size = int(payload.get("img_size", 128))
+        self.mean = payload.get("normalize_mean", [0.485, 0.456, 0.406])
+        self.std = payload.get("normalize_std", [0.229, 0.224, 0.225])
+
+        model = torchvision.models.resnet18(weights=None)
+        model.fc = torch.nn.Linear(model.fc.in_features, len(self.idx_to_class))
+        model.load_state_dict(payload["state_dict"])
+        model.eval()
+        self.model = model
+
+    def predict(self, crop_bgr: Any) -> _ColorPrediction | None:
+        import cv2
+        import numpy as np
+        import torch
+
+        img = cv2.resize(crop_bgr, (self.img_size, self.img_size), interpolation=cv2.INTER_LINEAR)
+        img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+        img = (img - np.asarray(self.mean, dtype=np.float32)) / np.asarray(self.std, dtype=np.float32)
+        tensor = torch.from_numpy(np.transpose(img, (2, 0, 1))).unsqueeze(0)
+        with torch.no_grad():
+            probs = torch.softmax(self.model(tensor), dim=1)[0]
+        idx = int(probs.argmax())
+        return _ColorPrediction(label=self.idx_to_class.get(idx, "other"), confidence=float(probs[idx]))
 
 
 class BinColorService:
@@ -63,20 +93,14 @@ class BinColorService:
         self.labels: list[str] = []
         self.service: Any = None
 
-        service_cls = _load_ecoscout_bin_service()
-        if service_cls is None:
-            self.errors.append("未找到 Ecoscout 的 bin_color_service（或 torch 未安装）")
-            return
         if not self.checkpoint.exists():
             self.errors.append(f"权重不存在：{self.checkpoint}")
             return
         try:
-            self.service = service_cls(self.checkpoint, use_cpu=True)
-            self.loaded = bool(getattr(self.service, "loaded", False))
-            self.labels = sorted(getattr(self.service, "idx_to_class", {}).values())
-            if not self.loaded:
-                self.errors.append("权重加载失败（class_to_idx/state_dict 不匹配）")
-        except Exception as exc:  # noqa: BLE001
+            self.service = _ResNet18Classifier(self.checkpoint)
+            self.loaded = True
+            self.labels = sorted(self.service.idx_to_class.values())
+        except Exception as exc:  # noqa: BLE001 - torch 未安装或权重损坏时静默降级
             self.errors.append(f"{type(exc).__name__}: {exc}")
 
     def describe(self) -> dict[str, Any]:

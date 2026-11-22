@@ -5,8 +5,10 @@
 # - 基础镜像直接用 Astral 官方的 `uv:python3.11`(自带 CPython + uv),
 # 容器本身就是隔离环境, 所以用 `uv pip install --system` 直装系统 Python,
 # 不再额外建 venv(少一层, 路径简单, venv 在容器里没有意义).
-# - 模型权重 / Ecoscout 兄弟仓库不在镜像里: 挂载到 /opt/ecoscout 即自动启用
-# ONNX 检测与桶体颜色分类; 不挂则自动降级为数字孪生, 主链路照常可演示.
+# - 模型权重不在镜像里: `-v ./model:/app/model:ro` 挂载即启用
+# ONNX 检测与桶体颜色分类(本仓库自包含推理); 不挂则自动降级为数字孪生,
+# 主链路照常可演示. Ecoscout 兄弟仓库仅影响可选降级路径(冷却/研判/tracker),
+# 需要时同样挂到 /opt/ecoscout 并设 ECOSCOUT_ROOT.
 #
 # 构建:
 # docker build -t huitong-demo.
@@ -14,9 +16,9 @@
 # 运行:
 # docker run -d -p 8020:8020 -v huitong-data:/data huitong-demo
 # docker run -d -p 8020:8020 -v huitong-data:/data \
-# -v /path/to/Ecoscout:/opt/ecoscout:ro huitong-demo # 接真模型
+# -v./model:/app/model:ro huitong-demo # 接真模型
 # docker run -d -p 8020:8020 -v huitong-data:/data \
-# -v./samples:/app/samples:ro huitong-demo # 注入示例画面
+# -v./samples:/app/samples:ro huitong-demo # 替换示例画面
 # =============================================================================
 
 FROM ghcr.io/astral-sh/uv:python3.11-bookworm-slim
@@ -77,11 +79,11 @@ RUN useradd --create-home --uid 10001 huitong \
     && chown -R huitong:huitong /app /data
 USER huitong
 
-# 数据库路径与 Ecoscout 挂载点走环境变量, 与.env.example 口径一致
+# 数据库路径与可选挂载点走环境变量, 与 .env.example 口径一致.
+# MODEL_DIR 不设值: 默认即 /app/model (BASE_DIR/model), `-v ./model:/app/model:ro` 挂载即用.
 ENV HUITONG_DB=/data/huitong.db \
     AUTH_DB=/data/auth.db \
-    ECOSCOUT_ROOT=/opt/ecoscout \
-    MODEL_DIR=/opt/ecoscout/app/models
+    ECOSCOUT_ROOT=/opt/ecoscout
 
 EXPOSE 8020
 VOLUME ["/data"]

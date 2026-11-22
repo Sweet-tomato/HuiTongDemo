@@ -121,19 +121,18 @@ class Settings:
     ecoscout_with_image: bool = os.environ.get("ECOSCOUT_WITH_IMAGE", "0") in {"1", "true", "True"}
     bin_color_enabled: bool = os.environ.get("BIN_COLOR_ENABLED", "1") not in {"0", "false", "False"}
     bin_color_model: str = os.environ.get(
-        "BIN_COLOR_MODEL",
-        str(BASE_DIR.parent / "Ecoscout" / "app" / "models" / "bin_color_resnet18.pt"),
+        "BIN_COLOR_MODEL", str(BASE_DIR / "model" / "bin_color_resnet18.pt")
     )
+    # Ecoscout 根目录仅用于可选降级路径 (冷却表/智能体研判/IoU tracker),
+    # ONNX 检测与桶色分类已是本仓库自包含实现, 不依赖该目录.
     ecoscout_root: str = os.environ.get(
         "ECOSCOUT_ROOT", str(BASE_DIR.parent / "Ecoscout")
     )
-    model_dir: str = os.environ.get(
-        "MODEL_DIR", str(BASE_DIR.parent / "Ecoscout" / "app" / "models")
-    )
+    model_dir: str = os.environ.get("MODEL_DIR", str(BASE_DIR / "model"))
     model_files: tuple[str, ...] = tuple(
         f.strip()
         for f in os.environ.get(
-            "MODEL_FILES", "garbege.onnx,fire_smoke.onnx,only_fire.onnx"
+            "MODEL_FILES", "garbage_se.onnx,fire_smoke_p2.onnx"
         ).split(",")
         if f.strip()
     )
