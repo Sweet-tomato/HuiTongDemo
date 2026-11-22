@@ -496,6 +496,64 @@
         }
       }
     },
+    "/api/v1/stations/{station_id}/fill": {
+      "post": {
+        "tags": [
+          "感知层"
+        ],
+        "summary": "Calibrate Fill",
+        "description": "人工满溢度校准: 视觉估计之外的人工/传感器读数写回负荷率.\n\n同时写站点当前值与一条 source='manual' 的采样 -- 预测曲线把人工点当作\n真实观测参与拟合, 与 sim/vision 来源的采样同权.",
+        "operationId": "calibrate_fill_api_v1_stations__station_id__fill_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "station_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Station Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FillCalibrateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StationOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/detector": {
       "get": {
         "tags": [
@@ -1009,6 +1067,55 @@
                   "additionalProperties": true,
                   "title": "Response List Cases Api V1 Cases Get"
                 }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cases/export": {
+      "get": {
+        "tags": [
+          "应用层"
+        ],
+        "summary": "Export Cases",
+        "description": "台账导出 CSV (物业月度考核用): UTF-8 BOM 头让 Excel 直接识别中文;\n行级范围与 /cases 列表同口径, 照片等大字段不进导出.",
+        "operationId": "export_cases_api_v1_cases_export_get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 10000,
+              "minimum": 1,
+              "default": 2000,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           },
@@ -2498,6 +2605,28 @@
         },
         "type": "object",
         "title": "EscalateRequest"
+      },
+      "FillCalibrateRequest": {
+        "properties": {
+          "fill_ratio": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Fill Ratio"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "fill_ratio"
+        ],
+        "title": "FillCalibrateRequest",
+        "description": "人工满溢度校准: 传感器/人工读数写回负荷率, 采样记 source='manual'."
       },
       "FrameIngestRequest": {
         "properties": {

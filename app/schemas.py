@@ -26,6 +26,12 @@ class StationCreate(BaseModel):
     fill_ratio: float = Field(0.2, ge=0.0, le=1.0)
 
 
+class FillCalibrateRequest(BaseModel):
+    """人工满溢度校准: 传感器/人工读数写回负荷率, 采样记 source='manual'."""
+    fill_ratio: float = Field(..., ge=0.0, le=1.0)
+    note: str = Field("", max_length=100)
+
+
 class StationUpdate(BaseModel):
     """PATCH /stations/{id}: 只给 None 哨兵的字段不参与更新 (与 create 的全字段必填分开)."""
 

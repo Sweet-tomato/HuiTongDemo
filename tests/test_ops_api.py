@@ -35,11 +35,22 @@ def _png() -> bytes:
     return buf.getvalue()
 
 
-def _make_case(client, headers) -> str:
-    """在 ST-A 上产一个满溢工单 (closed_loop 剧本)."""
-    client.post("/api/v1/demo/scenario/closed_loop", headers=headers)
-    cases = client.get("/api/v1/cases", headers=headers).json()["cases"]
-    return next(c["id"] for c in cases if c["station_id"] == "ST-A")
+def _make_case(client, headers, station_id: str = "ST-A", event_type: str = "overflow") -> str:
+    """确定性送帧产一个未闭环工单: closed_loop 剧本可能因重复抑制返回 suppressed 工单
+    (时序敏感), forced_events 直送 + 过滤 open 状态更稳."""
+    for _ in range(6):
+        resp = client.post("/api/v1/detections", headers=headers, json={
+            "station_id": station_id, "forced_events": [event_type], "forced_confidence": 0.9})
+        assert resp.status_code == 200, resp.text
+        cases = client.get("/api/v1/cases", headers=headers).json()["cases"]
+        open_cases = [
+            c for c in cases
+            if c["station_id"] == station_id and c["event_type"] == event_type
+            and c["status"] not in ("verified", "closed", "suppressed")
+        ]
+        if open_cases:
+            return open_cases[0]["id"]
+    pytest.fail(f"{station_id}/{event_type} 没有产生未闭环工单")
 
 
 # --------------------------------------------------------------------------- #
@@ -185,3 +196,54 @@ def test_push_ack_roundtrip(auth_on):
     cleaner = _login(auth_on, "cleaner@demo.local", "Cleaner@123")
     assert auth_on.post("/api/v1/push/ack", headers=cleaner, json={
         "push_id": 1, "status": "delivered"}).status_code == 403
+
+
+# --------------------------------------------------------------------------- #
+# GET /cases/export + POST /stations/{id}/fill (P2)
+# --------------------------------------------------------------------------- #
+def test_cases_export_csv(auth_on):
+    admin = _login(auth_on, "admin@demo.local", "Admin@12345")
+    case_id = _make_case(auth_on, admin)
+    auth_on.post("/api/v1/demo/scenario/mixed_waste", headers=admin)  # ST-D 工单
+
+    resp = auth_on.get("/api/v1/cases/export", headers=admin)
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("text/csv")
+    assert "attachment" in resp.headers["content-disposition"]
+    text = resp.content.decode("utf-8-sig")  # BOM 头
+    lines = text.strip().splitlines()
+    assert lines[0].startswith("工单号"), "CSV 首行应为中文表头"
+    assert case_id in text
+
+    # 行级范围: cleaner 导出只有绑定站点的行
+    cleaner = _login(auth_on, "cleaner@demo.local", "Cleaner@123")
+    rows = auth_on.get("/api/v1/cases/export", headers=cleaner).content.decode("utf-8-sig")
+    assert "ST-A" in rows and "ST-D" not in rows
+
+
+def test_station_fill_calibrate(auth_on):
+    admin = _login(auth_on, "admin@demo.local", "Admin@12345")
+
+    cal = auth_on.post("/api/v1/stations/ST-A/fill", headers=admin,
+                       json={"fill_ratio": 0.66, "note": "人工称重校准"})
+    assert cal.status_code == 200, cal.text
+    assert abs(cal.json()["fill_ratio"] - 0.66) < 1e-6
+
+    # 采样入库且进入预测时序 (series 按站点列表返回, samples[-1] 为最新)
+    series = auth_on.get("/api/v1/dispatch/series", headers=admin).json()
+    entry = next(s for s in series["series"] if s["station_id"] == "ST-A")
+    assert abs(entry["samples"][-1]["v"] - 0.66) < 1e-6
+    logs = auth_on.get("/api/v1/audit/logs", headers=admin).json()["logs"]
+    assert any(l["action"] == "station.fill_calibrate" and l["station_id"] == "ST-A" for l in logs)
+
+    # 越界值 422 / 未授权写 403 / 越站 404
+    assert auth_on.post("/api/v1/stations/ST-A/fill", headers=admin,
+                        json={"fill_ratio": 1.5}).status_code == 422
+    cleaner = _login(auth_on, "cleaner@demo.local", "Cleaner@123")
+    assert auth_on.post("/api/v1/stations/ST-A/fill", headers=cleaner,
+                        json={"fill_ratio": 0.5}).status_code == 403
+    # 403 (无写权限) 先于 404 (越站): 404 要用可写角色打不存在的站点验证
+    assert auth_on.post("/api/v1/stations/ST-D/fill", headers=cleaner,
+                        json={"fill_ratio": 0.5}).status_code == 403
+    assert auth_on.post("/api/v1/stations/ST-NOPE/fill", headers=admin,
+                        json={"fill_ratio": 0.5}).status_code == 404

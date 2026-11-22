@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+import csv
+import io
 import re
 from collections import Counter
 from datetime import datetime
@@ -10,7 +12,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 
 from . import taxonomy
 from .config import settings
@@ -22,6 +24,7 @@ from .schemas import (
     EscalateRequest,
     FrameIngestRequest,
     HandleRequest,
+    FillCalibrateRequest,
     PushAckRequest,
     ScenarioOut,
     StationCreate,
@@ -304,6 +307,23 @@ def disable_station(request: Request, station_id: str, actor: Actor = Depends(re
     return _station_payload(request, station_id)
 
 
+@router.post("/stations/{station_id}/fill", response_model=StationOut, tags=["感知层"])
+def calibrate_fill(request: Request, station_id: str, payload: FillCalibrateRequest, actor: Actor = Depends(require_permission("/stations", "write"))) -> dict:
+    """人工满溢度校准: 视觉估计之外的人工/传感器读数写回负荷率.
+
+    同时写站点当前值与一条 source='manual' 的采样 -- 预测曲线把人工点当作
+    真实观测参与拟合, 与 sim/vision 来源的采样同权.
+    """
+    if not _station_in_scope(request, station_id, actor):
+        raise HTTPException(status_code=404, detail="站点不存在或无权限")
+    store = ctx_of(request).store
+    store.update_station(station_id, fill_ratio=payload.fill_ratio)
+    store.add_fill_sample(station_id, payload.fill_ratio, source="manual")
+    _audit(request, actor, "station.fill_calibrate", "station", station_id, station_id,
+           f"{payload.fill_ratio:.2f} {payload.note}".strip())
+    return _station_payload(request, station_id)
+
+
 @router.get("/detector", tags=["边缘层"])
 def detector_info(request: Request, actor: Actor = Depends(require_permission("/stations", "read"))) -> dict:
     ctx = ctx_of(request)
@@ -527,6 +547,38 @@ def list_cases(
         station_ids=actor.station_ids,
     )
     return {"total": len(rows), "cases": rows}
+
+
+def _csv_safe(value: object) -> object:
+    """防 CSV 公式注入: 以 = + - @ 制表符开头的单元格前置单引号 (Excel 口径)."""
+    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@", "\t"):
+        return "'" + value
+    return value
+
+
+# 必须在 /cases/{case_id} 之前注册, 否则 "export" 会被路径参数吞掉
+@router.get("/cases/export", tags=["应用层"])
+def export_cases(request: Request, limit: int = Query(2000, ge=1, le=10000), actor: Actor = Depends(require_permission("/cases", "read"))) -> Response:
+    """台账导出 CSV (物业月度考核用): UTF-8 BOM 头让 Excel 直接识别中文;
+    行级范围与 /cases 列表同口径, 照片等大字段不进导出."""
+    rows = ctx_of(request).store.list_cases(limit=limit, station_ids=actor.station_ids)
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["工单号", "站点", "站点名称", "事件类型", "事件名称", "等级", "状态", "状态名称",
+                     "标题", "责任角色", "责任人", "命中帧数", "平均置信度", "重复次数",
+                     "立案时间", "推送时间", "核销时间"])
+    for c in rows:
+        writer.writerow([_csv_safe(v) for v in (
+            c["id"], c["station_id"], c["station_name"], c["event_type"], c["event_name"],
+            c["level"], c["status"], c["status_name"], c["title"], c.get("role"),
+            c.get("assignee"), c["hit_frames"], c["avg_confidence"], c["duplicate_count"],
+            c["created_at"], c.get("pushed_at"), c.get("verified_at"),
+        )])
+    return Response(
+        content="﻿" + buf.getvalue(),  # BOM: 否则 Excel 按 ANSI 解码中文全乱码
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="cases.csv"'},
+    )
 
 
 @router.get("/cases/{case_id}", response_model=CaseDetailOut, tags=["应用层"])
