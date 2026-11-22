@@ -168,6 +168,10 @@ class Store:
         self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
+        # FULL 会让每条语句的 commit 都等一次 fsync（实测 ~13ms/条，是全帧管线最大开销）。
+        # WAL 下 NORMAL 同样崩溃安全——进程挂掉不丢已提交事务，仅整机断电可能丢最后
+        # 几秒；对本演示系统是可接受的代价（实测每帧省 ~10ms）。
+        self._conn.execute("PRAGMA synchronous=NORMAL")
         with self._lock:
             self._conn.executescript(DDL)
             self._migrate()
