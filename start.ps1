@@ -1,4 +1,4 @@
-﻿# 慧瞳净界 demo 一键启动（Windows PowerShell）
+﻿﻿# 慧瞳净界 demo 一键启动（Windows PowerShell）
 # 用法：
 #   .\start.ps1               # 默认 8020
 #   .\start.ps1 -Port 8030
@@ -42,7 +42,7 @@ foreach ($name in @("python", "py")) {
     if ($cmd) { $candidates += $cmd.Source }
 }
 
-$probe = "import fastapi, uvicorn, onnxruntime, ortools, apscheduler, apprise"
+$probe = "import fastapi, uvicorn, fastapi_users, casbin, sqlalchemy, aiosqlite, onnxruntime, cv2, numpy, httpx, ortools, apscheduler, apprise"
 $py = $null
 foreach ($cand in $candidates) {
     & $cand -c $probe 2>$null

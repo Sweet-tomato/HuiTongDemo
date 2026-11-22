@@ -102,7 +102,13 @@ Windows 一键：双击 `start.bat`（内部调 `start.ps1`：检查依赖 → �
 
 ### 2.3 依赖与真实模型
 
-`requirements.txt` 的关键项：`fastapi` / `uvicorn[standard]` / `python-multipart`、`onnxruntime` / `opencv-python-headless`、`torch` / `torchvision`（桶体颜色分类）、`ortools`、`apscheduler`、`apprise`、`openai`、`pytest` / `httpx` / `Pillow`。
+`requirements.txt` 分五组：
+
+- **Web**：`fastapi` / `uvicorn[standard]` / `python-multipart` / `pydantic` / `httpx`
+- **认证**：`fastapi-users[sqlalchemy]` / `casbin` / `sqlalchemy` / `aiosqlite`
+- **边缘检测**：`onnxruntime` / `opencv-python-headless` / `numpy`
+- **业务**：`torch`+`torchvision`（桶体颜色，可关）/ `ortools` / `apscheduler` / `apprise` / `openai`
+- **测试**：`pytest` / `Pillow`；截图工具另需 `playwright`（可选，注释在文件末尾）
 
 真实 ONNX 推理要求 demo 目录与 Ecoscout 工程**同级**：
 
