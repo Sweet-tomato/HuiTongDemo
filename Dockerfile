@@ -15,6 +15,8 @@
 #   docker run -d -p 8020:8020 -v huitong-data:/data huitong-demo
 #   docker run -d -p 8020:8020 -v huitong-data:/data \
 #       -v /path/to/Ecoscout:/opt/ecoscout:ro huitong-demo            # 接真模型
+#   docker run -d -p 8020:8020 -v huitong-data:/data \
+#       -v ./samples:/app/samples:ro huitong-demo                     # 注入示例画面
 # =============================================================================
 
 FROM ghcr.io/astral-sh/uv:python3.11-bookworm-slim
@@ -62,13 +64,16 @@ RUN if [ "${INSTALL_TORCH}" = "1" ]; then \
     fi
 
 # ---- 应用代码------------------------------------------------------------------
-# 只拷运行必需的部分（tests/tools/docs 不进镜像，见 .dockerignore）
+# 只拷运行必需的部分（tests/tools/docs 不进镜像，见 .dockerignore）；
+# samples/ 是"示例画面检测"素材目录：放进 jpg/png 即随镜像打包，
+# 目录为空时 /samples 返回空列表、检测接口 404，属预期降级
 COPY app ./app
+COPY samples ./samples
 
 # ---- 非 root 用户与数据目录-----------------------------------------------------
 # SQLite 两个库（业务库 + 认证库）都放 /data，挂卷即可持久化
 RUN useradd --create-home --uid 10001 huitong \
-    && mkdir -p /data /app/samples \
+    && mkdir -p /data \
     && chown -R huitong:huitong /app /data
 USER huitong
 

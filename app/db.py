@@ -456,10 +456,36 @@ class Store:
         rows = self._query(
             f"{CASE_LIST_SQL} WHERE status IN ('pushed','acked','escalated','rejected')"
             " AND escalation_due_at IS NOT NULL AND escalation_due_at<=? AND escalated<2"
-            " ORDER BY created_at LIMIT 20",
+            " ORDER BY escalation_due_at LIMIT 20",  # 最逾期的先升，积压时新到期工单不被老工单饿着
             (ts(now()),),
         )
         return [self._case_row(r) for r in rows]
+
+    def open_case_top_per_station(self) -> dict[str, dict[str, Any]]:
+        """每站最新一条未闭环工单 + 该站未闭环总数（一次查询，不随总量截断）。
+
+        stations_payload 曾用"全库 limit 再按站点分组"：未闭环工单超过上限时，
+        老站点的工单会被挤出窗口、open_cases 显示为 0。窗口函数按站点分区取 top-1，
+        语义等价于逐站查询但只扫一张表一次。
+        返回 {station_id: 工单行（含 open_cases 计数）}；无未闭环工单的站点不在表里。
+        """
+        cols = ", ".join(CASE_LIST_COLS)
+        statuses = ",".join("?" for _ in taxonomy.OPEN_CASE_STATUSES)
+        rows = self._query(
+            f"""
+            SELECT {cols}, open_cases FROM (
+                SELECT {cols},
+                       COUNT(*) OVER (PARTITION BY station_id) AS open_cases,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY station_id
+                           ORDER BY created_at DESC, rowid DESC
+                       ) AS rn
+                FROM cases WHERE status IN ({statuses})
+            ) WHERE rn = 1
+            """,
+            taxonomy.OPEN_CASE_STATUSES,
+        )
+        return {item["station_id"]: item for item in (self._case_row(r) for r in rows)}
 
     @staticmethod
     def _case_row(row: sqlite3.Row) -> dict[str, Any]:

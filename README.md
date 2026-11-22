@@ -304,7 +304,7 @@ $env:ECOSCOUT_API_TIMEOUT="2.5"
 | 404 | 站点、工单、示例画面、剧本名不存在 | `{"detail": "..."}` |
 | 409 | 工单已结束仍接单/处置 | `{"detail": "..."}` |
 | 413 | 回传照片 base64 长度 > 8,000,000 | `{"detail": "照片过大，请压缩后重传"}` |
-| 500 | 未捕获异常（如 OR-Tools 无解） | `{"error": "RuntimeError", "detail": "..."}` |
+| 500 | 未捕获异常（如 OR-Tools 无解） | `{"error": "internal_error", "detail": "服务器内部错误..."}` |
 
 逐接口的请求/响应示例见 [`docs/接口说明.md`](docs/接口说明.md)。
 
@@ -321,7 +321,7 @@ $env:ECOSCOUT_API_TIMEOUT="2.5"
 
 **隔离规则**（`AUTH_ENABLED=1` 生效）：未登录 401、越权 403；数据范围由 `user_stations` 强制收窄，跨站点/跨社区一律 404 或空列表。
 
-> 例外（代码现状）：`POST /stations/{id}/frames` 未挂鉴权；`/frames`、`/events`、`/overview`、`/reports/*`、`/metrics` 未按社区/站点过滤；`/edge/status` 无鉴权。详见 [`接口说明-正式版.md`](docs/接口说明-正式版.md) §3.0。
+> 以上规则对全部业务接口生效：送帧/检测与 `/frames`、`/events`、`/edge/status` 按站点范围收窄（越站 404、跨社区空列表）；`/overview`、`/metrics`、`/reports/*`、`/dispatch/*` 仅 admin/property；`/demo/*` 仅 admin。详见 [`接口说明-正式版.md`](docs/接口说明-正式版.md) §3.0。
 
 演示账号：`admin@demo.local / Admin@12345`、`property@demo.local / Property@123`、`cleaner@demo.local / Cleaner@123`、`grid@demo.local / Grid@123`。
 
@@ -451,7 +451,7 @@ python -m uvicorn app.main:app --port 8020
 
 **真实 VLM（`LlmReviewer`，`name` 取 `LLM_MODEL`）**
 
-- 用 `openai.OpenAI(base_url=LLM_BASE_URL, api_key=LLM_API_KEY, timeout=LLM_TIMEOUT)`，`temperature=0.1`，System Prompt 要求**只输出 JSON**（`decision/level/false_positive_risk/reason/suggestion/workorder_title/workorder_body`）；
+- 用 `openai.OpenAI(base_url=LLM_BASE_URL, api_key=LLM_API_KEY, timeout=LLM_TIMEOUT)`，`temperature=LLM_TEMPERATURE`（默认 0.2）、`max_tokens=LLM_MAX_TOKENS`（默认 1024），System Prompt 要求**只输出 JSON**（`decision/level/false_positive_risk/reason/suggestion/workorder_title/workorder_body`）；
 - 输入简报字段：`event_type/event_name/station/phase/hit_frames/duration_seconds/avg_confidence/station_fill_ratio/recent_same_type_cases`；
 - 自动剥离 ```json 代码块；任何异常 → 回退 Mock 并在 `reason` 前加 `LLM 调用失败(Type)，回退规则研判：`；
 - `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` **三者齐全**才启用。
@@ -655,7 +655,7 @@ python -m pytest tests -q     # 全量用例（当前 52 个）
 1. **真实模型是 FP32 CPU 推理**：`MODEL_FILES` 三个 ONNX（垃圾分类 + 烟火 + 火焰专用）**串行**跑完再按事件键取最高置信度，答辩机型实测约 **0.8–1 s/帧**；`Pipeline.ingest_frame` 内有全局锁，8 站点 × 2s 的节拍在真模型下会排队，现场演示请用数字孪生或单张样张检测。申报表的"INT8 量化 / ≥10 FPS"是部署目标，不是本 demo 的实测值；`/edge/status.fps` 是按平均推理耗时折算的**理论上限**，另有 `sample_fps` 反映实际采样率。
 2. **数字孪生只用于模拟帧**：`HybridDetector` 仅在"无 `image_b64`"或"有 `forced_events` 剧本注入"时走 `SimulatedDetector`；它按站点负荷率与随机种子生成检测结果，**不评估模型精度**，`/detector` 的 `onnx_loaded`/`loaded`/`models` 与控制台检测引擎徽标会说明当前到底跑的是哪套。
 3. **时间被压缩**：`ESCALATION_SECONDS=180s`（文档 30 分钟）、`SIM_TICK_SECONDS=2s`、模拟推理 `SIM_INFER_MS=60ms`；`/meta.demo_config` 与 `doc_note` 会把压缩口径返回给前端。
-4. **单进程；鉴权默认关闭**：SQLite WAL + 进程内 `RLock`，适合 8 站点演示。`AUTH_ENABLED=1` 时可启用 JWT + Casbin（登录 `/auth/jwt/login`、当前用户 `/auth/me`，见 §4.7）；但 `POST /stations/{id}/frames` 尚未挂鉴权，`/frames`、`/events`、`/overview`、`/reports/*`、`/metrics` 尚未按社区过滤（见 [`接口说明-正式版.md`](docs/接口说明-正式版.md) §3.0 已知缺口）。
+4. **单进程；鉴权默认关闭**：SQLite WAL + 进程内 `RLock`，适合 8 站点演示。`AUTH_ENABLED=1` 时启用 JWT + Casbin（登录 `/auth/jwt/login`、当前用户 `/auth/me`，见 §4.7），全部业务接口已挂鉴权并按社区/站点做行级过滤；剩余缺口是刷新令牌、用户管理与审计等账号侧接口（见 [`接口说明-正式版.md`](docs/接口说明-正式版.md) §7）。
 5. **图片不落盘**：回传照片以 base64 存在 `cases.photo_after` 字段，`data/uploads` 仅作为静态挂载目录；单张上限 8,000,000 字符（超限 413）。
 6. **外部通道与 VLM 默认关闭**：不配 `APPRISE_URLS` 就只有站内通道；不配 `LLM_*` 就只有规则化 Mock 研判——这是刻意的降级设计，保证断网答辩也能跑完整链路。
 7. **配置项均已接线**：`SUPPRESS_FIRE_MIN_HITS`（研判抑制帧上限）与 `LLM_TIMEOUT`（openai 客户端超时）都在运行路径上生效；原预留的 `PUSH_RETRY_LIMIT` 已移除，避免"配了不生效"。

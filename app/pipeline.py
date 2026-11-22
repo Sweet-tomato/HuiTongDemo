@@ -252,9 +252,13 @@ class Pipeline:
             },
         )
         verdict = self.reviewer.review(request)
-        # 兜底钳制：LLM/外部研判可能返回非法等级，下游 taxonomy.LEVELS[level] 会 KeyError
+        # 兜底钳制：LLM/外部研判可能返回非法等级（下游 taxonomy.LEVELS[level] 会 KeyError）
+        # 或非法 decision（会静默落入 confirm 分支）。两个真实 Reviewer 已各自白名单化，
+        # 这里再兜一层，保证未来新增 Reviewer 也不会把脏值漏进下游。
         if verdict.level not in taxonomy.LEVELS:
             verdict.level = spec.level
+        if verdict.decision not in ("confirm", "suppress", "merge"):
+            verdict.decision = "confirm"
         self.store.add_timeline(
             case["id"],
             "review",
@@ -480,6 +484,10 @@ class Pipeline:
         # 与 ack/handle 同样的终态保护：已结束的工单不能再升级、再推送
         if case["status"] in ("verified", "closed", "suppressed"):
             raise ValueError(f"工单 {case_id} 已结束（{case['status']}），无法升级")
+        # 等级字段本应只由钳制后的路径写入；万一库里有脏数据先拦下，
+        # 避免 roles_for/next_level 拿到非法值走歧义分支或直接 KeyError
+        if case["level"] not in taxonomy.LEVELS:
+            raise ValueError(f"工单 {case_id} 等级数据异常（{case['level']}），无法升级")
         # 与自动升级扫描（pending_escalation 的 escalated<2）保持同一上限
         if int(case["escalated"]) >= 2 or case["level"] == "P0":
             raise ValueError(f"工单 {case_id} 已到最高等级 {case['level']}，无法继续升级")
@@ -641,14 +649,14 @@ class Pipeline:
         stations = self.store.list_stations()
         edge_status = self.edge.status([s.id for s in stations])
         predictions = {p["station_id"]: p for p in self.predictions()}
-        # 一次查询拿回所有未闭环工单再按站点分组，替代原来的逐站 list_cases（N+1）
-        open_map: dict[str, list[dict[str, Any]]] = {}
-        for case in self.store.list_cases(status="open", limit=200):
-            open_map.setdefault(case["station_id"], []).append(case)
+        # 一次查询拿回每站最新未闭环工单与总数（窗口函数按站分区取 top-1，
+        # 替代逐站 list_cases 的 N+1，也不像全库 limit 会在大积压时截断）
+        open_map = self.store.open_case_top_per_station()
         payload = []
         for station in stations:
             prediction = predictions.get(station.id, {})
-            open_cases = open_map.get(station.id, [])
+            top_case = open_map.get(station.id)
+            open_count = int(top_case.pop("open_cases")) if top_case else 0
             payload.append(
                 {
                     "id": station.id,
@@ -669,8 +677,8 @@ class Pipeline:
                     "property_owner": station.property_owner,
                     "eta_minutes": prediction.get("eta_minutes"),
                     "confidence": prediction.get("confidence"),
-                    "open_cases": len(open_cases),
-                    "top_case": open_cases[0] if open_cases else None,
+                    "open_cases": open_count,
+                    "top_case": top_case,
                     "edge": edge_status.get(station.id, {}),
                 }
             )

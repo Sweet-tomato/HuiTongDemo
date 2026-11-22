@@ -216,7 +216,9 @@ async def ingest_frame(
     image_b64 = None
     if file is not None:
         raw = await file.read()
-        if len(raw) > MAX_IMAGE_B64:
+        # MAX_IMAGE_B64 按 base64 字符数定义，原始字节上限约为其 3/4；
+        # 直接比字节数会放行 ~8M 文件，编码后 ~10.7M 仍超限进库
+        if len(raw) > MAX_IMAGE_B64 * 3 // 4:
             raise HTTPException(status_code=413, detail="画面文件过大，请压缩后重传")
         if raw:
             image_b64 = "data:image/jpeg;base64," + base64.b64encode(raw).decode()

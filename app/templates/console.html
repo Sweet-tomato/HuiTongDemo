@@ -791,6 +791,8 @@ async function uploadFrame(){
   try{
     // 该接口已纳入鉴权（与 /detections 同一 /detect 写权限），需要带 token
     const res = await fetch(`${API}/stations/${station}/frames`, {method:"POST", headers:(authToken?{Authorization:"Bearer "+authToken}:{}) , body:fd});
+    // 与 api() 同一口径：token 过期要清掉并弹登录框，否则旧 token 会一直 401
+    if(res.status===401 && authToken){ authToken=""; localStorage.removeItem("ht_token"); showLogin("登录已过期，请重新登录"); }
     const data = await res.json();
     if(!res.ok) throw new Error(data.detail||res.statusText);
     document.getElementById("last-frame").innerHTML = renderFrameResult(data);

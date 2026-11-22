@@ -248,6 +248,7 @@ class LlmReviewer:
             resp = self.client.chat.completions.create(
                 model=settings.llm_model,
                 temperature=settings.llm_temperature,
+                max_tokens=settings.llm_max_tokens,
                 messages=[
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": json.dumps(self._brief(request), ensure_ascii=False)},
