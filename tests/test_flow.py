@@ -1,0 +1,684 @@
+"""端到端用例：覆盖五层闭环的关键判定。
+
+运行：python -m pytest tests -q
+"""
+
+from __future__ import annotations
+
+from app import taxonomy
+from app.config import settings
+from conftest import PHOTO, feed
+
+
+def test_health_and_meta(api):
+    health = api.get("/api/v1/health").json()
+    assert health["status"] == "ok"
+    assert health["stations"] >= 8, "文档要求管理平台支持 >=8 个站点并发接入"
+
+    meta = api.get("/api/v1/meta").json()
+    assert meta["taxonomy"]["levels"]["P0"]["name"] == "紧急"
+    assert len(meta["taxonomy"]["events"]) == 6
+    assert meta["sla_targets"]["满溢识别准确率"] == ">=90%"
+
+
+def test_rule_engine_debounce(api):
+    """连续 3 帧才立案：第 1、2 帧不应生成工单。"""
+    first = feed(api, "ST-B", ["overflow"], frames=1)
+    assert first[0]["cases"] == []
+
+    rest = feed(api, "ST-B", ["overflow"], frames=2)
+    opened = [c for frame in rest for c in frame["cases"] if c["action"] in ("pushed", "suppressed")]
+    assert opened, "第 3 帧应触发事件立案"
+    cases = api.get("/api/v1/cases", params={"station_id": "ST-B"}).json()["cases"]
+    assert any(c["event_type"] == "overflow" for c in cases)
+
+
+def test_vlm_suppresses_false_positive(api):
+    """低置信烟雾 2 帧：规则引擎立案，但 VLM 判定误报并抑制。"""
+    frames = feed(api, "ST-C", ["smoke"], frames=2, confidence=0.44)
+    suppressed = [c for frame in frames for c in frame["cases"] if c["action"] == "suppressed"]
+    assert suppressed, "低置信高危事件应被误报抑制"
+    case = api.get(f"/api/v1/cases/{suppressed[0]['case_id']}").json()
+    assert case["status"] == "suppressed"
+    assert case["verdict"]["decision"] == "suppress"
+    assert case["verdict"]["false_positive_risk"] >= 0.5
+    # 抑制的工单不产生推送
+    assert api.get("/api/v1/pushes", params={"case_id": case["id"]}).json()["pushes"] == []
+
+
+def test_full_closed_loop(api):
+    """满溢 -> P1 推给保洁员 -> 接单 -> 拍照回传 -> 复检核销。"""
+    feed(api, "ST-A", ["overflow"], frames=3)
+    cases = api.get("/api/v1/cases", params={"station_id": "ST-A", "status": "open"}).json()["cases"]
+    case = cases[0]
+    assert case["level"] == "P1"
+    assert case["role"] == "cleaner"
+    assert case["status"] == "pushed"
+
+    pushes = api.get("/api/v1/pushes", params={"case_id": case["id"]}).json()["pushes"]
+    assert pushes and pushes[0]["role"] == "cleaner"
+
+    ack = api.post(f"/api/v1/cases/{case['id']}/ack", json={"operator": "保洁-张师傅"})
+    assert ack.json()["status"] == "acked"
+
+    handled = api.post(
+        f"/api/v1/cases/{case['id']}/handle",
+        json={"photo_base64": PHOTO, "note": "已清运，桶已清空"},
+    )
+    assert handled.status_code == 200, handled.text
+    body = handled.json()
+    assert body["passed"] is True
+    assert body["case"]["status"] == "verified"
+
+    # 核销后站点负荷被清空
+    station = next(s for s in api.get("/api/v1/stations").json() if s["id"] == "ST-A")
+    assert station["fill_ratio"] < 0.3
+
+
+def test_handle_requires_photo(api):
+    feed(api, "ST-A", ["overflow"], frames=3)
+    case = api.get("/api/v1/cases", params={"station_id": "ST-A"}).json()["cases"][0]
+    resp = api.post(f"/api/v1/cases/{case['id']}/handle", json={"note": "口头说处理完了"})
+    assert resp.status_code == 400
+
+
+def test_verify_rejects_unresolved_photo(api):
+    """处置未整改：复检仍检出满溢 -> 回退整改并再次推送。"""
+    feed(api, "ST-A", ["overflow"], frames=3)
+    case = api.get("/api/v1/cases", params={"station_id": "ST-A"}).json()["cases"][0]
+    resp = api.post(
+        f"/api/v1/cases/{case['id']}/handle",
+        json={"photo_base64": PHOTO, "note": "到场但没带清运车", "simulate_unresolved": True},
+    )
+    body = resp.json()
+    assert body["passed"] is False
+    assert body["case"]["status"] == "rejected"
+    timeline = api.get(f"/api/v1/cases/{case['id']}").json()["timeline"]
+    assert any(item["kind"] == "verify" for item in timeline)
+
+
+def test_fire_is_p0_and_dual_channel_when_configured(api):
+    feed(api, "ST-B", ["fire"], frames=2, confidence=0.93)
+    case = next(
+        c for c in api.get("/api/v1/cases", params={"station_id": "ST-B"}).json()["cases"]
+        if c["event_type"] == "fire"
+    )
+    assert case["level"] == "P0"
+    assert case["role"] in ("property", "grid")
+    channels = {p["channel"] for p in api.get("/api/v1/pushes", params={"case_id": case["id"]}).json()["pushes"]}
+    assert "inapp" in channels
+
+    # 配置 Apprise 外部通道后，高危事件自动走双通道
+    ctx = api.app.state.ctx
+    original = settings.apprise_urls
+    settings.apprise_urls = ("json://demo-apprise-channel",)
+    try:
+        assert ctx.pipeline.dispatcher.channels_for("P0", "fire") == ["inapp", "apprise"]
+        assert ctx.pipeline.dispatcher.channels_for("P2", "litter") == ["inapp"]
+    finally:
+        settings.apprise_urls = original
+
+
+def test_aggregation_merges_duplicates(api):
+    """同一站点同类事件在聚合窗口内重复触发 -> 合并到同一工单。"""
+    feed(api, "ST-D", ["litter"], frames=3)
+    case = api.get("/api/v1/cases", params={"station_id": "ST-D"}).json()["cases"][0]
+    # 先让事件被自动关闭（连续 4 帧无目标）
+    feed(api, "ST-D", [], frames=5)
+    # 冷却期后再连续检出，重新立案 -> 应聚合到已有工单
+    feed(api, "ST-D", ["litter"], frames=6)
+    same = api.get(f"/api/v1/cases/{case['id']}").json()
+    assert same["duplicate_count"] >= 1
+    total = api.get("/api/v1/cases", params={"station_id": "ST-D", "event_type": "litter"}).json()["total"]
+    assert total == 1, "重复告警不应刷出多条工单"
+
+
+def test_escalation_after_timeout(api):
+    original = settings.escalation_seconds
+    settings.escalation_seconds = -1.0
+    try:
+        feed(api, "ST-A", ["overflow"], frames=3)
+        case = api.get("/api/v1/cases", params={"station_id": "ST-A"}).json()["cases"][0]
+        assert case["level"] == "P1"
+        assert case["status"] == "pushed"
+        ctx = api.app.state.ctx
+        escalated = ctx.pipeline.sweep_escalations()
+        assert escalated, "超时未处置应触发升级"
+        refreshed = api.get(f"/api/v1/cases/{case['id']}").json()
+        assert refreshed["level"] == "P0"
+        assert refreshed["status"] == "escalated"
+        timeline_kinds = {item["kind"] for item in refreshed["timeline"]}
+        assert "escalate" in timeline_kinds
+    finally:
+        settings.escalation_seconds = original
+
+
+def test_edge_offline_caches_then_flushes(api):
+    api.post("/api/v1/stations/ST-F/edge/offline")
+    frames = feed(api, "ST-F", ["overflow"], frames=3)
+    assert all(frame["cached"] for frame in frames), "离线时不应上云处理"
+    status = api.get("/api/v1/edge/status").json()
+    backlog = next(s for s in status["stations"] if s["station_id"] == "ST-F")["backlog"]
+    assert backlog >= 3
+
+    api.post("/api/v1/stations/ST-F/edge/online")
+    replay = api.post("/api/v1/stations/ST-F/edge/flush").json()
+    assert replay["replayed_frames"] >= 3
+    cases = api.get("/api/v1/cases", params={"station_id": "ST-F"}).json()["cases"]
+    assert cases, "补传后应补出工单"
+
+
+def test_forecast_and_route_plan(api):
+    ctx = api.app.state.ctx
+    from datetime import datetime, timedelta
+
+    start = datetime.now() - timedelta(minutes=40)
+    for i in range(20):
+        ctx.store.add_fill_sample("ST-A", 0.40 + i * 0.02, at=start + timedelta(minutes=2 * i))
+
+    predictions = api.get("/api/v1/dispatch/predictions").json()["predictions"]
+    target = next(p for p in predictions if p["station_id"] == "ST-A")
+    assert target["eta_minutes"] is not None
+    assert target["slope_per_hour"] > 0
+
+    plan = api.post("/api/v1/dispatch/plan").json()
+    assert 1 <= len(plan["stops"]) <= 8, "路线只安排需要清运的站点"
+    assert plan["estimated_minutes"] > 0
+    assert plan["total_distance_km"] > 0
+    assert plan["saved_minutes"] >= 0
+    orders = [stop["order"] for stop in plan["stops"]]
+    assert orders == list(range(1, len(orders) + 1))
+    assert plan["baseline_minutes"] > plan["estimated_minutes"]
+
+
+def test_role_task_inbox(api):
+    feed(api, "ST-G", ["mixed_waste"], frames=2, confidence=0.8)
+    tasks = api.get("/api/v1/tasks", params={"role": "grid"}).json()
+    assert tasks["count"] >= 1
+    assert all(t["role"] == "grid" for t in tasks["tasks"])
+    assert any(t["event_type"] == "mixed_waste" for t in tasks["tasks"])
+
+
+def test_metrics_shape(api):
+    feed(api, "ST-H", ["overflow"], frames=3)
+    metrics = api.get("/api/v1/metrics").json()
+    assert metrics["edge"]["stations"] >= 8
+    assert "suppression_rate" in metrics["intel"]
+    assert metrics["sla_targets"]["fire_push_seconds"] == 5.0
+    assert isinstance(metrics["ops"]["push_p95_ms"], float)
+
+
+def test_onnx_detector_runs_on_sample(api):
+    """真实 YOLOv8 ONNX 推理：示例画面 -> 结构化检测结果。"""
+    info = api.get("/api/v1/detector").json()
+    if not info.get("loaded"):
+        import pytest
+
+        pytest.skip("未加载 ONNX 模型（缺少 Ecoscout 权重）")
+
+    assert "engine" in info
+
+    samples = api.get("/api/v1/samples").json()["samples"]
+    assert samples, "应至少有一张示例画面"
+    resp = api.post(f"/api/v1/stations/ST-A/samples/{samples[0]['name']}")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["image_received"] is True
+    assert isinstance(body["detections"], list)
+    for det in body["detections"]:
+        assert 0.0 <= det["confidence"] <= 1.0
+        assert len(det["bbox"]) == 4
+
+
+def test_route_planner_is_ortools(api):
+    ctx = api.app.state.ctx
+    assert ctx.pipeline.planner.name == "ortools-cvrptw"
+    plan = api.post("/api/v1/dispatch/plan").json()
+    assert plan["solver"] == "ortools-cvrptw"
+
+
+def test_bin_color_service_classifies_crop(api):
+    """A. 复用 Ecoscout 的 ResNet18 颜色权重给桶体补 bin_type。"""
+    import numpy as np
+    import pytest
+
+    ctx = api.app.state.ctx
+    detector = ctx.pipeline.detector
+    onnx = getattr(detector, "onnx", None)
+    service = getattr(onnx, "bin_color", None) if onnx else None
+    if service is None or not service.loaded:
+        pytest.skip("未加载桶体颜色模型（缺 torch 或权重）")
+
+    blue = np.zeros((128, 128, 3), dtype=np.uint8)
+    blue[:, :, 0] = 210
+    result = service.classify_crop(blue, (0.0, 0.0, 1.0, 1.0))
+    assert result is not None
+    assert result["label"] in service.labels
+    assert result["bin_type"]
+    assert result["bin_type_name"]
+
+
+def test_ecoscout_http_detector_maps_and_reports_failure():
+    """B. HTTP 模式：映射 Ecoscout 返回结构，失败时返回 None 以便降级。"""
+    import base64
+    import io
+    from datetime import datetime
+
+    import httpx
+    from PIL import Image
+
+    from app.contracts import FramePacket
+    from app.edge_http import EcoscoutHttpDetector
+
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 64), (200, 200, 200)).save(buf, format="PNG")
+    image = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    frame = FramePacket(station_id="ST-A", ts=datetime.now(), image_b64=image)
+
+    payload = {
+        "detections": [
+            {"class_id": 1, "confidence": 0.91, "bbox": [6, 8, 30, 58], "source": "garbage"},
+            {"class_id": 4, "confidence": 0.7, "bbox": [2, 2, 20, 20], "source": "smoke"},
+            {"class_id": 0, "confidence": 0.8, "bbox": [1, 1, 60, 60], "bin_type_key": "recyclable",
+             "bin_type_name": "可回收物", "bin_color": "blue"},
+            {"class_id": 99, "confidence": 0.9, "bbox": [0, 0, 1, 1]},
+        ]
+    }
+    ok_client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, json=payload)))
+    detector = EcoscoutHttpDetector(base_url="http://ecoscout.test", client=ok_client)
+    detections = detector.try_detect(frame)
+    assert detections is not None
+    assert {d.class_key for d in detections} == {"overflow", "smoke", "bin"}
+    bin_detection = next(d for d in detections if d.class_key == "bin")
+    assert bin_detection.bin_type == "recyclable"
+    assert bin_detection.bin_type_name == "可回收物"
+    # 像素 -> 归一化（64x64 图）
+    overflow = next(d for d in detections if d.class_key == "overflow")
+    assert 0.0 < overflow.bbox[0] < 1.0 and 0.0 < overflow.bbox[3] <= 1.0
+
+    def boom(request):
+        raise httpx.ConnectTimeout("ecoscout timeout")
+
+    broken = EcoscoutHttpDetector(
+        base_url="http://ecoscout.test",
+        client=httpx.Client(transport=httpx.MockTransport(boom)),
+    )
+    assert broken.try_detect(frame) is None
+    assert broken.last_error
+
+
+def test_http_mode_degrades_to_twin(api):
+    """B. HTTP 不可用时该帧降级数字孪生，主链路不中断。"""
+    import base64
+    import io
+    from datetime import datetime
+
+    import httpx
+    from PIL import Image
+
+    from app.contracts import FramePacket
+    from app.edge_http import EcoscoutHttpDetector
+    from app.edge_onnx import HybridDetector
+    from app.edge import SimulatedDetector
+
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 64), (200, 200, 200)).save(buf, format="PNG")
+    image = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+    def boom(request):
+        raise httpx.ConnectTimeout("down")
+
+    http_detector = EcoscoutHttpDetector(
+        base_url="http://ecoscout.test",
+        client=httpx.Client(transport=httpx.MockTransport(boom)),
+    )
+    hybrid = HybridDetector(SimulatedDetector(), None, http=http_detector, mode="http")
+    frame = FramePacket(station_id="ST-A", ts=datetime.now(), image_b64=image, fill_ratio=0.95)
+    detections = hybrid.detect(frame)
+    assert frame.meta["engine"] == "twin(http-degraded)"
+    assert any(d.class_key == "overflow" for d in detections)
+
+
+def test_reviewer_uses_bin_evidence(api):
+    """A. 桶体颜色证据进入研判与工单文案。"""
+    from datetime import datetime
+
+    from app.contracts import ReviewRequest
+    from app.review import MockVlmReviewer
+
+    verdict = MockVlmReviewer().review(
+        ReviewRequest(
+            case_id="C-TEST",
+            station_id="ST-A",
+            station_name="南门垃圾分类亭",
+            event_type="mixed_waste",
+            level_hint="P2",
+            started_at=datetime.now(),
+            duration_seconds=8,
+            hit_frames=3,
+            avg_confidence=0.78,
+            recent_same_type_cases=0,
+            station_fill_ratio=0.7,
+            extra={"bins": [{"bin_type_name": "可回收物（蓝色桶）", "bin_color": "blue", "bin_type": "recyclable"}]},
+        )
+    )
+    assert verdict.decision == "confirm"
+    assert "桶体" in verdict.workorder_body
+    assert "可回收物" in verdict.workorder_body
+    assert verdict.false_positive_risk <= 0.25
+
+
+def test_http_mode_sends_persist_false(api):
+    """B. 默认调用 Ecoscout 时带 persist=false & with_image=false，避免重复台账与多余带宽。"""
+    import base64
+    import io
+    from datetime import datetime
+
+    import httpx
+    from PIL import Image
+
+    from app.contracts import FramePacket
+    from app.edge_http import EcoscoutHttpDetector
+
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 64), (210, 210, 210)).save(buf, format="PNG")
+    frame = FramePacket(
+        station_id="ST-A",
+        ts=datetime.now(),
+        image_b64="data:image/png;base64," + base64.b64encode(buf.getvalue()).decode(),
+    )
+
+    captured: dict[str, dict] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["params"] = dict(request.url.params)
+        return httpx.Response(200, json={"detections": []})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    detector = EcoscoutHttpDetector(base_url="http://ecoscout.test", client=client, persist=False, with_image=False)
+    detector.try_detect(frame)
+    assert captured["params"] == {"persist": "false", "with_image": "false"}
+    assert detector.describe()["persist"] is False
+
+    # 显式打开时（不推荐）才会要求落库/返回结果图
+    detector2 = EcoscoutHttpDetector(base_url="http://ecoscout.test", client=client, persist=True, with_image=True)
+    detector2.try_detect(frame)
+    assert captured["params"] == {"persist": "true", "with_image": "true"}
+
+
+def test_ecoscout_reviewer_and_cooldown_and_tracker(api):
+    """复用 Ecoscout 的研判智能体 / 冷却表 / IoU 跟踪。"""
+    from datetime import datetime
+
+    from app.contracts import Detection, FramePacket, ReviewRequest
+    from app.cooldown import CooldownPolicy
+    from app.ecoscout_agent import EcoscoutAgentReviewer
+    from app.tracker import IoUTracker
+
+    # 研判：stub provider 走 Ecoscout 的 _rule_review，也能映射成我们的 verdict
+    reviewer = EcoscoutAgentReviewer()
+    assert reviewer.available
+    verdict = reviewer.review(
+        ReviewRequest(
+            case_id="C-1",
+            station_id="ST-A",
+            station_name="南门垃圾分类亭",
+            event_type="overflow",
+            level_hint="P1",
+            started_at=datetime.now(),
+            duration_seconds=15,
+            hit_frames=4,
+            avg_confidence=0.86,
+            recent_same_type_cases=0,
+            station_fill_ratio=0.9,
+        )
+    )
+    assert verdict.decision in ("confirm", "suppress")
+    assert verdict.level in ("P0", "P1", "P2")
+    assert verdict.model.startswith("ecoscout-agent")
+
+    # 冷却：烟火比垃圾短，且来自 Ecoscout 的表
+    policy = CooldownPolicy()
+    assert policy.source == "ecoscout"
+    assert policy.seconds_for("fire") < policy.seconds_for("litter")
+
+    # 跟踪：同一位置的框应拿到同一个 track_id
+    tracker = IoUTracker()
+    assert tracker.available
+    frame = FramePacket(station_id="ST-A", ts=datetime.now())
+    first = tracker.annotate([Detection(class_key="overflow", confidence=0.8, bbox=(0.3, 0.4, 0.6, 0.8))], frame)
+    second = tracker.annotate([Detection(class_key="overflow", confidence=0.82, bbox=(0.31, 0.41, 0.61, 0.81))], frame)
+    assert first[0].track_id is not None
+    assert first[0].track_id == second[0].track_id
+
+
+def test_post_rules_bin_association_and_fire_priority(api):
+    """检测后处理：火焰优先抑制垃圾类；满溢/落地垃圾关联最近桶体。"""
+    from app.contracts import Detection
+    from app.pipeline import Pipeline
+
+    detections = [
+        Detection(class_key="bin", confidence=0.8, bbox=(0.1, 0.3, 0.3, 0.9), bin_color="blue",
+                  bin_type="recyclable", bin_type_name="可回收物（蓝色桶）"),
+        Detection(class_key="overflow", confidence=0.7, bbox=(0.12, 0.35, 0.28, 0.85)),
+        Detection(class_key="litter", confidence=0.6, bbox=(0.5, 0.6, 0.7, 0.9)),
+    ]
+    Pipeline._enrich_detections(detections)
+    overflow = next(d for d in detections if d.class_key == "overflow")
+    assert overflow.related_bin_type == "recyclable"
+    assert overflow.related_bin_type_name.startswith("可回收物")
+
+    fire_frame = [
+        Detection(class_key="fire", confidence=0.9, bbox=(0.4, 0.4, 0.5, 0.6)),
+        Detection(class_key="litter", confidence=0.6, bbox=(0.5, 0.6, 0.7, 0.9)),
+    ]
+    Pipeline._enrich_detections(fire_frame)
+    assert [d.class_key for d in fire_frame] == ["fire"], "火焰优先应抑制同帧垃圾类告警"
+
+
+def test_reviewer_and_report_endpoints(api):
+    ctx = api.app.state.ctx
+    info = api.get("/api/v1/reviewer").json()
+    assert "reviewer" in info and "verifier" in info and "tracker" in info and "cooldown" in info
+    assert info["tracker"]["engine"] == "ecoscout-iou-tracker"
+    assert info["cooldown"]["source"] == "ecoscout"
+
+    feed(api, "ST-A", ["overflow"], frames=3)
+    report = api.get("/api/v1/reports/summary").json()
+    assert len(report["hourly_cases"]) == 24
+    assert report["total_cases"] >= 1
+    assert any(item["event_type"] == "overflow" for item in report["class_stats"])
+    assert ctx is not None
+
+
+def test_vlm_semantic_merge_across_types(api):
+    """VLM 语义聚合：同站点 300s 内不同类型告警判为同一起事件 -> 并入已有工单。"""
+    feed(api, "ST-A", ["overflow"], frames=3)
+    first = api.get("/api/v1/cases", params={"station_id": "ST-A"}).json()["cases"][0]
+    assert first["status"] == "pushed"
+
+    frames = feed(api, "ST-A", ["litter"], frames=3)
+    merged = [c for frame in frames for c in frame["cases"] if c["action"] == "merged"]
+    assert merged, "落地垃圾应被 VLM 并入满溢工单"
+    assert merged[0]["case_id"] == first["id"]
+    assert merged[0]["merged_from"] != first["id"]
+
+    detail = api.get(f"/api/v1/cases/{first['id']}").json()
+    assert detail["duplicate_count"] >= 1
+    kinds = {item["kind"] for item in detail["timeline"]}
+    assert {"review", "vlm_summary", "aggregate"} <= kinds
+    assert detail["verdict"]["summary"], "VLM 应给出总结"
+    assert detail["verdict"]["incident_category"] == "站点满溢外溢"
+
+    merged_case = api.get(f"/api/v1/cases/{merged[0]['merged_from']}").json()
+    assert merged_case["status"] == "closed"
+    assert "语义聚合" in (merged_case["closed_reason"] or "")
+
+
+def test_vlm_role_specific_notifications(api):
+    """面向不同角色的提示语由 VLM 生成：同一起火情，物业与网格员收到的文案不同。"""
+    feed(api, "ST-B", ["fire"], frames=2, confidence=0.93)
+    case = next(
+        c for c in api.get("/api/v1/cases", params={"station_id": "ST-B"}).json()["cases"]
+        if c["event_type"] == "fire"
+    )
+    pushes = {
+        p["role"]: p["body"] for p in api.get("/api/v1/pushes", params={"case_id": case["id"]}).json()["pushes"]
+        if p["channel"] == "inapp"
+    }
+    assert {"property", "grid"} <= set(pushes)
+    assert pushes["property"] != pushes["grid"], "不同角色的提示语应当不同"
+    assert "烟火隐患" in pushes["property"], "提示语应带 VLM 归类"
+    assert case["verdict"]["notifications"], "工单里应保存分角色文案"
+
+
+def test_report_digest_rule_fallback(api):
+    feed(api, "ST-D", ["litter"], frames=3)
+    digest = api.get("/api/v1/reports/digest").json()
+    assert digest["source"] in ("rule", "vlm")
+    assert digest["summary"] and len(digest["summary"]) > 10
+    assert isinstance(digest["top_issues"], list) and digest["top_issues"]
+    assert digest["totals"]["total_cases"] >= 1
+
+
+def test_vlm_verifier_fail_closed_on_degraded(api):
+    """VLM 核验降级时必须判不通过（fail-closed），不能因为"有照片"就放行。"""
+    from app.ecoscout_agent import EcoscoutVlmVerifier
+    from app.contracts import VerifyRequest, FramePacket
+    from app.utils import now
+
+    class FakeProvider:
+        name = "langchain"
+
+        def __init__(self, result):
+            self.result = result
+            self.payload = None
+
+        def verify_disposal(self, payload):
+            self.payload = payload
+            return self.result
+
+    verifier = EcoscoutVlmVerifier()
+    verifier.provider_name = "langchain"
+
+    request = VerifyRequest(
+        case_id="C-TEST",
+        station_id="ST-A",
+        event_type="overflow",
+        after_frame=FramePacket(station_id="ST-A", ts=now()),
+        photo_b64="data:image/png;base64,AAA",
+        note="已清运",
+        station_name="南门垃圾分类亭",
+    )
+
+    verifier.provider = FakeProvider({"passed": True, "reason": "看着干净", "degraded": True})
+    outcome = verifier.verify(request)
+    assert outcome.passed is False
+    assert "转人工" in outcome.reason
+    assert verifier.provider.payload["event_name"] == "垃圾桶满溢"
+    assert verifier.provider.payload["station_name"] == "南门垃圾分类亭"
+
+    verifier.provider = FakeProvider({"passed": True, "reason": "桶已清空"})
+    assert verifier.verify(request).passed is True
+
+
+def test_taxonomy_routing_is_consistent(api):
+    for key, spec in taxonomy.EVENT_SPECS.items():
+        assert spec.roles, f"{key} 必须指定处置角色"
+        for role in spec.roles:
+            assert role in taxonomy.ROLES
+
+
+def test_scenario_repeatable(api):
+    """一键剧本连续跑两轮：核销后仍能重新立案（验证站点负荷不再被帧写回的竞态修复）。"""
+    ids: list[str] = []
+    for round_no in (1, 2):
+        scenario = api.post("/api/v1/demo/scenario/closed_loop").json()
+        assert scenario["scenario"] == "closed_loop"
+        assert scenario["case_ids"], f"第 {round_no} 次剧本应立案并返回非空 case_ids"
+        case_id = scenario["case_ids"][0]
+        assert case_id not in ids
+
+        ack = api.post(f"/api/v1/cases/{case_id}/ack", json={"operator": "保洁-张师傅"})
+        assert ack.status_code == 200, ack.text
+        handled = api.post(
+            f"/api/v1/cases/{case_id}/handle",
+            json={"photo_base64": PHOTO, "note": f"第 {round_no} 轮已清运，桶已清空"},
+        )
+        assert handled.status_code == 200, handled.text
+        assert handled.json()["passed"] is True
+        assert handled.json()["case"]["status"] == "verified"
+        ids.append(case_id)
+
+        # 竞态回归守卫：核销后即使收到携带旧负荷率的帧，站点负荷也不能被写回
+        stale = api.post("/api/v1/detections", json={"station_id": "ST-A", "fill_ratio": 0.9})
+        assert stale.status_code == 200, stale.text
+        station = next(s for s in api.get("/api/v1/stations").json() if s["id"] == "ST-A")
+        assert station["fill_ratio"] < 0.3, "帧不应把旧负荷率写回站点（ingest_frame 竞态）"
+
+    cases = api.get(
+        "/api/v1/cases", params={"station_id": "ST-A", "event_type": "overflow"}
+    ).json()["cases"]
+    assert len({case["id"] for case in cases}) >= 2, "两轮剧本应各自生成独立工单"
+
+
+def test_handle_with_real_png_passes(api):
+    """合法 PNG 照片走真实解码路径：复检未检出满溢，核销通过。"""
+    assert PHOTO.startswith("data:image/png;base64,")
+    # 守卫历史问题：旧的 1x1 假 PNG 会让 cv2 刷 libpng error 并返回 None
+    import base64
+
+    import cv2
+    import numpy as np
+
+    raw = base64.b64decode(PHOTO.split(",", 1)[1])
+    decoded = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_COLOR)
+    assert decoded is not None, "PHOTO 必须是 cv2 可解码的合法 PNG"
+
+    feed(api, "ST-A", ["overflow"], frames=3)
+    case = api.get(
+        "/api/v1/cases", params={"station_id": "ST-A", "event_type": "overflow"}
+    ).json()["cases"][0]
+
+    resp = api.post(
+        f"/api/v1/cases/{case['id']}/handle",
+        json={"photo_base64": PHOTO, "note": "已清运，桶已清空"},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["passed"] is True
+    assert body["case"]["status"] == "verified"
+    assert body["case"]["photo_after"] == PHOTO
+
+
+def test_detector_reports_models(api):
+    """检测器自述接口：模型加载状态、已加载模型清单与失败原因。"""
+    info = api.get("/api/v1/detector").json()
+    for key in ("loaded", "models", "errors"):
+        assert key in info, f"/api/v1/detector 缺少 {key} 字段"
+    assert isinstance(info["loaded"], bool)
+    assert isinstance(info["models"], list)
+    assert isinstance(info["errors"], list)
+    if info["loaded"]:
+        assert len(info["models"]) >= 1, "loaded=True 时至少应报告一个模型"
+        for model in info["models"]:
+            assert model.get("mapped"), f"{model.get('file')} 缺少类别映射 mapped"
+
+
+def test_dispatch_series_shape(api):
+    """趋势图接口：8 个站点，每个 samples 为 [{t, v}]，且 limit 生效。"""
+    store = api.app.state.ctx.store
+    for i in range(12):  # 种子数据每个站点 1 个采样，补 12 个以验证截断
+        store.add_fill_sample("ST-A", 0.20 + i * 0.01)
+
+    series = api.get("/api/v1/dispatch/series", params={"limit": 10}).json()["series"]
+    assert len(series) == 8
+    by_station = {item["station_id"]: item["samples"] for item in series}
+    for station_id, samples in by_station.items():
+        assert isinstance(samples, list) and samples, f"{station_id} 缺少负荷采样"
+        assert len(samples) <= 10, "samples 数量不应超过 limit"
+        for point in samples:
+            assert set(point) == {"t", "v"}
+            assert len(point["t"]) == 8, f"时间格式应为 HH:MM:SS：{point['t']}"
+            assert 0.0 <= point["v"] <= 1.0
+    assert len(by_station["ST-A"]) == 10, "超过 limit 的采样应被截断"

@@ -7,21 +7,43 @@ on:
   workflow_dispatch:
 
 jobs:
+  # 静态层：只装 ruff，不装项目依赖，秒级完成
   static-check:
-    name: 语法与依赖静态检查
+    name: 代码规则与静态检查
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: 设置 Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-
-      # 不安装 requirements：check_requirements.py 只解析 AST，compileall 只需解释器。
-      # 这样避开 torch/torchvision 等大件，CI 几秒完成。
-      - name: 语法编译检查
-        run: python -m compileall -q app tools
-
+      - name: 安装 ruff
+        run: pip install ruff
+      - name: 代码规则（错误类 + pyflakes）
+        run: python -m ruff check --select E4,E7,E9,F app tools tests
+      - name: 语法编译
+        run: python -m compileall -q app tools tests
       - name: 依赖覆盖校验
         run: python tools/check_requirements.py
+
+  # 运行层：装精简依赖（排除 torch/torchvision），跑单元测试 + 文档一致性
+  test:
+    name: 单元测试与文档校验
+    runs-on: ubuntu-latest
+    env:
+      BIN_COLOR_ENABLED: "0"
+      MODEL_ENABLED: "0"
+      SIM_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 安装精简依赖（去掉 torch/torchvision 大件）
+        run: |
+          grep -vE '^(torch|torchvision)([<>!=]|$)' requirements.txt > /tmp/requirements-ci.txt
+          cat /tmp/requirements-ci.txt
+          pip install -r /tmp/requirements-ci.txt
+      - name: 单元测试
+        run: python -m pytest -q tests
+      - name: 文档一致性校验（离线，无需启动 8020）
+        run: python tools/check_business_doc.py
