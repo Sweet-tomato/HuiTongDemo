@@ -406,17 +406,17 @@ def test_http_mode_sends_persist_false(api):
     assert captured["params"] == {"persist": "true", "with_image": "true"}
 
 
-def test_ecoscout_reviewer_and_cooldown_and_tracker(api):
-    """复用 Ecoscout 的研判智能体 / 冷却表 / IoU 跟踪."""
+def test_agent_reviewer_and_cooldown_and_tracker(api):
+    """自包含的研判智能体 / 分级冷却表 / IoU 跟踪."""
     from datetime import datetime
 
+    from app.agent import AgentReviewer
     from app.contracts import Detection, FramePacket, ReviewRequest
     from app.cooldown import CooldownPolicy
-    from app.ecoscout_agent import EcoscoutAgentReviewer
     from app.tracker import IoUTracker
 
-    # 研判: stub provider 走 Ecoscout 的 _rule_review, 也能映射成我们的 verdict
-    reviewer = EcoscoutAgentReviewer()
+    # 研判: stub provider 走本地规则实现, 也能映射成我们的 verdict
+    reviewer = AgentReviewer()
     assert reviewer.available
     verdict = reviewer.review(
         ReviewRequest(
@@ -435,11 +435,11 @@ def test_ecoscout_reviewer_and_cooldown_and_tracker(api):
     )
     assert verdict.decision in ("confirm", "suppress")
     assert verdict.level in ("P0", "P1", "P2")
-    assert verdict.model.startswith("ecoscout-agent")
+    assert verdict.model.startswith("agent:")
 
-    # 冷却: 烟火比垃圾短, 且来自 Ecoscout 的表
+    # 冷却: 烟火比垃圾短, 来自本地分级表
     policy = CooldownPolicy()
-    assert policy.source == "ecoscout"
+    assert policy.source == "graded"
     assert policy.seconds_for("fire") < policy.seconds_for("litter")
 
     # 跟踪: 同一位置的框应拿到同一个 track_id
@@ -480,8 +480,8 @@ def test_reviewer_and_report_endpoints(api):
     ctx = api.app.state.ctx
     info = api.get("/api/v1/reviewer").json()
     assert "reviewer" in info and "verifier" in info and "tracker" in info and "cooldown" in info
-    assert info["tracker"]["engine"] == "ecoscout-iou-tracker"
-    assert info["cooldown"]["source"] == "ecoscout"
+    assert info["tracker"]["engine"] == "iou-tracker"
+    assert info["cooldown"]["source"] == "graded"
 
     feed(api, "ST-A", ["overflow"], frames=3)
     report = api.get("/api/v1/reports/summary").json()
@@ -543,7 +543,7 @@ def test_report_digest_rule_fallback(api):
 
 def test_vlm_verifier_fail_closed_on_degraded(api):
     """VLM 核验降级时必须判不通过 (fail-closed), 不能因为"有照片"就放行."""
-    from app.ecoscout_agent import EcoscoutVlmVerifier
+    from app.agent import AgentVlmVerifier
     from app.contracts import VerifyRequest, FramePacket
     from app.utils import now
 
@@ -558,7 +558,7 @@ def test_vlm_verifier_fail_closed_on_degraded(api):
             self.payload = payload
             return self.result
 
-    verifier = EcoscoutVlmVerifier()
+    verifier = AgentVlmVerifier()
     verifier.provider_name = "langchain"
 
     request = VerifyRequest(

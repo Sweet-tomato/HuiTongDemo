@@ -1,20 +1,22 @@
-"""目标跟踪: 复用 Ecoscout 的 `app/upgrade/tracker.py`(IoU + 寿命的贪心跟踪).
+"""目标跟踪: 本仓库自包含的贪心 IoU 跟踪器.
 
 作用: 给同一目标分配稳定的 `track_id`, 让"同一垃圾桶/同一处明火"在多帧间可关联,
 为事件去抖, 持续时长, 跨帧聚合提供依据 (生产可平滑替换 ByteTrack).
+
+策略: 同类框按 IoU 降序贪心匹配; 未匹配的检测新建轨迹;
+超过 `max_age_seconds` 未被命中的轨迹过期回收.
 """
 
 from __future__ import annotations
 
-import importlib.util
-import sys
-from pathlib import Path
+import time
+from dataclasses import dataclass, field
 from typing import Any
 
 from .config import settings
 from .contracts import Detection, FramePacket
 
-# 事件键 -> 稳定整数 id(Ecoscout tracker 用 class_id 做同类匹配)
+# 事件键 -> 稳定整数 id(轨迹只在同类检测间匹配)
 _CLASS_IDS: dict[str, int] = {
     "bin": 0,
     "overflow": 1,
@@ -26,51 +28,105 @@ _CLASS_IDS: dict[str, int] = {
 }
 
 
+@dataclass
 class _Det:
-    """Ecoscout tracker 需要的最小检测对象 (class_id/class_name/confidence/bbox 像素)."""
+    """跟踪引擎需要的最小检测对象 (class_id/class_name/confidence/bbox 像素)."""
 
-    __slots__ = ("class_id", "class_name", "confidence", "bbox")
-
-    def __init__(self, class_id: int, class_name: str, confidence: float, bbox: list[int]) -> None:
-        self.class_id = class_id
-        self.class_name = class_name
-        self.confidence = confidence
-        self.bbox = bbox
+    class_id: int
+    class_name: str
+    confidence: float
+    bbox: list[int]
 
 
-def _load_track_engine() -> Any:
-    path = Path(settings.ecoscout_root) / "app" / "upgrade" / "tracker.py"
-    if not path.exists():
-        return None
-    try:
-        spec = importlib.util.spec_from_file_location("ecoscout_tracker", path)
-        if not spec or not spec.loader:
-            return None
-        module = importlib.util.module_from_spec(spec)
-        sys.modules["ecoscout_tracker"] = module
-        spec.loader.exec_module(module)
-        return module.TrackEngine
-    except Exception:  # noqa: BLE001
-        return None
+@dataclass
+class _Track:
+    track_id: int
+
+
+@dataclass
+class _LiveTrack:
+    track_id: int
+    class_id: int
+    bbox: list[float]
+    last_seen: float = field(default_factory=time.monotonic)
+
+
+def _iou(a: list[float], b: list[float]) -> float:
+    """两框交并比; bbox 为 [x1, y1, x2, y2]."""
+    x1, y1 = max(a[0], b[0]), max(a[1], b[1])
+    x2, y2 = min(a[2], b[2]), min(a[3], b[3])
+    inter = max(0.0, x2 - x1) * max(0.0, y2 - y1)
+    if inter <= 0:
+        return 0.0
+    area_a = max(0.0, a[2] - a[0]) * max(0.0, a[3] - a[1])
+    area_b = max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
+    union = area_a + area_b - inter
+    return inter / union if union > 0 else 0.0
+
+
+class TrackEngine:
+    """贪心 IoU 跟踪: 每次 update 输入一帧检测, 输出与输入对齐的轨迹列表."""
+
+    iou_match_threshold = 0.3
+    max_age_seconds = 6.0
+
+    def __init__(self) -> None:
+        self._next_id = 1
+        self._tracks: dict[int, _LiveTrack] = {}
+
+    def update(self, detections: list[_Det]) -> list[_Track]:
+        now = time.monotonic()
+        # 过期轨迹回收
+        self._tracks = {
+            tid: trk for tid, trk in self._tracks.items() if now - trk.last_seen <= self.max_age_seconds
+        }
+        # 同类候选对按 IoU 降序贪心匹配
+        pairs = [
+            (_iou(det.bbox, trk.bbox), idx, tid)
+            for idx, det in enumerate(detections)
+            for tid, trk in self._tracks.items()
+            if trk.class_id == det.class_id
+        ]
+        pairs.sort(reverse=True)
+        assigned: dict[int, int] = {}
+        used_tracks: set[int] = set()
+        for score, idx, tid in pairs:
+            if score < self.iou_match_threshold:
+                break
+            if idx in assigned or tid in used_tracks:
+                continue
+            assigned[idx] = tid
+            used_tracks.add(tid)
+
+        result: list[_Track] = []
+        for idx, det in enumerate(detections):
+            tid = assigned.get(idx)
+            if tid is None:
+                tid = self._next_id
+                self._next_id += 1
+            self._tracks[tid] = _LiveTrack(
+                track_id=tid, class_id=det.class_id, bbox=[float(v) for v in det.bbox]
+            )
+            result.append(_Track(track_id=tid))
+        return result
 
 
 class IoUTracker:
-    name = "ecoscout-iou-tracker"
+    name = "iou-tracker"
 
     def __init__(self, frame_w: int = 1280, frame_h: int = 720) -> None:
         self.frame_w = frame_w
         self.frame_h = frame_h
         # 每站点一个 TrackEngine: 各站点画面共用同一套归一化坐标 (1280x720),
         # 若全局单实例, A 站点与 B 站点同位置的同类框会被错配成同一 track_id.
-        self._engine_cls = _load_track_engine() if settings.tracker_enabled else None
-        self._engines: dict[str, Any] = {}
-        self._probe = self._engine_cls() if self._engine_cls else None
-        self.available = self._engine_cls is not None
+        self._engines: dict[str, TrackEngine] = {}
+        self._probe = TrackEngine()
+        self.available = settings.tracker_enabled
 
-    def _engine_for(self, station_id: str) -> Any:
+    def _engine_for(self, station_id: str) -> TrackEngine:
         engine = self._engines.get(station_id)
         if engine is None:
-            engine = self._engine_cls()
+            engine = TrackEngine()
             self._engines[station_id] = engine
         return engine
 
@@ -79,8 +135,8 @@ class IoUTracker:
             "engine": self.name,
             "available": self.available,
             "stations_tracked": len(self._engines),
-            "iou_match_threshold": getattr(self._probe, "iou_match_threshold", None),
-            "max_age_seconds": getattr(self._probe, "max_age_seconds", None),
+            "iou_match_threshold": self._probe.iou_match_threshold,
+            "max_age_seconds": self._probe.max_age_seconds,
         }
 
     def annotate(self, detections: list[Detection], frame: FramePacket) -> list[Detection]:

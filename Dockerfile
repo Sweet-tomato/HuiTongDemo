@@ -7,8 +7,7 @@
 # 不再额外建 venv(少一层, 路径简单, venv 在容器里没有意义).
 # - 模型权重不在镜像里: `-v ./model:/app/model:ro` 挂载即启用
 # ONNX 检测与桶体颜色分类(本仓库自包含推理); 不挂则自动降级为数字孪生,
-# 主链路照常可演示. Ecoscout 兄弟仓库仅影响可选降级路径(冷却/研判/tracker),
-# 需要时同样挂到 /opt/ecoscout 并设 ECOSCOUT_ROOT.
+# 主链路照常可演示. 智能层(研判/冷却/跟踪)同为自包含实现, 无需外部工程.
 #
 # 构建:
 # docker build -t huitong-demo.
@@ -79,11 +78,10 @@ RUN useradd --create-home --uid 10001 huitong \
     && chown -R huitong:huitong /app /data
 USER huitong
 
-# 数据库路径与可选挂载点走环境变量, 与 .env.example 口径一致.
+# 数据库路径走环境变量, 与 .env.example 口径一致.
 # MODEL_DIR 不设值: 默认即 /app/model (BASE_DIR/model), `-v ./model:/app/model:ro` 挂载即用.
 ENV HUITONG_DB=/data/huitong.db \
-    AUTH_DB=/data/auth.db \
-    ECOSCOUT_ROOT=/opt/ecoscout
+    AUTH_DB=/data/auth.db
 
 EXPOSE 8020
 VOLUME ["/data"]

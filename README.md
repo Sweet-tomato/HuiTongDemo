@@ -212,22 +212,22 @@ $env:ECOSCOUT_API_TIMEOUT="2.5"
 两种模式下，桶体颜色都会输出（`local` 用本进程 ResNet18，`http` 直接用 Ecoscout 返回的 `bin_color/bin_type_name`），并在研判与工单文案里作为「混投证据链」出现。
 
 
-### 3.3 复用 Ecoscout 业务逻辑
+### 3.3 智能层实现（全部自包含）
 
-除推理代码外，Ecoscout 里这些业务逻辑也已接进来（实现方式与推理一致：按文件路径导入，不改其仓库、撞不到包名）：
+早期版本按文件路径动态导入 Ecoscout 源码，现已全部收编为本仓库实现，不再要求 Ecoscout 目录：
 
-| 复用内容 | 来源 | 接到哪里 | 开关 |
+| 能力 | 实现 | 接到哪里 | 开关 |
 | --- | --- | --- | --- |
-| **研判智能体**：`JudgmentProvider.review()`（LangChain 结构化输出 + `_rule_review` 兜底） | `app/agent/llm_provider.py` | `app/ecoscout_agent.py: EcoscoutAgentReviewer`（实现本项目 `Reviewer`） | `REVIEWER=auto\|ecoscout\|mock`、`AGENT_PROVIDER=stub\|openai\|local` |
-| **VLM 图文核销**：`JudgmentProvider.verify_disposal()` | 同上 | `EcoscoutVlmVerifier` + `ChainedVerifier`（复检检测 + VLM 双通过才核销） | `VLM_VERIFY=1` |
-| **分级冷却表**：垃圾 15min / 烟火 90s | `app/alert_cooldown.py` | `app/cooldown.py: CooldownPolicy`（规则引擎按事件类型取冷却） | `COOLDOWN_MODE=ecoscout`、`COOLDOWN_SCALE` |
-| **IoU 跟踪**：`TrackEngine` 分配 `track_id` | `app/upgrade/tracker.py` | `app/tracker.py: IoUTracker`（挂在 `EdgeNode`，检测结果带 `track_id`） | `TRACKER_ENABLED` |
-| **检测后处理规则**：火焰优先、溢出/落地垃圾关联最近桶体 | `app/services/detection_service.py` 的思路 | `Pipeline._enrich_detections`（同帧有火时抑制垃圾类；事件挂 `related_bin_type`） | 内置 |
-| **统计口径**：24 小时分布 + 按类统计 | `app/services/record_service.py` | `Store.report_summary()` / `GET /reports/summary` | 内置 |
+| **研判智能体**：`provider.review()`（规则兜底 + OpenAI 结构化输出） | `app/agent_provider.py: get_judgment_provider()`（stub 规则 / openai 真 LLM） | `app/agent.py: AgentReviewer`（实现本项目 `Reviewer`） | `REVIEWER=auto\|agent\|mock`、`AGENT_PROVIDER=stub\|openai\|local` |
+| **VLM 图文核销**：`provider.verify_disposal()`（VLM 看图判处置） | 同上（`llm_vlm_model` 看图模型） | `AgentVlmVerifier` + `ChainedVerifier`（复检检测 + VLM 双通过才核销） | `VLM_VERIFY=1` |
+| **分级冷却表**：垃圾 15min / 烟火 90s | `app/cooldown.py` 内置 `_GRADED_TABLE` | `CooldownPolicy`（规则引擎按事件类型取冷却） | `COOLDOWN_MODE=graded\|builtin`、`COOLDOWN_SCALE` |
+| **IoU 跟踪**：`TrackEngine` 分配 `track_id` | `app/tracker.py` 内置贪心 IoU 匹配（同类降序匹配 + 寿命过期） | `IoUTracker`（挂在 `EdgeNode`，检测结果带 `track_id`） | `TRACKER_ENABLED` |
+| **检测后处理规则**：火焰优先、溢出/落地垃圾关联最近桶体 | 借鉴 Ecoscout `detection_service.py` 的思路 | `Pipeline._enrich_detections`（同帧有火时抑制垃圾类；事件挂 `related_bin_type`） | 内置 |
+| **统计口径**：24 小时分布 + 按类统计 | 借鉴 Ecoscout `record_service.py` | `Store.report_summary()` / `GET /reports/summary` | 内置 |
 
 `GET /reviewer` 会同时返回 `reviewer` / `verifier` / `tracker` / `cooldown` 四段自述，答辩时可据此说明"现在到底用的是真模型还是规则兜底"。
 
-未接入的部分也说明白：`app/agent/agent_service.py` 的 LangGraph 编排与两张表（`AgentReviewRecord`/`DisposalTask`）与我们的工单状态机重复，只借鉴节点划分；`app/upgrade/alarm.py`、`app/agent/scheduler.py` 分别被我们的规则引擎、OR-Tools 取代。
+Ecoscout 现在只剩一种联动：`DETECTOR_MODE=http` 时调用一个**正在运行的** Ecoscout 服务做检测（`POST /api/detect/base64`），属于服务间集成而非源码依赖。
 
 ---
 
@@ -557,10 +557,10 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 | `SIM_TICK_SECONDS` | `2.0` | 模拟 tick 间隔（同时也是升级扫描的基准） |
 | `SIM_FILL_RATE_PER_MIN` | `0.05` | 每站点每分钟负荷增长率（默认从 0.2 到 0.8 约 12 分钟；剧本会直接抬负荷） |
 | `SIM_INFER_MS` | `60.0` | 数字孪生每帧 `sleep`，用于模拟端侧推理耗时 |
-| `REVIEWER` | `auto` | 研判实现：`mock` 规则 / `ecoscout` 强制接 Ecoscout 智能体 / `auto` 配了真 LLM 才接 |
-| `AGENT_PROVIDER` | `stub` | Ecoscout 智能体的 provider：`stub` / `openai` / `local` |
+| `REVIEWER` | `auto` | 研判实现：`mock` 规则 / `agent`（或兼容别名 `ecoscout`）强制用智能体 / `auto` 配了真 LLM 才接 |
+| `AGENT_PROVIDER` | `stub` | 智能体 provider：`stub`（本地规则）/ `openai` / `local`（OpenAI 兼容接口） |
 | `VLM_VERIFY` | `0` | 核销时是否叠加 VLM 图文核验（复检检测始终开启） |
-| `COOLDOWN_MODE` | `ecoscout` | 冷却策略来源：`ecoscout`（分级表）/ `builtin`（单一 `EDGE_COOLDOWN_SECONDS`） |
+| `COOLDOWN_MODE` | `ecoscout` | 冷却策略：`graded`（或兼容别名 `ecoscout`，本地分级表）/ `builtin`（单一 `EDGE_COOLDOWN_SECONDS`） |
 | `COOLDOWN_SCALE` | `0.05` | 冷却表缩放：0.05 → 垃圾 45s、烟火 4.5s；生产设 1.0 |
 | `TRACKER_ENABLED` | `1` | 是否用 IoU 跟踪给检测分配 `track_id` |
 | `LLM_VLM_MODEL` | 同 `LLM_MODEL` | VLM 图文核销用的模型（需支持图片输入） |
@@ -572,10 +572,9 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 | `ECOSCOUT_PERSIST` | `0` | 调 Ecoscout 时是否让它落库/落图；`0`=只推理，台账只留 demo 一份 |
 | `ECOSCOUT_WITH_IMAGE` | `0` | 是否让 Ecoscout 返回并保存绘制结果图（`0` 省带宽） |
 | `BIN_COLOR_ENABLED` | `1` | 是否启用桶体颜色分类（ResNet18） |
-| `BIN_COLOR_MODEL` | `<父目录>/Ecoscout/app/models/bin_color_resnet18.pt` | 桶体颜色权重路径 |
-| `ECOSCOUT_ROOT` | `<demo 父目录>/Ecoscout` | Ecoscout 工程根目录（动态导入其 `app/services/inference.py`） |
-| `MODEL_DIR` | `<demo 父目录>/Ecoscout/app/models` | ONNX 权重目录 |
-| `MODEL_FILES` | `garbege.onnx,fire_smoke.onnx,only_fire.onnx` | 逗号分隔、按序集成的模型列表（缺文件只记 `errors`，不阻断启动） |
+| `BIN_COLOR_MODEL` | `./model/bin_color_resnet18.pt` | 桶体颜色权重路径 |
+| `MODEL_DIR` | `./model` | ONNX 权重目录（Docker 里挂 `/app/model:ro`） |
+| `MODEL_FILES` | `garbage_se.onnx,fire_smoke_p2.onnx` | 逗号分隔、按序集成的模型列表（缺文件只记 `errors`，不阻断启动） |
 | `MODEL_CONF` | `0.35` | 检测置信度阈值 |
 | `MODEL_IOU` | `0.45` | NMS 的 IOU 阈值 |
 | `APPRISE_URLS` | 空 | 逗号分隔的 Apprise URL；空则只有站内通道 |

@@ -28,7 +28,7 @@ from .contracts import (
 from .bin_color import BinColorService
 from .digest import DailyDigest
 from .db import Store, new_case_id
-from .ecoscout_agent import ChainedVerifier, EcoscoutAgentReviewer, EcoscoutVlmVerifier
+from .agent import AgentReviewer, AgentVlmVerifier, ChainedVerifier
 from .edge import EdgeNode, SimulatedDetector
 from .edge_http import EcoscoutHttpDetector
 from .edge_onnx import HybridDetector, OnnxDetector
@@ -56,7 +56,7 @@ class Pipeline:
         self.fill_estimator = VisionFillEstimator()
         self.reviewer = self._build_reviewer()
         self.dispatcher = DispatchService(store)
-        self.vlm_verifier = EcoscoutVlmVerifier() if settings.vlm_verify else None
+        self.vlm_verifier = AgentVlmVerifier() if settings.vlm_verify else None
         self.digest = DailyDigest()
         self.verifier = (
             ChainedVerifier(self.detector, self.vlm_verifier)
@@ -71,11 +71,11 @@ class Pipeline:
 
     @staticmethod
     def _build_reviewer() -> Any:
-        """REVIEWER=mock(规则)/ ecoscout(强制接 Ecoscout 智能体)/ auto(配了真 LLM 才接)."""
+        """REVIEWER=mock(规则)/ agent|ecoscout(强制用智能体)/ auto(配了真 LLM 才用)."""
         mode = settings.reviewer_mode
-        if mode in ("ecoscout", "auto"):
-            reviewer = EcoscoutAgentReviewer()
-            if reviewer.available and (mode == "ecoscout" or reviewer.provider_name != "stub"):
+        if mode in ("ecoscout", "agent", "auto"):
+            reviewer = AgentReviewer()
+            if reviewer.available and (mode in ("ecoscout", "agent") or reviewer.provider_name != "stub"):
                 return reviewer
         return build_reviewer()
 

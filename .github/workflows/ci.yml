@@ -44,12 +44,10 @@ jobs:
           cat /tmp/requirements-ci.txt
           pip install -r /tmp/requirements-ci.txt
       - name: 单元测试
-        # 排除 3 个跨仓库集成用例：它们依赖本地 Ecoscout 工作副本中未纳入 git 的私有文件
-        # （app/agent/llm_provider.py、模型权重等），CI 无法复现；本地完整环境可全量运行。
+        # 排除 1 个视觉样张用例：依赖本地 samples/station-sample-1.jpg（未纳入 git），CI 无法复现。
+        # 研判智能体/冷却/IoU 跟踪已自包含，不再需要跨仓库文件。
         run: >-
           python -m pytest -q tests
           --deselect tests/test_fill.py::test_pipeline_updates_fill_from_vision
-          --deselect tests/test_flow.py::test_ecoscout_reviewer_and_cooldown_and_tracker
-          --deselect tests/test_flow.py::test_reviewer_and_report_endpoints
       - name: 文档一致性校验（离线，无需启动 8020）
         run: python tools/check_business_doc.py
