@@ -128,7 +128,7 @@ class Settings:
     model_files: tuple[str, ...] = tuple(
         f.strip()
         for f in os.environ.get(
-            "MODEL_FILES", "garbage_se.onnx,fire_smoke_p2.onnx"
+            "MODEL_FILES", "Garbage/best.onnx,fire_smoke_p2.onnx"
         ).split(",")
         if f.strip()
     )

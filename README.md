@@ -116,7 +116,7 @@ Windows 一键：双击 `start.bat`（内部调 `start.ps1`：检查依赖 → �
 ```text
 HuiTongDemo/
 ├─ model/
-│  ├─ garbage_se.onnx         # 垃圾检测 (Garbage/GarbageBin/Overflow)
+│  ├─ Garbage/best.onnx       # 垃圾检测 (Garbage/GarbageBin/Overflow; best_int8 为量化备选)
 │  ├─ fire_smoke_p2.onnx      # 烟火检测 (tools/export_onnx.py 从 .pt 导出)
 │  └─ bin_color_resnet18.pt   # 桶体颜色分类 (torch, 可关)
 └─ samples/                   # 示例画面 (jpg/png, 控制台可直接跑)
@@ -574,7 +574,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 | `BIN_COLOR_ENABLED` | `1` | 是否启用桶体颜色分类（ResNet18） |
 | `BIN_COLOR_MODEL` | `./model/bin_color_resnet18.pt` | 桶体颜色权重路径 |
 | `MODEL_DIR` | `./model` | ONNX 权重目录（Docker 里挂 `/app/model:ro`） |
-| `MODEL_FILES` | `garbage_se.onnx,fire_smoke_p2.onnx` | 逗号分隔、按序集成的模型列表（缺文件只记 `errors`，不阻断启动） |
+| `MODEL_FILES` | `Garbage/best.onnx,fire_smoke_p2.onnx` | 逗号分隔、按序集成的模型列表（支持子目录相对路径；缺文件只记 `errors`，不阻断启动） |
 | `MODEL_CONF` | `0.35` | 检测置信度阈值 |
 | `MODEL_IOU` | `0.45` | NMS 的 IOU 阈值 |
 | `APPRISE_URLS` | 空 | 逗号分隔的 Apprise URL；空则只有站内通道 |
