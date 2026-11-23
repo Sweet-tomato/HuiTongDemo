@@ -46,14 +46,14 @@ class CooldownPolicy:
         self.scale = max(settings.cooldown_scale, 0.0)
 
     def seconds_for(self, event_type: str) -> float:
-        if self.source == "builtin":
-            base = settings.edge_cooldown_seconds
-        else:
-            category = _CATEGORY_MAP.get(event_type, "default_garbage")
-            base = self.table.get(category, settings.edge_cooldown_seconds)
         if self.scale <= 0:
             return 0.0
-        return round(base * self.scale, 2)
+        if self.source == "builtin":
+            # builtin 语义是"统一 EDGE_COOLDOWN_SECONDS", 不乘分级缩放
+            # (否则 45s 会被 COOLDOWN_SCALE=0.05 缩成 2.25s, 冷却形同虚设)
+            return float(settings.edge_cooldown_seconds)
+        category = _CATEGORY_MAP.get(event_type, "default_garbage")
+        return round(self.table.get(category, settings.edge_cooldown_seconds) * self.scale, 2)
 
     def describe(self) -> dict[str, Any]:
         return {

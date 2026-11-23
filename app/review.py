@@ -179,7 +179,8 @@ class MockVlmReviewer:
             and families.get(alert.get("event_type", "")) == family
             and rank.get(alert.get("level", "P2"), 2) <= new_rank
         ]
-        return candidates[-1] if candidates else None
+        # recent_alerts 按创建时间倒序, [0] 是最近一条候选; [-1] 会并入最旧工单
+        return candidates[0] if candidates else None
 
     def _summary(
         self,

@@ -68,7 +68,7 @@ HuiTongDemo/
 │  ├─ static/echarts.min.js     # Apache ECharts 5.6.0（本地内置，离线可用）
 │  └─ templates/console.html    # 单页控制台（7 个 Tab，2.5s 轮询）
 ├─ samples/           # 两张真实样张（station-sample-1/2.jpg）
-├─ tests/             # conftest.py + test_flow.py（20 用例）
+├─ tests/             # conftest.py + test_flow/test_fill/test_ops_api/test_admin_api/test_auth（81 用例）
 ├─ tools/             # acceptance.py（HTTP 全量验收）、screenshot.py（Playwright 截图）
 ├─ shots/             # 控制台截图（01-overview … 09-plan，共 9 张）
 ├─ docs/              # 申报表原文、接口说明、架构说明
@@ -245,7 +245,7 @@ Ecoscout 现在只剩一种联动：`DETECTOR_MODE=http` 时调用一个**正在
 | 🆕 PATCH | `/stations/{id}` | 编辑站点（名称/坐标/设备/责任人/rtsp_url/disabled，未传字段不改动） |
 | 🆕 DELETE | `/stations/{id}` | 停用站点（软删除 `disabled=1`，历史保留，PATCH `{"disabled":false}` 恢复） |
 | 🆕 POST | `/stations/{id}/fill` | 人工满溢校准 `{fill_ratio, note?}`：写站点值 + `source='manual'` 采样进预测 |
-| 🆕 GET | `/detector` | 检测引擎自述：`engine`（`hybrid(local+twin)`）、`loaded`、`onnx_loaded`、三个模型的类别与映射、`errors`、`conf_threshold`/`iou_threshold`、`twin` |
+| 🆕 GET | `/detector` | 检测引擎自述：`engine`（`hybrid(local+twin)`）、`loaded`、`onnx_loaded`、各模型（按 `MODEL_FILES` 集成，默认垃圾+烟火 2 个）的类别与映射、`errors`、`conf_threshold`/`iou_threshold`、`twin` |
 | 🆕 GET | `/samples` | 示例画面列表 `{samples:[{name,size}]}`（扫描 `samples/` 下的 jpg / jpeg / png） |
 | 🆕 GET | `/samples/{name}` | 直接返回示例画面文件（`FileResponse`） |
 | 🆕 POST | `/stations/{id}/samples/{name}` | **用示例画面跑一次真实 ONNX 推理**，返回完整落库结果 + `sample` |
@@ -374,7 +374,7 @@ python -m uvicorn app.main:app --port 8020
   │ FramePacket
   ├──────────────▶ EdgeNode.infer
   │                  │ HybridDetector.detect
-  │                  │   ├─ OnnxDetector（ONNX 真模型，3 模型集成）
+  │                  │   ├─ OnnxDetector（ONNX 真模型，按 MODEL_FILES 集成，默认 2 个）
   │                  │   └─ SimulatedDetector（数字孪生兜底）
   │                  ▼ EdgeResult(detections, infer_ms)
   │                           │ EventRuleEngine.feed

@@ -109,7 +109,12 @@ class OnnxDetector:
         found: list[Detection] = []
         bins: list[Detection] = []
         for model in self.models:
-            for pred in model["backend"].predict(image, self.conf, self.iou):
+            try:
+                predictions = model["backend"].predict(image, self.conf, self.iou)
+            except Exception as exc:  # noqa: BLE001 - 单模型推理异常不丢整帧
+                logger.warning("模型 %s 推理异常: %s", model["file"], exc, exc_info=True)
+                continue
+            for pred in predictions:
                 key = model["classes"].get(int(pred.class_id))
                 if key is None:
                     continue
@@ -152,7 +157,12 @@ class OnnxDetector:
         import numpy as np
 
         payload = image_b64.split(",", 1)[-1]
-        buf = np.frombuffer(base64.b64decode(payload), dtype=np.uint8)
+        try:
+            buf = np.frombuffer(base64.b64decode(payload), dtype=np.uint8)
+        except ValueError:
+            # 畸形 base64 (binascii.Error 是 ValueError 子类) 按"无图"处理,
+            # 否则外部乱码输入会让 /detections 直接 500
+            return None
         return cv2.imdecode(buf, cv2.IMREAD_COLOR)
 
     @staticmethod

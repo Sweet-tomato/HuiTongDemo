@@ -78,11 +78,29 @@ class YoloOnnxBackend:
         blob = cv2.cvtColor(blob, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
         blob = np.transpose(blob, (2, 0, 1))[np.newaxis, ...]
 
-        raw = self.session.run(None, {self.input_name: blob})[0]
-        raw = np.squeeze(raw, axis=0)
-        # Ultralytics 输出 (4+C, N); 若维度颠倒则转置为 (N, 4+C)
-        if raw.ndim == 2 and raw.shape[0] < raw.shape[1]:
-            raw = raw.T
+        try:
+            raw = self.session.run(None, {self.input_name: blob})[0]
+        except Exception as exc:  # noqa: BLE001 - 单模型推理失败不应拖垮整帧
+            logger.warning("ONNX 推理失败 %s: %s", self.path.name, exc, exc_info=True)
+            return []
+
+        # squeeze 去掉全部单维 (batch=1 / 单 proposal 均兼容), atleast_2d 兜底保证二维;
+        # 原 axis=0 写法遇到无 batch 维的输出会直接 ValueError
+        raw = np.atleast_2d(np.squeeze(raw))
+        if raw.ndim == 2:
+            expected = 4 + len(self.names) if self.names else 0
+            if expected:
+                # 有类别表时按 4+C 精确判定布局, 不再靠维度大小启发式猜
+                if raw.shape[0] == expected and raw.shape[1] != expected:
+                    raw = raw.T  # (4+C, N) -> (N, 4+C)
+                elif raw.shape[1] != expected and raw.shape[0] != expected:
+                    logger.warning(
+                        "YOLO 输出 shape=%s 与类别数 %d 不符 (模型 %s)",
+                        raw.shape, len(self.names), self.path.name,
+                    )
+            elif raw.shape[0] < raw.shape[1]:
+                # 无 names 元数据时回退维度启发式
+                raw = raw.T
         if raw.ndim != 2 or raw.shape[1] <= 4:
             # 非标准输出静默返回空会让"启动正常但永远检不出"难以排查, 记警告
             logger.warning("YOLO 输出维度异常 shape=%s (模型 %s), 期望 (4+C,N)", raw.shape, self.path.name)

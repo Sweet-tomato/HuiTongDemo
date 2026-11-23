@@ -523,6 +523,112 @@ def test_vlm_semantic_merge_across_types(api):
     assert "语义聚合" in (merged_case["closed_reason"] or "")
 
 
+def test_merge_picks_newest_recent_alert(api):
+    """回归: recent_alerts 按创建时间倒序, 语义聚合须并入 [0] 最近一条而非 [-1] 最旧一条."""
+    from datetime import datetime
+
+    from app.agent import AgentReviewer
+    from app.contracts import ReviewRequest
+    from app.review import MockVlmReviewer
+
+    recent = [
+        {"case_id": "C-NEW", "event_type": "overflow", "status": "pushed", "level": "P1", "age_seconds": 30},
+        {"case_id": "C-OLD", "event_type": "litter", "status": "pushed", "level": "P2", "age_seconds": 200},
+    ]
+    reviewer = AgentReviewer()
+    assert reviewer.available
+    verdict = reviewer.review(
+        ReviewRequest(
+            case_id="C-CUR",
+            station_id="ST-A",
+            station_name="南门垃圾分类亭",
+            event_type="litter",
+            level_hint="P2",
+            started_at=datetime.now(),
+            duration_seconds=15,
+            hit_frames=4,
+            avg_confidence=0.86,
+            recent_same_type_cases=0,
+            extra={"recent_alerts": recent},
+        )
+    )
+    assert verdict.decision == "merge"
+    assert verdict.merged_into == "C-NEW"
+
+    # MockVlmReviewer._pick_merge_target 是同缺陷的孪生路径, 一并回归
+    target = MockVlmReviewer._pick_merge_target(recent, "litter")
+    assert target["case_id"] == "C-NEW"
+
+
+def test_builtin_cooldown_is_not_scaled(api):
+    """回归: builtin 模式 = 统一 EDGE_COOLDOWN_SECONDS, 不乘 COOLDOWN_SCALE."""
+    from app.cooldown import CooldownPolicy
+
+    original = (settings.cooldown_mode, settings.cooldown_scale, settings.edge_cooldown_seconds)
+    try:
+        settings.cooldown_scale = 0.1
+        settings.edge_cooldown_seconds = 30
+        settings.cooldown_mode = "builtin"
+        policy = CooldownPolicy()
+        assert policy.source == "builtin"
+        assert policy.seconds_for("litter") == 30.0
+
+        settings.cooldown_mode = "graded"
+        graded = CooldownPolicy()
+        assert graded.seconds_for("litter") == 90.0  # 900 * 0.1, 分级表才缩放
+    finally:
+        settings.cooldown_mode, settings.cooldown_scale, settings.edge_cooldown_seconds = original
+
+
+def test_decode_malformed_base64_returns_none(api):
+    """回归: 畸形 base64 按"无图"返回 None, 不能让 binascii.Error 冒成 500."""
+    from app.edge_onnx import OnnxDetector
+
+    assert OnnxDetector._decode("!!!not-base64!!!") is None
+    assert OnnxDetector._decode("a" * 7) is None  # 非法 padding -> binascii.Error
+    assert OnnxDetector._decode(f"data:image/jpeg;base64,{'a' * 7}") is None
+    assert OnnxDetector._decode("") is None
+
+
+def test_yolo_backend_handles_both_output_layouts(api):
+    """回归: predict 按 names 判定布局, (1,4+C,N) 与 (1,N,4+C) 解出同一检测."""
+    from pathlib import Path
+
+    import numpy as np
+
+    from app.yolo_backend import YoloOnnxBackend
+
+    class _FakeSession:
+        def __init__(self, output):
+            self.output = output
+
+        def run(self, _outputs, _inputs):
+            return [self.output]
+
+    backend = YoloOnnxBackend.__new__(YoloOnnxBackend)
+    backend.path = Path("fake.onnx")
+    backend.loaded = True
+    backend.names = {0: "a", 1: "b"}  # 特征宽 = 4 + 2 = 6
+    backend.imgsz = 64
+    backend.input_name = "images"
+    image = np.zeros((64, 64, 3), dtype=np.uint8)
+
+    # 布局一: Ultralytics 默认 (1, 4+C, N)
+    out = np.zeros((1, 6, 3), dtype=np.float32)
+    out[0, :4, 0] = [32, 32, 10, 10]  # cx, cy, w, h
+    out[0, 5, 0] = 0.9               # proposal0 类别 1 置信度 0.9
+    backend.session = _FakeSession(out)
+    preds = backend.predict(image, 0.5, 0.5)
+    assert len(preds) == 1 and preds[0].class_id == 1
+
+    # 布局二: 已转置 (1, N, 4+C)
+    out = np.zeros((1, 3, 6), dtype=np.float32)
+    out[0, 0] = [32, 32, 10, 10, 0.1, 0.9]
+    backend.session = _FakeSession(out)
+    preds = backend.predict(image, 0.5, 0.5)
+    assert len(preds) == 1 and preds[0].class_id == 1
+
+
 def test_vlm_role_specific_notifications(api):
     """面向不同角色的提示语由 VLM 生成: 同一起火情, 物业与网格员收到的文案不同."""
     feed(api, "ST-B", ["fire"], frames=2, confidence=0.93)

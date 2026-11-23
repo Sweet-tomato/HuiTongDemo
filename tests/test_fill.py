@@ -73,6 +73,7 @@ def test_pipeline_updates_fill_from_vision(api):
         settings.fill_source = original
 
 
+@needs_sample
 def test_default_sim_mode_keeps_fill(api):
     """默认 sim 模式: 视觉估计不应越权改站点负荷率."""
     body = api.post("/api/v1/stations/ST-B/samples/station-sample-1.jpg").json()

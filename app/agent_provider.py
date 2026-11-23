@@ -103,11 +103,17 @@ class RuleProvider:
         confidence = _to_float(alert.get("confidence"), 0.5)
         severity = ALERT_SEVERITY_MAP.get(event, "info")
 
-        # 误报启发式: 与 review.py MockVlmReviewer 同口径
+        # 误报启发式: 与 review.py MockVlmReviewer 同口径.
+        # payload 不含 station_fill_ratio, 满溢的"低负荷矛盾"分支无法复刻, 只取置信度项;
+        # 行为类事件 (litter/mixed_waste/dumping) Mock 不按置信度抑制, 保持一致
         false_positive = False
         if event in ("fire", "smoke"):
-            false_positive = confidence < 0.62
-        elif event in ALERT_SEVERITY_MAP:
+            false_positive = confidence < 0.62 or (
+                _to_float(alert.get("hit_frames"), 0.0) <= settings.suppress_fire_min_hits
+                and confidence < 0.75
+                and _to_float(alert.get("duration_seconds"), 0.0) < 3
+            )
+        elif event == "overflow":
             false_positive = confidence < settings.suppress_min_confidence
 
         family = _EVENT_FAMILY.get(event)

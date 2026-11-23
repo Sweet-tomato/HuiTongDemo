@@ -96,6 +96,8 @@ class AgentReviewer:
             # 语义聚合: 模型判定与前序告警同一起事件 -> 并入最近一条未闭环工单
             merged_into = None
             decision = "suppress" if false_positive else "confirm"
+            # recent_alerts 来自 list_cases(created_at DESC), [0] 才是"最近一条",
+            # 取 [-1] 会并入窗口内最旧的工单
             recent_alerts = [
                 a
                 for a in (request.extra.get("recent_alerts") or [])
@@ -103,7 +105,7 @@ class AgentReviewer:
                 and (a.get("age_seconds") or 0) <= 300
             ]
             if not false_positive and bool(result.get("merge_with_previous")) and recent_alerts:
-                merged_into = recent_alerts[-1]["case_id"]
+                merged_into = recent_alerts[0]["case_id"]
                 decision = "merge"
                 reason_parts.append(f"与前序告警 {merged_into} 判为同一起事件，合并处置")
 
