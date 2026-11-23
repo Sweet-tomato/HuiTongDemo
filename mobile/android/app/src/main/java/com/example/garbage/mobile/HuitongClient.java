@@ -76,10 +76,15 @@ public final class HuitongClient {
     }
 
     public JSONObject sendFrame(String stationId, byte[] jpeg, Float fillRatio) throws Exception {
+        return sendFrame(stationId, jpeg, fillRatio, "day");
+    }
+
+    /** 带昼夜 phase 的送帧：监控节点循环按小时传 day/night，对齐 sim.py。 */
+    public JSONObject sendFrame(String stationId, byte[] jpeg, Float fillRatio, String phase) throws Exception {
         JSONObject body = new JSONObject();
         body.put("station_id", stationId);
         body.put("image_base64", dataUrl(jpeg));
-        body.put("phase", "day");
+        body.put("phase", phase == null ? "day" : phase);
         if (fillRatio != null) body.put("fill_ratio", fillRatio.doubleValue());
         return request("POST", "/detections", body);
     }
