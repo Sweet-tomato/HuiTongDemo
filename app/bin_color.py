@@ -52,7 +52,12 @@ class _ResNet18Classifier:
         import torch
         import torchvision
 
-        payload = torch.load(str(checkpoint), map_location="cpu", weights_only=False)
+        # weights_only=True 限制反序列化范围, 避免恶意.pt 执行任意代码;
+        # 旧 torch 或检查点含不兼容对象时回退到完整反序列化.
+        try:
+            payload = torch.load(str(checkpoint), map_location="cpu", weights_only=True)
+        except Exception:
+            payload = torch.load(str(checkpoint), map_location="cpu", weights_only=False)
         self.idx_to_class: dict[int, str] = {
             int(k): str(v) for k, v in dict(payload.get("idx_to_class", {})).items()
         }

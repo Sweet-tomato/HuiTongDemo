@@ -615,7 +615,7 @@ class Store:
         self, actor_id: str, actor_name: str, role: str, action: str,
         target_type: str, target_id: str, station_id: str | None = None, detail: str = "",
     ) -> None:
-        """操作审计: 谁、何时、对什么对象、做了什么. 只记 mutating 接口, 不记查询."""
+        """操作审计: 谁, 何时, 对什么对象, 做了什么. 只记 mutating 接口, 不记查询."""
         self._exec(
             "INSERT INTO audit_logs(ts, actor_id, actor_name, role, action, target_type, target_id, station_id, detail)"
             " VALUES (?,?,?,?,?,?,?,?,?)",
@@ -658,7 +658,7 @@ class Store:
     # 统计
     # ------------------------------------------------------------------ #
     def report_summary(self) -> dict[str, Any]:
-        """台账报表 (对齐 Ecoscout record_service 的统计口径: 24h 分布 + 按类统计)."""
+        """台账报表 (24h 分布 + 按类统计)."""
         today = now().strftime("%Y-%m-%d")
         hourly = [0] * 24
         for row in self._query("SELECT created_at FROM cases WHERE created_at LIKE ?", (today + "%",)):

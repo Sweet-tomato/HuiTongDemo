@@ -44,10 +44,7 @@ jobs:
           cat /tmp/requirements-ci.txt
           pip install -r /tmp/requirements-ci.txt
       - name: 单元测试
-        # 排除 1 个视觉样张用例：依赖本地 samples/station-sample-1.jpg（未纳入 git），CI 无法复现。
-        # 研判智能体/冷却/IoU 跟踪已自包含，不再需要跨仓库文件。
-        run: >-
-          python -m pytest -q tests
-          --deselect tests/test_fill.py::test_pipeline_updates_fill_from_vision
+        # 视觉样张用例在测试内按文件存在性 skipif, CI 无需硬编码 deselect.
+        run: python -m pytest -q tests
       - name: 文档一致性校验（离线，无需启动 8020）
         run: python tools/check_business_doc.py

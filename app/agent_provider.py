@@ -16,9 +16,19 @@ provider 契约:
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 from .config import settings
+
+logger = logging.getLogger(__name__)
+
+
+def _to_float(value: Any, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
 
 # 事件类型 -> 严重度 (critical/warning/info), 与 _LEVEL_TO_SEVERITY 配套使用
 ALERT_SEVERITY_MAP: dict[str, str] = {
@@ -90,7 +100,7 @@ class RuleProvider:
         alerts = payload.get("alerts") or [{}]
         alert = alerts[0]
         event = str(alert.get("en") or "")
-        confidence = float(alert.get("confidence") or 0.5)
+        confidence = _to_float(alert.get("confidence"), 0.5)
         severity = ALERT_SEVERITY_MAP.get(event, "info")
 
         # 误报启发式: 与 review.py MockVlmReviewer 同口径
@@ -103,7 +113,7 @@ class RuleProvider:
         family = _EVENT_FAMILY.get(event)
         merge = any(
             str(a.get("status")) in _OPEN_STATUSES
-            and float(a.get("age_seconds") or 0) <= 300
+            and _to_float(a.get("age_seconds")) <= 300
             and _EVENT_FAMILY.get(str(a.get("event_type") or "")) == family
             for a in (payload.get("recent_alerts") or [])
         )
@@ -189,7 +199,8 @@ class OpenAIProvider:
             except (TypeError, ValueError):
                 pass
             return result
-        except Exception:  # noqa: BLE001 - LLM 异常回落规则, 保证主链路不断
+        except Exception as exc:  # noqa: BLE001 - LLM 异常回落规则, 保证主链路不断
+            logger.warning("LLM 研判失败, 回退规则实现: %s: %s", type(exc).__name__, exc, exc_info=True)
             return self._rule.review(payload)
 
     def verify_disposal(self, payload: dict[str, Any]) -> dict[str, Any]:

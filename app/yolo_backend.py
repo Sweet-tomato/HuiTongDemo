@@ -10,12 +10,16 @@
 
 from __future__ import annotations
 
+import ast
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import cv2
 import numpy as np
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -28,24 +32,43 @@ class Prediction:
 
 
 class YoloOnnxBackend:
-    """加载单个 ONNX 权重并执行推理; 构造失败时 loaded=False."""
+    """加载单个 ONNX 权重并执行推理; 构造失败时 loaded=False.
+
+    `names` 直接取自推理 session 的元数据 (Ultralytics 把类别表写在
+    `custom_metadata_map["names"]`, 形如 {0: 'fire', 1: 'smoke'}),
+    避免为读元数据再开第二个 InferenceSession.
+    """
 
     def __init__(self, model_path: str | Path) -> None:
         self.path = Path(model_path)
         self.loaded = False
+        self.names: dict[int, str] = {}
         try:
             import onnxruntime as ort
 
             self.session = ort.InferenceSession(str(self.path), providers=["CPUExecutionProvider"])
             inp = self.session.get_inputs()[0]
             self.input_name = inp.name
-            # 动态维度(字符串/None)时回退 640, Ultralytics 默认导出尺寸
+            # 动态维度 (字符串/None) 时回退 640, Ultralytics 默认导出尺寸
             self.imgsz = int(inp.shape[2]) if isinstance(inp.shape[2], int) else 640
+            self.names = self._read_names()
             self.loaded = True
-        except Exception:  # noqa: BLE001 - 单模型加载失败不阻断其余模型
+        except Exception as exc:  # noqa: BLE001 - 单模型加载失败不阻断其余模型
+            logger.warning("ONNX 加载失败 %s: %s", self.path, exc, exc_info=True)
             self.session = None
             self.input_name = ""
             self.imgsz = 640
+
+    def _read_names(self) -> dict[int, str]:
+        """从已建立的 session 读 names 元数据; 元数据缺失/畸形时返回空表."""
+        try:
+            meta = self.session.get_modelmeta()
+            raw = meta.custom_metadata_map.get("names", "{}")
+            data = ast.literal_eval(raw) if raw.strip().startswith("{") else {}
+            return {int(k): str(v) for k, v in data.items()}
+        except (ValueError, SyntaxError, TypeError) as exc:
+            logger.warning("读取 ONNX names 元数据失败 %s: %s", self.path, exc)
+            return {}
 
     def predict(self, image_bgr: Any, conf: float, iou: float) -> list[Prediction]:
         """BGR 图 -> 预测列表. conf 过滤低分, iou 控制 NMS 重叠."""
@@ -61,6 +84,8 @@ class YoloOnnxBackend:
         if raw.ndim == 2 and raw.shape[0] < raw.shape[1]:
             raw = raw.T
         if raw.ndim != 2 or raw.shape[1] <= 4:
+            # 非标准输出静默返回空会让"启动正常但永远检不出"难以排查, 记警告
+            logger.warning("YOLO 输出维度异常 shape=%s (模型 %s), 期望 (4+C,N)", raw.shape, self.path.name)
             return []
 
         scores = raw[:, 4:]

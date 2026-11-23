@@ -733,7 +733,7 @@ def push_ack(request: Request, payload: PushAckRequest, actor: Actor = Depends(r
 
 @router.get("/audit/logs", tags=["应用层"])
 def audit_logs(request: Request, limit: int = Query(100, ge=1, le=500), actor: Actor = Depends(require_permission("/audit", "read"))) -> dict:
-    """操作审计: 谁、何时、对哪个对象、做了什么 (站点写操作/工单流转/账号管理)."""
+    """操作审计: 谁, 何时, 对哪个对象, 做了什么 (站点写操作/工单流转/账号管理)."""
     return {"logs": ctx_of(request).store.list_audit(limit=limit, station_ids=actor.station_ids)}
 
 

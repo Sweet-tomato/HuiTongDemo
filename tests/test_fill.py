@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+import pytest
 
 from app.config import settings
 from app.contracts import Detection
 from app.fill_estimate import VisionFillEstimator
+
+# 视觉样张体量大不入库; 只有本地放了样张才跑依赖它的用例
+SAMPLE = Path(__file__).resolve().parents[1] / "samples" / "station-sample-1.jpg"
+needs_sample = pytest.mark.skipif(not SAMPLE.exists(), reason=f"requires local sample {SAMPLE}")
 
 
 BIN = Detection("bin", 0.85, (0.20, 0.30, 0.60, 0.90))
@@ -45,6 +52,7 @@ def test_overflow_without_bin_still_flags():
     assert estimate.value >= 0.9
 
 
+@needs_sample
 def test_pipeline_updates_fill_from_vision(api):
     original = settings.fill_source
     settings.fill_source = "vision"

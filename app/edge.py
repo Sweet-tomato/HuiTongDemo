@@ -1,6 +1,6 @@
 """边缘层: 检测适配器 + 边缘节点运行时.
 
-真实模型见 `edge_onnx.py`(复用 Ecoscout 的 YOLOv8 ONNX 权重与解码代码);
+真实模型见 `edge_onnx.py`(仓库内 model/ 权重 + `yolo_backend.py` 自包含解码);
 本模块的 SimulatedDetector 是“数字孪生”兜底实现, 按站点实时负荷生成结构化检测结果,
 因此无权重环境也能完整演示上层链路.
 """

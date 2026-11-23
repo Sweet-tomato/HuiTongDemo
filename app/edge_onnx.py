@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import base64
+import logging
 import re
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,8 @@ from typing import Any
 from .config import settings
 from .contracts import Detection, FramePacket
 from .yolo_backend import YoloOnnxBackend
+
+logger = logging.getLogger(__name__)
 
 # Ultralytics 类别名 -> 本系统事件键 (bin 表示桶体, 只做颜色/类型标注, 不单独告警)
 _NAME_TO_KEY: dict[str, str | None] = {
@@ -39,7 +42,9 @@ _NAME_TO_KEY: dict[str, str | None] = {
 
 
 def _normalize(name: str) -> str:
-    return re.sub(r"[^a-z]", "", name.lower())
+    # 部分导出工具会把 BOM 以字面 "\ufeff" 文本写进 ONNX names,
+    # 先剥掉再归一化, 否则 "fire" 类映射不上导致火警漏检
+    return re.sub(r"[^a-z]", "", name.replace("\\ufeff", "").lower())
 
 
 class OnnxDetector:
@@ -62,7 +67,8 @@ class OnnxDetector:
                 continue
             try:
                 backend = YoloOnnxBackend(path)
-                names = self._read_names(path)
+                # names 已由 backend 从推理 session 的元数据读出, 不再二次建 session
+                names = backend.names
                 class_map = {
                     cid: _NAME_TO_KEY.get(_normalize(name)) for cid, name in names.items()
                 }
@@ -74,19 +80,8 @@ class OnnxDetector:
                     {"file": filename, "backend": backend, "classes": class_map, "names": names}
                 )
             except Exception as exc:  # noqa: BLE001
+                logger.warning("加载检测模型 %s 失败: %s", path, exc, exc_info=True)
                 self.errors.append(f"{filename}: {type(exc).__name__}: {exc}")
-
-    @staticmethod
-    def _read_names(path: Path) -> dict[int, str]:
-        """Ultralytics 把 names 写在 ONNX 元数据里, 形如 {0: 'fire', 1: 'smoke'}."""
-        import ast
-
-        import onnxruntime as ort
-
-        meta = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"]).get_modelmeta()
-        raw = meta.custom_metadata_map.get("names", "{}")
-        data = ast.literal_eval(raw) if raw.strip().startswith("{") else {}
-        return {int(k): str(v) for k, v in data.items()}
 
     @property
     def loaded(self) -> bool:
@@ -180,7 +175,7 @@ class OnnxDetector:
 class HybridDetector:
     """主链路检测器, 按 DETECTOR_MODE 选择真实检测路径:
 
- - local: 本进程 ONNX(复用 Ecoscout 权重)
+ - local: 本进程 ONNX(仓库内 model/ 权重, 自包含解码)
  - http: POST Ecoscout /api/detect/base64(进程解耦; 超时/失败降级到数字孪生)
  - twin: 纯数字孪生 (无模型环境)
  模拟器帧与剧本注入统一走数字孪生, 避免 CPU 推理拖垮 2s 节拍.

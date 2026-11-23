@@ -40,7 +40,7 @@ class CooldownPolicy:
     name = "graded-alert-cooldown"
 
     def __init__(self) -> None:
-        # builtin = 扁平统一冷却; 其余取值(含 ecoscout 兼容别名)走本地分级表
+        # builtin = 扁平统一冷却; 其余取值 (含 ecoscout 兼容别名) 走本地分级表
         self.source = "builtin" if settings.cooldown_mode == "builtin" else "graded"
         self.table: dict[str, float] = dict(_GRADED_TABLE)
         self.scale = max(settings.cooldown_scale, 0.0)

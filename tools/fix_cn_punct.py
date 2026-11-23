@@ -51,10 +51,14 @@ def fix_text(text: str) -> str:
     text = re.sub(rf"\)([{CJK}])", r") \1", text)
     # 修正标点前后多余空白：标点前不留空、连续空白合一、行尾去空白
     text = re.sub(r" +([,.;:?!])", r"\1", text)
-    text = re.sub(r" {2,}", " ", text)
     # 区间末尾的 "标点 + 空格 + 引号" 贴合（docstring 结尾 . """ -> ."""）
     text = re.sub(r"([,.;:?!]) +(['\"]{1,3})\s*$", r"\1\2", text)
-    return "\n".join(line.rstrip() for line in text.split("\n"))
+    # 逐行收空白: 保留行首缩进 (多行 docstring 的续行缩进是布局的一部分),
+    # 只合并行内的连续空格、去行尾空白
+    return "\n".join(
+        line[: len(line) - len(line.lstrip())] + re.sub(r" {2,}", " ", line.lstrip()).rstrip()
+        for line in text.split("\n")
+    )
 
 
 def fix_python(path: Path) -> bool:
@@ -100,7 +104,7 @@ def fix_python(path: Path) -> bool:
 def fix_dockerfile(path: Path) -> bool:
     """只处理整行 # 注释（Dockerfile 行内 # 不是注释，保守跳过）。"""
     raw = path.read_text(encoding="utf-8")
-    lines = [fix_text(l) if l.lstrip().startswith("#") else l for l in raw.split("\n")]
+    lines = [fix_text(line) if line.lstrip().startswith("#") else line for line in raw.split("\n")]
     new = "\n".join(lines)
     if new != raw:
         path.write_text(new, encoding="utf-8")

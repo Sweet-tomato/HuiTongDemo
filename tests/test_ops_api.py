@@ -152,14 +152,14 @@ def test_audit_logs_record_mutation(auth_on):
     )
 
     logs = auth_on.get("/api/v1/audit/logs", headers=admin).json()["logs"]
-    actions = {(l["action"], l["target_type"]) for l in logs}
+    actions = {(log["action"], log["target_type"]) for log in logs}
     assert ("case.ack", "case") in actions
     assert ("station.update", "station") in actions
     assert ("case.photo_upload", "case") in actions
-    ack = next(l for l in logs if l["action"] == "case.ack")
+    ack = next(log for log in logs if log["action"] == "case.ack")
     assert ack["actor_name"] == "管理员" and ack["station_id"] == "ST-A"
     # 照片上传的 station_id 必须真实 (曾被误写成 case_id 导致被范围过滤掉)
-    photo = next(l for l in logs if l["action"] == "case.photo_upload")
+    photo = next(log for log in logs if log["action"] == "case.photo_upload")
     assert photo["station_id"] == "ST-A"
 
     # 物业可读, 保洁员 403
@@ -234,7 +234,7 @@ def test_station_fill_calibrate(auth_on):
     entry = next(s for s in series["series"] if s["station_id"] == "ST-A")
     assert abs(entry["samples"][-1]["v"] - 0.66) < 1e-6
     logs = auth_on.get("/api/v1/audit/logs", headers=admin).json()["logs"]
-    assert any(l["action"] == "station.fill_calibrate" and l["station_id"] == "ST-A" for l in logs)
+    assert any(log["action"] == "station.fill_calibrate" and log["station_id"] == "ST-A" for log in logs)
 
     # 越界值 422 / 未授权写 403 / 越站 404
     assert auth_on.post("/api/v1/stations/ST-A/fill", headers=admin,

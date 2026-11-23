@@ -208,13 +208,21 @@ def test_metrics_shape(api):
     assert isinstance(metrics["ops"]["push_p95_ms"], float)
 
 
+def test_normalize_strips_escaped_bom():
+    """fire_smoke_p2.onnx 的 names 含字面 \\ufeff 文本, 归一化后须能映射 fire."""
+    from app.edge_onnx import _normalize
+
+    assert _normalize("\\ufeffFire") == "fire"
+    assert _normalize("﻿Fire") == "fire"  # 真 BOM 字符 (显式 \ufeff)
+
+
 def test_onnx_detector_runs_on_sample(api):
     """真实 YOLOv8 ONNX 推理: 示例画面 -> 结构化检测结果."""
     info = api.get("/api/v1/detector").json()
     if not info.get("loaded"):
         import pytest
 
-        pytest.skip("未加载 ONNX 模型（缺少 Ecoscout 权重）")
+        pytest.skip("未加载 ONNX 模型（缺少 model/ 权重或 onnxruntime）")
 
     assert "engine" in info
 
@@ -238,7 +246,7 @@ def test_route_planner_is_ortools(api):
 
 
 def test_bin_color_service_classifies_crop(api):
-    """A. 复用 Ecoscout 的 ResNet18 颜色权重给桶体补 bin_type."""
+    """A. 本地 ResNet18 颜色权重给桶体补 bin_type."""
     import numpy as np
     import pytest
 
@@ -770,7 +778,7 @@ def test_tracker_is_scoped_per_station(api):
     if not tracker.available:
         import pytest
 
-        pytest.skip("Ecoscout TrackEngine 不可用")
+        pytest.skip("IoU 跟踪未启用")
 
     frame_a = FramePacket(station_id="ST-A", ts=datetime.now())
     frame_b = FramePacket(station_id="ST-B", ts=datetime.now())

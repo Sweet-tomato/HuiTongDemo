@@ -30,12 +30,12 @@ _CLASS_IDS: dict[str, int] = {
 
 @dataclass
 class _Det:
-    """跟踪引擎需要的最小检测对象 (class_id/class_name/confidence/bbox 像素)."""
+    """跟踪引擎需要的最小检测对象 (class_id/class_name/confidence/bbox 归一化坐标)."""
 
     class_id: int
     class_name: str
     confidence: float
-    bbox: list[int]
+    bbox: list[float]
 
 
 @dataclass
@@ -114,10 +114,9 @@ class TrackEngine:
 class IoUTracker:
     name = "iou-tracker"
 
-    def __init__(self, frame_w: int = 1280, frame_h: int = 720) -> None:
-        self.frame_w = frame_w
-        self.frame_h = frame_h
-        # 每站点一个 TrackEngine: 各站点画面共用同一套归一化坐标 (1280x720),
+    def __init__(self) -> None:
+        # 每站点一个 TrackEngine: 检测框本就用归一化坐标, 直接把归一化值
+        # 送引擎做 IoU, 不再乘固定分辨率 -- IoU 尺度不变, 还省掉 int 取整的精度损失.
         # 若全局单实例, A 站点与 B 站点同位置的同类框会被错配成同一 track_id.
         self._engines: dict[str, TrackEngine] = {}
         self._probe = TrackEngine()
@@ -149,12 +148,7 @@ class IoUTracker:
                     class_id=_CLASS_IDS.get(det.class_key, 99),
                     class_name=det.class_key,
                     confidence=det.confidence,
-                    bbox=[
-                        int(det.bbox[0] * self.frame_w),
-                        int(det.bbox[1] * self.frame_h),
-                        int(det.bbox[2] * self.frame_w),
-                        int(det.bbox[3] * self.frame_h),
-                    ],
+                    bbox=[float(v) for v in det.bbox],
                 )
                 for det in detections
             ]

@@ -12,7 +12,6 @@ Python 编排层; ONNX 推理占比用 README §10 的实测值 (约 0.8-1s/帧)
 from __future__ import annotations
 
 import base64
-import io
 import json
 import os
 import statistics
@@ -61,7 +60,6 @@ def main() -> None:
     store = ctx.store
     estimator = VisionFillEstimator()
 
-    frame = FramePacket(station_id="ST-A", ts=now(), fill_ratio=0.9, phase="day", source="sim")
     frame_forced = FramePacket(
         station_id="ST-A", ts=now(), fill_ratio=0.9, phase="day",
         source="sim", forced_events=("overflow", "litter"),
@@ -74,9 +72,9 @@ def main() -> None:
                     source="sim", forced_events=("overflow",))))
     result = pipeline.edge.infer(frame_forced)
     dets = result.detections
-    t_enrich = bench("_enrich_detections", lambda: pipeline._enrich_detections(list(dets)))
-    t_fill = bench("fill_estimator.estimate", lambda: estimator.estimate(dets))
-    t_frame_db = bench("store.add_frame (SQLite insert+JSON)", lambda: store.add_frame(result))
+    bench("_enrich_detections", lambda: pipeline._enrich_detections(list(dets)))
+    bench("fill_estimator.estimate", lambda: estimator.estimate(dets))
+    bench("store.add_frame (SQLite insert+JSON)", lambda: store.add_frame(result))
     rule_ctx = RuleContext(
         station_id="ST-A", station_name="南门垃圾分类亭", ts=now(),
         phase="day", lat=23.41, lng=113.72,

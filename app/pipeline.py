@@ -71,7 +71,7 @@ class Pipeline:
 
     @staticmethod
     def _build_reviewer() -> Any:
-        """REVIEWER=mock(规则)/ agent|ecoscout(强制用智能体)/ auto(配了真 LLM 才用)."""
+        """REVIEWER=mock(规则)/ agent(强制用智能体, ecoscout 为旧别名)/ auto(配了真 LLM 才用)."""
         mode = settings.reviewer_mode
         if mode in ("ecoscout", "agent", "auto"):
             reviewer = AgentReviewer()
@@ -80,7 +80,7 @@ class Pipeline:
         return build_reviewer()
 
     # ------------------------------------------------------------------ #
-    # 检测后处理 (对齐 Ecoscout detection_service 的规则)
+    # 检测后处理 (置信度过滤 / 桶关联 / 帧内去重)
     # ------------------------------------------------------------------ #
     @staticmethod
     def _enrich_detections(detections: list[Detection]) -> None:

@@ -5,9 +5,9 @@
 # - 基础镜像直接用 Astral 官方的 `uv:python3.11`(自带 CPython + uv),
 # 容器本身就是隔离环境, 所以用 `uv pip install --system` 直装系统 Python,
 # 不再额外建 venv(少一层, 路径简单, venv 在容器里没有意义).
-# - 模型权重不在镜像里: `-v ./model:/app/model:ro` 挂载即启用
-# ONNX 检测与桶体颜色分类(本仓库自包含推理); 不挂则自动降级为数字孪生,
-# 主链路照常可演示. 智能层(研判/冷却/跟踪)同为自包含实现, 无需外部工程.
+# - 模型权重不在镜像里: `-v./model:/app/model:ro` 挂载即启用
+# ONNX 检测与桶体颜色分类 (本仓库自包含推理); 不挂则自动降级为数字孪生,
+# 主链路照常可演示. 智能层 (研判/冷却/跟踪) 同为自包含实现, 无需外部工程.
 #
 # 构建:
 # docker build -t huitong-demo.
@@ -78,8 +78,8 @@ RUN useradd --create-home --uid 10001 huitong \
     && chown -R huitong:huitong /app /data
 USER huitong
 
-# 数据库路径走环境变量, 与 .env.example 口径一致.
-# MODEL_DIR 不设值: 默认即 /app/model (BASE_DIR/model), `-v ./model:/app/model:ro` 挂载即用.
+# 数据库路径走环境变量, 与.env.example 口径一致.
+# MODEL_DIR 不设值: 默认即 /app/model (BASE_DIR/model), `-v./model:/app/model:ro` 挂载即用.
 ENV HUITONG_DB=/data/huitong.db \
     AUTH_DB=/data/auth.db
 

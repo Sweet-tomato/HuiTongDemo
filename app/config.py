@@ -80,14 +80,14 @@ class Settings:
     aggregate_window_seconds: float = _env_float("AGGREGATE_WINDOW_SECONDS", 300.0)
     suppress_fire_min_hits: int = _env_int("SUPPRESS_FIRE_MIN_HITS", 2)
     suppress_min_confidence: float = _env_float("SUPPRESS_MIN_CONFIDENCE", 0.55)
-    # 研判实现: mock(规则化)/ agent|ecoscout(强制用智能体)/ auto(配了真 LLM 才用)
+    # 研判实现: mock(规则化)/ agent(强制用智能体, ecoscout 为旧别名)/ auto(配了真 LLM 才用)
     reviewer_mode: str = os.environ.get("REVIEWER", "auto").lower()
     agent_provider: str = os.environ.get("AGENT_PROVIDER", "stub").lower()
     # 核销: 复检检测必开; VLM 图文核验按需叠加 (需要可用的 LLM provider)
     vlm_verify: bool = os.environ.get("VLM_VERIFY", "0") not in {"0", "false", "False"}
-    # 冷却策略: graded|ecoscout(本地分级表: 垃圾 15min / 烟火 90s) | builtin(统一冷却),
+    # 冷却策略: graded(本地分级表: 垃圾 15min / 烟火 90s, ecoscout 为旧别名) | builtin(统一冷却),
     # 再按比例缩放适配演示节奏
-    cooldown_mode: str = os.environ.get("COOLDOWN_MODE", "ecoscout").lower()
+    cooldown_mode: str = os.environ.get("COOLDOWN_MODE", "graded").lower()
     cooldown_scale: float = _env_float("COOLDOWN_SCALE", 0.05)
     tracker_enabled: bool = os.environ.get("TRACKER_ENABLED", "1") not in {"0", "false", "False"}
 
@@ -111,7 +111,7 @@ class Settings:
     sim_fill_rate_per_min: float = _env_float("SIM_FILL_RATE_PER_MIN", 0.05)
     sim_infer_ms: float = _env_float("SIM_INFER_MS", 60.0)
 
-    # 真实模型 (复用 Ecoscout 导出的 YOLOv8 ONNX 权重 + 其解码代码)
+    # 真实模型 (仓库内 model/ 下的 YOLOv8 ONNX, app/yolo_backend.py 自包含解码)
     model_enabled: bool = os.environ.get("MODEL_ENABLED", "1") not in {"0", "false", "False"}
     # 检测器形态: twin(纯数字孪生)/ local(本进程 ONNX)/ http(调 Ecoscout 服务)
     detector_mode: str = os.environ.get("DETECTOR_MODE", "local").lower()

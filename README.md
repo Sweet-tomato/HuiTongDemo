@@ -159,7 +159,7 @@ python -m pytest tests -q
 | **FastAPI** + uvicorn + Pydantic v2 + python-multipart | REST 路由、请求校验、OpenAPI、静态资源与控制台托管 | 手写 `http.server` 路由表、手写参数解析与校验、手写 Swagger | `app/main.py`、`app/api.py`、`app/schemas.py`、`requirements.txt` |
 | **SQLite**（stdlib `sqlite3`，WAL 模式） | 站点 / 帧 / 工单 / 时间线 / 推送 / 满溢时序 / 计划 共 7 张表 | 自研文件存储或进程内字典（重启即丢） | `app/db.py` |
 | **onnxruntime**（CPU）+ **opencv-python-headless** | YOLOv8 ONNX 推理；base64 图像解码（`cv2.imdecode`） | 手写推理后端、手写解码 | `app/edge_onnx.py: OnnxDetector.detect/_decode` |
-| **本仓库 YOLOv8 解码**（`app/yolo_backend.py: YoloOnnxBackend`） | letterbox 预处理、YOLOv8 输出解码、按类 NMS | 原本要复用外部工程的推理代码 | `app/edge_onnx.py: OnnxDetector`、`_read_names()`（读 ONNX 元数据 `names`）、`_NAME_TO_KEY` 类别映射、`_merge()` 多模型去重 |
+| **本仓库 YOLOv8 解码**（`app/yolo_backend.py: YoloOnnxBackend`） | letterbox 预处理、YOLOv8 输出解码、按类 NMS | 原本要复用外部工程的推理代码 | `app/edge_onnx.py: OnnxDetector`、`YoloOnnxBackend.names`（读 ONNX 元数据 `names`）、`_NAME_TO_KEY` 类别映射、`_merge()` 多模型去重 |
 | **桶体颜色分类**（`bin_color_resnet18.pt` + `app/bin_color.py` 自包含推理） | 桶体裁剪后跑 ResNet18，补 `bin_color` / `bin_type`（蓝可回收 / 绿厨余 / 红有害 / 灰其他），作为混投研判证据 | 手写颜色阈值判定（受光照影响大） | `app/bin_color.py: BinColorService/_ResNet18Classifier`、`app/edge_onnx.py` 桶体分支、`app/review.py` 证据链 |
 | **Ecoscout HTTP 服务**（`POST /api/detect/base64`） | 检测下沉到独立进程：进程/版本解耦、多机部署，超时或不可用自动降级数字孪生 | 进程内 import 的强耦合（模型升级要重启 demo） | `app/edge_http.py: EcoscoutHttpDetector`、`app/edge_onnx.py: HybridDetector(mode="http")` |
 | **Google OR-Tools**（`ortools.constraint_solver`） | CVRPTW 清运路线：以预测满溢时间为最迟到达时间窗，最小化总里程 | 手写"最近邻贪心 + 排序"（旧实现） | `app/forecast.py: OrtoolsRoutePlanner.plan()` |
@@ -665,7 +665,7 @@ python -m pytest tests -q     # 全量用例（当前 52 个）
 
 ## 10. 已知边界与口径
 
-1. **真实模型是 FP32 CPU 推理**：`MODEL_FILES` 三个 ONNX（垃圾分类 + 烟火 + 火焰专用）**串行**跑完再按事件键取最高置信度，答辩机型实测约 **0.8–1 s/帧**；`Pipeline.ingest_frame` 内有全局锁，8 站点 × 2s 的节拍在真模型下会排队，现场演示请用数字孪生或单张样张检测。申报表的"INT8 量化 / ≥10 FPS"是部署目标，不是本 demo 的实测值；`/edge/status.fps` 是按平均推理耗时折算的**理论上限**，另有 `sample_fps` 反映实际采样率。
+1. **真实模型是 FP32 CPU 推理**：`MODEL_FILES` 各 ONNX（默认垃圾检测 + 烟火共两个）**串行**跑完再按事件键取最高置信度，答辩机型实测约 **0.8–1 s/帧**；`Pipeline.ingest_frame` 内有全局锁，8 站点 × 2s 的节拍在真模型下会排队，现场演示请用数字孪生或单张样张检测。申报表的"INT8 量化 / ≥10 FPS"是部署目标，不是本 demo 的实测值；`/edge/status.fps` 是按平均推理耗时折算的**理论上限**，另有 `sample_fps` 反映实际采样率。
 2. **数字孪生只用于模拟帧**：`HybridDetector` 仅在"无 `image_b64`"或"有 `forced_events` 剧本注入"时走 `SimulatedDetector`；它按站点负荷率与随机种子生成检测结果，**不评估模型精度**，`/detector` 的 `onnx_loaded`/`loaded`/`models` 与控制台检测引擎徽标会说明当前到底跑的是哪套。
 3. **时间被压缩**：`ESCALATION_SECONDS=180s`（文档 30 分钟）、`SIM_TICK_SECONDS=2s`、模拟推理 `SIM_INFER_MS=60ms`；`/meta.demo_config` 与 `doc_note` 会把压缩口径返回给前端。
 4. **单进程；鉴权默认关闭**：SQLite WAL + 进程内 `RLock`，适合 8 站点演示。`AUTH_ENABLED=1` 时启用 JWT + Casbin（登录 `/auth/jwt/login`、当前用户 `/auth/me`，见 §4.7），全部业务接口已挂鉴权并按社区/站点做行级过滤；账号侧的刷新令牌、`/users` 管理、站点编辑停用、照片直传、审计台账、通道回执、台账导出与人工满溢校准均已补齐，原生产缺口清单（[`接口说明-正式版.md`](docs/接口说明-正式版.md) §7）已清零。

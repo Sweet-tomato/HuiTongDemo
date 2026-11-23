@@ -54,13 +54,13 @@ class Detection:
     bbox: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
     model: str = "yolov8n-int8"
     latency_ms: float = 0.0
-    # 跟踪 ID(由 app/tracker.py 复用 Ecoscout TrackEngine 分配)
+    # 跟踪 ID(由 app/tracker.py 的 IoU TrackEngine 分配)
     track_id: int | None = None
     # 桶体属性 (仅 class_key="bin" 时有值): 由 ResNet18 颜色分类补全
     bin_color: str | None = None
     bin_type: str | None = None
     bin_type_name: str | None = None
-    # 事件关联到的最近桶体 (overflow/litter 用, 对齐 Ecoscout detection_service 的 related_bin)
+    # 事件关联到的最近桶体 (overflow/litter 用)
     related_bin_type: str | None = None
     related_bin_type_name: str | None = None
 
