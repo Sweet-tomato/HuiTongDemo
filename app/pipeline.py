@@ -118,8 +118,11 @@ class Pipeline:
         frame.fill_ratio = station.fill_ratio if frame.fill_ratio is None else frame.fill_ratio
         frame.phase = frame.phase or station.phase
 
+        # 推理不持全局锁: EdgeNode 按站点加锁保序, 跨站点 detect/track 真正并行.
+        # 全局锁只守规则引擎去抖与工单/台账写入 (µs 级, 见 tools/bench_pipeline.py),
+        # 否则一次 ~1s 的 ONNX 推理会阻塞所有站点的帧
+        result = self.edge.infer(frame)
         with self._lock:
-            result = self.edge.infer(frame)
             self._enrich_detections(result.detections)
             fill_estimate = self._update_fill_from_vision(station, result, frame)
             self.store.add_frame(result)

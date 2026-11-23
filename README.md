@@ -202,7 +202,7 @@ $env:ECOSCOUT_API_TIMEOUT="2.5"
 | | `local` | `http` |
 | --- | --- | --- |
 | 依赖 | 只读 `./model` 下的权重 | Ecoscout 服务在线（8010） |
-| 延迟 | 进程内 ~0.8–1s/帧（三模型 CPU） | 多一跳 HTTP（本机 ~10ms + 对端推理） |
+| 延迟 | 进程内 ~0.8–1s/帧（默认 2 模型并行 CPU 推理，实测见 `tools/bench_onnx.py`） | 多一跳 HTTP（本机 ~10ms + 对端推理） |
 | 解耦 | 模型升级需重启 demo | Ecoscout 可独立升级/重启，demo 无感 |
 | 副作用 | 无 | 默认 `ECOSCOUT_PERSIST=0`：调 Ecoscout 时带 `persist=false&with_image=false`，**只推理不落库**；不会产生第二份台账 |
 | 失败行为 | 缺权重 → 数字孪生 | 超时/拒连 → 该帧 `twin(http-degraded)`，`/detector.http.errors` 计数 |
@@ -665,7 +665,7 @@ python -m pytest tests -q     # 全量用例（当前 52 个）
 
 ## 10. 已知边界与口径
 
-1. **真实模型是 FP32 CPU 推理**：`MODEL_FILES` 各 ONNX（默认垃圾检测 + 烟火共两个）**串行**跑完再按事件键取最高置信度，答辩机型实测约 **0.8–1 s/帧**；`Pipeline.ingest_frame` 内有全局锁，8 站点 × 2s 的节拍在真模型下会排队，现场演示请用数字孪生或单张样张检测。申报表的"INT8 量化 / ≥10 FPS"是部署目标，不是本 demo 的实测值；`/edge/status.fps` 是按平均推理耗时折算的**理论上限**，另有 `sample_fps` 反映实际采样率。
+1. **真实模型是 FP32 CPU 推理**：`MODEL_FILES` 各 ONNX（默认垃圾检测 + 烟火共两个）共享一份 letterbox 预处理并**并行** `session.run`（实测 ~1.4×，见 `tools/bench_onnx.py`），桶体颜色分类为批量前向，答辩机型实测约 **0.8–1 s/帧**；推理不持全局锁——`EdgeNode` 按站点加锁（同站保序、跨站并行），`Pipeline._lock` 只守规则引擎与台账写入。8 站点 × 2s 的节拍在真模型下受 CPU 核数约束，现场演示请用数字孪生或单张样张检测。申报表的"INT8 量化 / ≥10 FPS"是部署目标，不是本 demo 的实测值；`/edge/status.fps` 是按平均推理耗时折算的**理论上限**，另有 `sample_fps` 反映实际采样率。
 2. **数字孪生只用于模拟帧**：`HybridDetector` 仅在"无 `image_b64`"或"有 `forced_events` 剧本注入"时走 `SimulatedDetector`；它按站点负荷率与随机种子生成检测结果，**不评估模型精度**，`/detector` 的 `onnx_loaded`/`loaded`/`models` 与控制台检测引擎徽标会说明当前到底跑的是哪套。
 3. **时间被压缩**：`ESCALATION_SECONDS=180s`（文档 30 分钟）、`SIM_TICK_SECONDS=2s`、模拟推理 `SIM_INFER_MS=60ms`；`/meta.demo_config` 与 `doc_note` 会把压缩口径返回给前端。
 4. **单进程；鉴权默认关闭**：SQLite WAL + 进程内 `RLock`，适合 8 站点演示。`AUTH_ENABLED=1` 时启用 JWT + Casbin（登录 `/auth/jwt/login`、当前用户 `/auth/me`，见 §4.7），全部业务接口已挂鉴权并按社区/站点做行级过滤；账号侧的刷新令牌、`/users` 管理、站点编辑停用、照片直传、审计台账、通道回执、台账导出与人工满溢校准均已补齐，原生产缺口清单（[`接口说明-正式版.md`](docs/接口说明-正式版.md) §7）已清零。

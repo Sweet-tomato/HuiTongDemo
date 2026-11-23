@@ -65,6 +65,8 @@ CREATE TABLE IF NOT EXISTS cases (
     verify TEXT, closed_reason TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_case_status ON cases(status, created_at);
+-- 按站点拉取近期工单(list_cases / _recent_alerts / open_case_for)的高频路径
+CREATE INDEX IF NOT EXISTS idx_case_station ON cases(station_id, created_at);
 
 CREATE TABLE IF NOT EXISTS case_timeline (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

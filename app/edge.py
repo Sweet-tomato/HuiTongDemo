@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import itertools
 import random
 import threading
 import time
@@ -38,10 +39,13 @@ class SimulatedDetector:
         self.width = width
         self.height = height
         self.calls = 0
+        # itertools.count 的 next() 在 GIL 下原子, 替代原先 calls+=1 的竞态写法
+        # (推理移出 pipeline 全局锁后, 不同站点的 detect 会真正并发)
+        self._counter = itertools.count()
 
     def detect(self, frame: FramePacket) -> list[Detection]:
         started = time.perf_counter()
-        self.calls += 1
+        self.calls = next(self._counter)
         rnd = rng(f"{frame.station_id}:{frame.frame_id or self.calls}")
         detections: list[Detection] = []
 
@@ -93,6 +97,16 @@ class EdgeNode:
         self.tracker = tracker
         self._state: dict[str, dict[str, Any]] = {}
         self._lock = threading.RLock()
+        # 每站点一把锁: 同站帧保序(跟踪器/帧统计依赖顺序), 跨站并行推理.
+        # 推理移出 pipeline 全局锁后, 站点吞吐不再互相阻塞
+        self._station_locks: dict[str, threading.Lock] = {}
+
+    def _station_lock(self, station_id: str) -> threading.Lock:
+        with self._lock:
+            lock = self._station_locks.get(station_id)
+            if lock is None:
+                lock = self._station_locks[station_id] = threading.Lock()
+            return lock
 
     def state_of(self, station_id: str) -> dict[str, Any]:
         with self._lock:
@@ -116,30 +130,33 @@ class EdgeNode:
         """清空所有站点的在线/缓存/统计状态 (演示重置用)."""
         with self._lock:
             self._state.clear()
+            self._station_locks.clear()
 
     def infer(self, frame: FramePacket) -> EdgeResult:
-        st = self.state_of(frame.station_id)
         frame.frame_id = frame.frame_id or new_frame_id()
-        started = time.perf_counter()
-        detections = self.detector.detect(frame)
-        if self.tracker is not None and detections:
-            detections = self.tracker.annotate(detections, frame)
-        infer_ms = round((time.perf_counter() - started) * 1000, 1)
-        result = EdgeResult(
-            station_id=frame.station_id,
-            frame_id=frame.frame_id,
-            ts=frame.ts,
-            detections=detections,
-            infer_ms=infer_ms,
-            model=getattr(self.detector, "name", "detector"),
-        )
-        st["frame_count"] += 1
-        st["latencies"].append(infer_ms)
-        st["infer_times"].append(time.monotonic())
-        st["last_frame_at"] = datetime.now().isoformat(timespec="seconds")
-        if not st["online"]:
-            st["backlog"].append(result)
-            result.cached = True
+        # 站点锁内完成 detect+track+统计: 同站严格保序; 不同站点互不阻塞
+        with self._station_lock(frame.station_id):
+            st = self.state_of(frame.station_id)
+            started = time.perf_counter()
+            detections = self.detector.detect(frame)
+            if self.tracker is not None and detections:
+                detections = self.tracker.annotate(detections, frame)
+            infer_ms = round((time.perf_counter() - started) * 1000, 1)
+            result = EdgeResult(
+                station_id=frame.station_id,
+                frame_id=frame.frame_id,
+                ts=frame.ts,
+                detections=detections,
+                infer_ms=infer_ms,
+                model=getattr(self.detector, "name", "detector"),
+            )
+            st["frame_count"] += 1
+            st["latencies"].append(infer_ms)
+            st["infer_times"].append(time.monotonic())
+            st["last_frame_at"] = datetime.now().isoformat(timespec="seconds")
+            if not st["online"]:
+                st["backlog"].append(result)
+                result.cached = True
         return result
 
     def flush(self, station_id: str) -> list[EdgeResult]:

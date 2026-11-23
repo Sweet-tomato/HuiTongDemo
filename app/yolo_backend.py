@@ -70,14 +70,38 @@ class YoloOnnxBackend:
             logger.warning("读取 ONNX names 元数据失败 %s: %s", self.path, exc)
             return {}
 
+    def preprocess(self, image_bgr: Any) -> tuple[Any, float, float, float]:
+        """letterbox + BGR->RGB + 归一化 + NCHW, 返回 (blob, scale, pad_x, pad_y).
+
+        输入尺寸 (imgsz) 相同的多个模型可共享同一份 blob, 避免每模型重复预处理.
+        """
+        blob, scale, pad_x, pad_y = _letterbox(image_bgr, self.imgsz)
+        blob = cv2.cvtColor(blob, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+        blob = np.transpose(blob, (2, 0, 1))[np.newaxis, ...]
+        return blob, scale, pad_x, pad_y
+
     def predict(self, image_bgr: Any, conf: float, iou: float) -> list[Prediction]:
         """BGR 图 -> 预测列表. conf 过滤低分, iou 控制 NMS 重叠."""
         if not self.loaded or image_bgr is None:
             return []
-        blob, scale, pad_x, pad_y = _letterbox(image_bgr, self.imgsz)
-        blob = cv2.cvtColor(blob, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
-        blob = np.transpose(blob, (2, 0, 1))[np.newaxis, ...]
+        blob, scale, pad_x, pad_y = self.preprocess(image_bgr)
+        return self.infer_blob(blob, conf, iou, scale, pad_x, pad_y, image_bgr.shape[:2])
 
+    def infer_blob(
+        self,
+        blob: Any,
+        conf: float,
+        iou: float,
+        scale: float,
+        pad_x: float,
+        pad_y: float,
+        orig_hw: tuple[int, int],
+    ) -> list[Prediction]:
+        """对已预处理 blob 执行推理并解码回原图坐标.
+
+        session.run 线程安全 (ONNX Runtime 官方保证), 上层可对多个 backend
+        并行调用本方法共享同一 blob.
+        """
         try:
             raw = self.session.run(None, {self.input_name: blob})[0]
         except Exception as exc:  # noqa: BLE001 - 单模型推理失败不应拖垮整帧
@@ -117,7 +141,7 @@ class YoloOnnxBackend:
         # letterbox 坐标 -> 原图坐标
         boxes[:, [0, 2]] = (boxes[:, [0, 2]] - pad_x) / scale
         boxes[:, [1, 3]] = (boxes[:, [1, 3]] - pad_y) / scale
-        h, w = image_bgr.shape[:2]
+        h, w = orig_hw
         boxes[:, [0, 2]] = np.clip(boxes[:, [0, 2]], 0, w)
         boxes[:, [1, 3]] = np.clip(boxes[:, [1, 3]], 0, h)
         class_ids = class_ids[keep]

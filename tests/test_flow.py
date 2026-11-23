@@ -629,6 +629,55 @@ def test_yolo_backend_handles_both_output_layouts(api):
     assert len(preds) == 1 and preds[0].class_id == 1
 
 
+def test_edge_infers_parallel_across_stations(api):
+    """回归: EdgeNode 站点锁——不同站点 detect 真并行, 同站点帧严格保序.
+
+    推理已不再持 pipeline 全局锁; 若退化回"同站并发"会丢跟踪顺序,
+    若退化回"全局串行"则 ST-B 的 span 不会与任何 ST-A span 重叠.
+    """
+    import threading
+    import time
+    from datetime import datetime
+
+    from app.contracts import FramePacket
+    from app.edge import EdgeNode
+
+    spans: list[tuple[str, float, float]] = []
+    spans_lock = threading.Lock()
+
+    class _SlowDetector:
+        name = "slow-stub"
+
+        def detect(self, frame):
+            t0 = time.monotonic()
+            time.sleep(0.1)
+            with spans_lock:
+                spans.append((frame.station_id, t0, time.monotonic()))
+            return []
+
+    edge = EdgeNode(_SlowDetector())
+    threads = [
+        threading.Thread(target=edge.infer, args=(FramePacket(station_id=s, ts=datetime.now()),))
+        for s in ("ST-A", "ST-B", "ST-A")
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10)
+        assert not t.is_alive(), "infer 线程超时未完成"
+    assert len(spans) == 3
+
+    a_spans = sorted(s for s in spans if s[0] == "ST-A")
+    b_spans = [s for s in spans if s[0] == "ST-B"]
+    assert len(a_spans) == 2 and len(b_spans) == 1
+    # 同站两帧严格不重叠 (站点锁保序, 跟踪/帧统计依赖顺序)
+    assert a_spans[1][1] >= a_spans[0][2]
+    # 跨站确实并行: B 的 100ms 窗口必然落在某一段 A 窗口内,
+    # 全局串行实现下两个站点绝不重叠
+    overlap = any(b_spans[0][1] < a[2] and a[1] < b_spans[0][2] for a in a_spans)
+    assert overlap, "跨站点推理未并行 (疑似退化回全局串行)"
+
+
 def test_vlm_role_specific_notifications(api):
     """面向不同角色的提示语由 VLM 生成: 同一起火情, 物业与网格员收到的文案不同."""
     feed(api, "ST-B", ["fire"], frames=2, confidence=0.93)

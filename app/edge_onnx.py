@@ -106,14 +106,39 @@ class OnnxDetector:
         if image is None:
             return []
         height, width = image.shape[:2]
-        found: list[Detection] = []
-        bins: list[Detection] = []
+
+        # 输入尺寸相同的模型共享一份 letterbox blob (多模型默认都是 640),
+        # 每帧只做一次预处理而不是每模型一次. 预处理串行做在并行推理之前,
+        # 避免 worker 线程里重复 letterbox
+        blobs: dict[int, tuple[Any, float, float, float]] = {}
+        orig_hw = image.shape[:2]
         for model in self.models:
+            backend = model["backend"]
+            if backend.imgsz not in blobs:
+                blobs[backend.imgsz] = backend.preprocess(image)
+
+        def run_model(model: dict[str, Any]) -> list[Any]:
+            backend = model["backend"]
+            blob, scale, pad_x, pad_y = blobs[backend.imgsz]
             try:
-                predictions = model["backend"].predict(image, self.conf, self.iou)
+                return backend.infer_blob(blob, self.conf, self.iou, scale, pad_x, pad_y, orig_hw)
             except Exception as exc:  # noqa: BLE001 - 单模型推理异常不丢整帧
                 logger.warning("模型 %s 推理异常: %s", model["file"], exc, exc_info=True)
-                continue
+                return []
+
+        if len(self.models) > 1:
+            # 各 session.run 相互独立且线程安全, 并行可省 ~1.4x 推理墙钟
+            # (tools/bench_onnx.py 实测); 每次临时建池的线程开销相对推理可忽略
+            from concurrent.futures import ThreadPoolExecutor
+
+            with ThreadPoolExecutor(max_workers=len(self.models)) as pool:
+                per_model = list(pool.map(run_model, self.models))
+        else:
+            per_model = [run_model(model) for model in self.models]
+
+        found: list[Detection] = []
+        bins: list[Detection] = []
+        for model, predictions in zip(self.models, per_model):
             for pred in predictions:
                 key = model["classes"].get(int(pred.class_id))
                 if key is None:
@@ -135,13 +160,14 @@ class OnnxDetector:
                 else:
                     found.append(detection)
 
-        # 桶体颜色分类: 蓝色可回收 / 绿色厨余 / 红色有害 / 灰色其他
-        for detection in bins:
-            info = (
-                self.bin_color.classify_crop(image, detection.bbox)
-                if self.bin_color and getattr(self.bin_color, "loaded", False)
-                else None
-            )
+        # 桶体颜色分类: 蓝色可回收 / 绿色厨余 / 红色有害 / 灰色其他.
+        # 全部裁剪一次前向, 比每桶单独 forward 快 ~5-6 倍
+        infos = (
+            self.bin_color.classify_crops(image, [d.bbox for d in bins])
+            if self.bin_color and getattr(self.bin_color, "loaded", False)
+            else [None] * len(bins)
+        )
+        for detection, info in zip(bins, infos):
             if info:
                 detection.bin_color = info["label"]
                 detection.bin_type = info["bin_type"]

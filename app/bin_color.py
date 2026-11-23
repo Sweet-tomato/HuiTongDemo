@@ -73,19 +73,34 @@ class _ResNet18Classifier:
         model.eval()
         self.model = model
 
-    def predict(self, crop_bgr: Any) -> _ColorPrediction | None:
+    def _prep(self, crop_bgr: Any) -> Any:
+        """单张裁剪图 -> NCHW float32 张量(未扩 batch 维)."""
         import cv2
         import numpy as np
-        import torch
 
         img = cv2.resize(crop_bgr, (self.img_size, self.img_size), interpolation=cv2.INTER_LINEAR)
         img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
         img = (img - np.asarray(self.mean, dtype=np.float32)) / np.asarray(self.std, dtype=np.float32)
-        tensor = torch.from_numpy(np.transpose(img, (2, 0, 1))).unsqueeze(0)
+        return np.transpose(img, (2, 0, 1))
+
+    def predict_batch(self, crops_bgr: list[Any]) -> list[_ColorPrediction]:
+        """多张裁剪图堆成一个 batch 一次前向, 省掉逐张的 kernel 调度开销."""
+        import numpy as np
+        import torch
+
+        if not crops_bgr:
+            return []
+        tensor = torch.from_numpy(np.stack([self._prep(c) for c in crops_bgr]))
         with torch.no_grad():
-            probs = torch.softmax(self.model(tensor), dim=1)[0]
-        idx = int(probs.argmax())
-        return _ColorPrediction(label=self.idx_to_class.get(idx, "other"), confidence=float(probs[idx]))
+            probs = torch.softmax(self.model(tensor), dim=1)
+        confs, idxs = probs.max(dim=1)
+        return [
+            _ColorPrediction(label=self.idx_to_class.get(int(i), "other"), confidence=float(c))
+            for i, c in zip(idxs.tolist(), confs.tolist())
+        ]
+
+    def predict(self, crop_bgr: Any) -> _ColorPrediction | None:
+        return self.predict_batch([crop_bgr])[0]
 
 
 class BinColorService:
@@ -117,30 +132,41 @@ class BinColorService:
             "errors": self.errors,
         }
 
-    def classify_crop(self, image_bgr: Any, bbox: tuple[float, float, float, float]) -> dict[str, Any] | None:
-        """按归一化 bbox 裁剪后分类, 返回 {label, confidence, bin_type, bin_type_name}."""
-        if not self.loaded or image_bgr is None:
-            return None
-        try:
-            height, width = image_bgr.shape[:2]
+    def classify_crops(
+        self, image_bgr: Any, bboxes: list[tuple[float, float, float, float]]
+    ) -> list[dict[str, Any] | None]:
+        """批量给多个归一化 bbox 分类; 返回与 bboxes 对齐的 list, 无效/失败槽位为 None."""
+        results: list[dict[str, Any] | None] = [None] * len(bboxes)
+        if not self.loaded or image_bgr is None or not bboxes:
+            return results
+        height, width = image_bgr.shape[:2]
+        crops: list[Any] = []
+        slots: list[int] = []
+        for i, bbox in enumerate(bboxes):
             x1 = max(0, int(bbox[0] * width))
             y1 = max(0, int(bbox[1] * height))
             x2 = min(width, int(bbox[2] * width))
             y2 = min(height, int(bbox[3] * height))
             if x2 - x1 < 8 or y2 - y1 < 8:
-                return None
-            crop = image_bgr[y1:y2, x1:x2]
-            prediction = self.service.predict(crop)
-            if prediction is None:
-                return None
+                continue
+            slots.append(i)
+            crops.append(image_bgr[y1:y2, x1:x2])
+        try:
+            predictions = self.service.predict_batch(crops)
+        except Exception:  # noqa: BLE001 - 批量分类失败整帧降级, 不抛给检测主链路
+            return results
+        for slot, prediction in zip(slots, predictions):
             label = str(prediction.label).lower()
             bin_key, bin_name = BIN_TYPES.get(label, ("other", f"未知({label})"))
-            return {
+            results[slot] = {
                 "label": label,
                 "label_name": COLOR_NAMES.get(label, label),
                 "confidence": round(float(prediction.confidence), 3),
                 "bin_type": bin_key,
                 "bin_type_name": bin_name,
             }
-        except Exception:  # noqa: BLE001 - 单框分类失败不影响整帧检测
-            return None
+        return results
+
+    def classify_crop(self, image_bgr: Any, bbox: tuple[float, float, float, float]) -> dict[str, Any] | None:
+        """按归一化 bbox 裁剪后分类, 返回 {label, confidence, bin_type, bin_type_name}."""
+        return self.classify_crops(image_bgr, [bbox])[0]
