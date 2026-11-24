@@ -78,7 +78,6 @@ class Settings:
     edge_close_misses: int = _env_int("EDGE_CLOSE_MISSES", 4)
     edge_cooldown_seconds: float = _env_float("EDGE_COOLDOWN_SECONDS", 45.0)
 
-    # 智能层 (研判/升级)
     escalation_seconds: float = _env_float("ESCALATION_SECONDS", 180.0)
     aggregate_window_seconds: float = _env_float("AGGREGATE_WINDOW_SECONDS", 300.0)
     suppress_fire_min_hits: int = _env_int("SUPPRESS_FIRE_MIN_HITS", 2)

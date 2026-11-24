@@ -85,13 +85,11 @@ class StationSimulator:
                 self._tick_count += 1
                 self.last_tick_at = now().isoformat(timespec="seconds")
                 for station in self.store.list_stations():
-                    # 停用站点不再产生模拟帧; offline 的是设备断线 (仍可能是临时状态)
                     if not station.online or station.disabled:
                         continue
                     phase = current_phase()
                     if settings.fill_source == "vision":
                         # 视觉反推模式下负荷率由检测结果驱动, 模拟器只负责产生帧;
-                        # 但 phase 仍要按钟点写回, 否则站点永远是种子值 "day",
                         # 夜间违规投放类事件永远不会触发
                         fill = station.fill_ratio
                         self.store.update_station(station.id, phase=phase)
@@ -133,9 +131,6 @@ class StationSimulator:
     def inject(self, station_id: str, keys: tuple[str, ...], frames: int = 4, confidence: float = 0.86) -> None:
         self._injections[station_id] = {"keys": keys, "frames": frames, "conf": confidence}
 
-    # ------------------------------------------------------------------ #
-    # 一键剧本 (答辩演示用)
-    # ------------------------------------------------------------------ #
     def scenario(self, name: str) -> dict[str, object]:
         handler = {
             "closed_loop": self._scenario_closed_loop,

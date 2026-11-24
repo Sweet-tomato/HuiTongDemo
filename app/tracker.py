@@ -116,7 +116,6 @@ class IoUTracker:
 
     def __init__(self) -> None:
         # 每站点一个 TrackEngine: 检测框本就用归一化坐标, 直接把归一化值
-        # 送引擎做 IoU, 不再乘固定分辨率 -- IoU 尺度不变, 还省掉 int 取整的精度损失.
         # 若全局单实例, A 站点与 B 站点同位置的同类框会被错配成同一 track_id.
         self._engines: dict[str, TrackEngine] = {}
         self._probe = TrackEngine()

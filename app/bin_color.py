@@ -16,7 +16,6 @@ from typing import Any
 
 from .config import settings
 
-# 颜色 -> (垃圾大类 key, 中文名)
 BIN_TYPES: dict[str, tuple[str, str]] = {
     "blue": ("recyclable", "可回收物"),
     "green": ("kitchen", "厨余垃圾"),
@@ -52,7 +51,6 @@ class _ResNet18Classifier:
         import torch
         import torchvision
 
-        # weights_only=True 限制反序列化范围, 避免恶意.pt 执行任意代码;
         # 旧 torch 或检查点含不兼容对象时回退到完整反序列化.
         try:
             payload = torch.load(str(checkpoint), map_location="cpu", weights_only=True)

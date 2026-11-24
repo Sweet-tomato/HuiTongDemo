@@ -59,8 +59,6 @@ class _Capture:
         self.url = url
         self.loop = loop
         # 显式 FFmpeg 后端 + 打开超时: 默认超时对死地址可能阻塞数十秒,
-        # 会让拉流线程的"重连退避"机制失效 (OpenCV>=4.8 才支持该参数).
-        # 仅网络流需要 -- 本地回放文件走默认后端, 避免强制 FFMPEG 参数收窄兼容面
         if url.lower().startswith(("rtsp://", "http://", "https://")) and hasattr(cv2, "CAP_PROP_OPEN_TIMEOUT_MSEC"):
             self.cap = cv2.VideoCapture(
                 url, cv2.CAP_FFMPEG, [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, int(settings.rtsp_open_timeout_ms)]
@@ -255,7 +253,6 @@ class StreamManager:
                 {
                     "station_id": s.id,
                     "station_name": s.name,
-                    # 对外输出脱敏, 避免把 rtsp://user:pass@ 凭据带给前端
                     "rtsp_url": mask_url_credentials(getattr(s, "rtsp_url", None)),
                     **workers.get(s.id, {"state": "idle", "frames": 0}),
                 }

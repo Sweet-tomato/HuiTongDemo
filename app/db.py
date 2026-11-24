@@ -179,9 +179,7 @@ class Store:
         self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
-        # FULL 会让每条语句的 commit 都等一次 fsync(实测 ~13ms/条, 是全帧管线最大开销).
         # WAL 下 NORMAL 同样崩溃安全 -- 进程挂掉不丢已提交事务, 仅整机断电可能丢最后
-        # 几秒; 对本演示系统是可接受的代价 (实测每帧省 ~10ms).
         self._conn.execute("PRAGMA synchronous=NORMAL")
         with self._lock:
             self._conn.executescript(DDL)
@@ -382,7 +380,6 @@ class Store:
 
     def recent_frames(self, limit: int = 30, station_ids: list[str] | None = None) -> list[dict[str, Any]]:
         # station_ids 为 None 表示不收窄 (内部总览用); 传空列表直接返回空,
-        # 与 list_cases 的行级隔离口径一致.
         if station_ids is not None:
             if not station_ids:
                 return []
@@ -497,8 +494,6 @@ class Store:
         return int(row["c"])
 
     def pending_escalation(self) -> list[dict[str, Any]]:
-        # 'rejected'(回退整改) 也必须在扫描集里: 复检不通过时已重置 escalation_due_at,
-        # 若漏掉它, 整改超时的工单会永远停在 rejected, 升级链断裂.
         rows = self._query(
             f"{CASE_LIST_SQL} WHERE status IN ('pushed','acked','escalated','rejected')"
             " AND escalation_due_at IS NOT NULL AND escalation_due_at<=? AND escalated<2"

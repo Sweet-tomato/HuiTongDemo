@@ -43,7 +43,6 @@ _NAME_TO_KEY: dict[str, str | None] = {
 
 def _normalize(name: str) -> str:
     # 部分导出工具会把 BOM 以字面 "\ufeff" 文本写进 ONNX names,
-    # 先剥掉再归一化, 否则 "fire" 类映射不上导致火警漏检
     return re.sub(r"[^a-z]", "", name.replace("\\ufeff", "").lower())
 
 
@@ -67,7 +66,6 @@ class OnnxDetector:
                 continue
             try:
                 backend = YoloOnnxBackend(path)
-                # names 已由 backend 从推理 session 的元数据读出, 不再二次建 session
                 names = backend.names
                 class_map = {
                     cid: _NAME_TO_KEY.get(_normalize(name)) for cid, name in names.items()
@@ -107,9 +105,7 @@ class OnnxDetector:
             return []
         height, width = image.shape[:2]
 
-        # 输入尺寸相同的模型共享一份 letterbox blob (多模型默认都是 640),
         # 每帧只做一次预处理而不是每模型一次. 预处理串行做在并行推理之前,
-        # 避免 worker 线程里重复 letterbox;
         # 动态输入模型按实图长边定边长, 同帧内解析结果一致所以仍能共享
         blobs: dict[int, tuple[Any, float, float, float]] = {}
         orig_hw = image.shape[:2]
@@ -189,7 +185,6 @@ class OnnxDetector:
             buf = np.frombuffer(base64.b64decode(payload), dtype=np.uint8)
         except ValueError:
             # 畸形 base64 (binascii.Error 是 ValueError 子类) 按"无图"处理,
-            # 否则外部乱码输入会让 /detections 直接 500
             return None
         return cv2.imdecode(buf, cv2.IMREAD_COLOR)
 

@@ -34,12 +34,10 @@ MODEL_PATH = SECURITY_DIR / "model.conf"
 POLICY_PATH = SECURITY_DIR / "policy.csv"
 
 # 站点资源目前只归属一个默认社区 (stations 表没有 community 字段),
-# 非本社区的账号一律看不到站点数据, 保证跨社区隔离
 DEFAULT_COMMUNITY = "C-001"
 
 
 # --------------------------------------------------------------------------- #
-# 数据模型 (独立 sqlite 文件 + aiosqlite, 避免与业务库的原始 sqlite3 连接抢写锁)
 # --------------------------------------------------------------------------- #
 class Base(DeclarativeBase):
     pass
@@ -308,7 +306,6 @@ async def init_auth() -> None:
 
 # --------------------------------------------------------------------------- #
 # 账号管理 (/users 接口): 查询与写入一律按操作者社区收窄,
-# admin 也看不到/改不到其他社区的账号 (与业务数据的跨社区隔离同口径).
 # --------------------------------------------------------------------------- #
 def user_public(user: User, station_ids: list[str]) -> dict[str, Any]:
     """对外用户对象: 只放安全字段, hashed_password 等内部列永远不出这个函数."""
@@ -413,7 +410,6 @@ async def update_community_user(
             user.hashed_password = _password_helper.hash(password)
         if station_ids is not None:
             # 绑定是整组替换而非增量合并: PATCH 语义里给什么就是什么,
-            # 避免"加一个绑定还得先查旧绑定"的竞态
             await session.execute(delete(UserStation).where(UserStation.user_id == uid))
             for sid in station_ids:
                 session.add(UserStation(user_id=uid, station_id=sid))

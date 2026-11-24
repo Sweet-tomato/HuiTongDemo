@@ -74,7 +74,6 @@ class EventRuleEngine:
             track.last_seen = ctx.ts
 
             if track.state != "active":
-                # 冷却期内同类事件需要更多连续帧才重新立案, 避免抖动刷单
                 last_closed = self._closed_at.get((ctx.station_id, key))
                 need = confirm_frames
                 if last_closed and ctx.ts - last_closed < cooldown:

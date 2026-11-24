@@ -19,7 +19,6 @@ class AppContext:
     simulator: StationSimulator
     streams: StreamManager
     # 后台调度器独立于模拟器持有: RTSP 模式下模拟器不跑,
-    # 但超时升级扫描与时序表裁剪仍必须活着, 否则升级链断、表无限增长
     scheduler: Any
 
 
@@ -39,7 +38,6 @@ def build_context() -> AppContext:
         coalesce=True,
         misfire_grace_time=10,
     )
-    # 时序表保留窗口: edge_frames/fill_samples/audit_logs 按小时裁剪, 防止库无限膨胀
     if settings.retention_hours > 0:
         scheduler.add_job(
             store.prune_history,

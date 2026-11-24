@@ -87,7 +87,6 @@ class Pipeline:
         if not detections:
             return
         keys = {d.class_key for d in detections}
-        # 1) 火焰优先: 同一帧有明火时, 落地垃圾/混投的框不再单独告警 (避免火情里刷出垃圾工单)
         if "fire" in keys:
             detections[:] = [
                 d for d in detections if d.class_key not in ("litter", "mixed_waste", "dumping")
@@ -117,14 +116,11 @@ class Pipeline:
             raise KeyError(f"未知站点 {frame.station_id}")
         frame.fill_ratio = station.fill_ratio if frame.fill_ratio is None else frame.fill_ratio
         # 帧未显式指定时段时按钟点回填 (RTSP/上传帧 phase 默认为空);
-        # 同步进 station 对象与库表, 让下游研判上下文与站点卡片口径一致
         frame.phase = frame.phase or current_phase()
         station.phase = frame.phase
 
-        # 推理不持全局锁: 跨站点 detect/track 可并行; 评审口径 demo 阶段
         # 不上站点锁, 同站并发帧的跟踪/统计不保序属可接受代价.
         # 全局锁只守规则引擎去抖与工单/台账写入 (µs 级),
-        # 否则一次 ~1s 的 ONNX 推理会阻塞所有站点的帧
         result = self.edge.infer(frame)
         with self._lock:
             self._enrich_detections(result.detections)
@@ -207,7 +203,6 @@ class Pipeline:
             station.id, event_type, settings.aggregate_window_seconds
         )
 
-        # 语义聚合: 同站点同类事件窗口内已有未闭环工单, 直接合并计数, 不再刷单
         if existing:
             self.store.update_case(
                 existing["id"],
@@ -261,7 +256,6 @@ class Pipeline:
         verdict = self.reviewer.review(request)
         # 兜底钳制: LLM/外部研判可能返回非法等级 (下游 taxonomy.LEVELS[level] 会 KeyError)
         # 或非法 decision(会静默落入 confirm 分支). 两个真实 Reviewer 已各自白名单化,
-        # 这里再兜一层, 保证未来新增 Reviewer 也不会把脏值漏进下游.
         if verdict.level not in taxonomy.LEVELS:
             verdict.level = spec.level
         if verdict.decision not in ("confirm", "suppress", "merge"):
@@ -288,7 +282,6 @@ class Pipeline:
                 {"category": verdict.incident_category},
             )
 
-        # 跨类型语义聚合: 并入已有工单, 不再新建/重复推送
         if verdict.decision == "merge" and verdict.merged_into and verdict.merged_into != case["id"]:
             target = self.store.get_case(verdict.merged_into)
             if target and target["status"] in taxonomy.OPEN_CASE_STATUSES:
@@ -414,7 +407,6 @@ class Pipeline:
             self.store.add_fill_sample(station.id, after_fill)
 
         if outcome.passed:
-            # 核销通过: 事件状态机同步关闭, 避免同一事件立刻重复立案
             self.engine.resolve(station.id, event_type)
         self.store.update_case(
             case_id,
@@ -495,7 +487,6 @@ class Pipeline:
         if case["status"] in ("verified", "closed", "suppressed"):
             raise ValueError(f"工单 {case_id} 已结束（{case['status']}），无法升级")
         # 等级字段本应只由钳制后的路径写入; 万一库里有脏数据先拦下,
-        # 避免 roles_for/next_level 拿到非法值走歧义分支或直接 KeyError
         if case["level"] not in taxonomy.LEVELS:
             raise ValueError(f"工单 {case_id} 等级数据异常（{case['level']}），无法升级")
         # 与自动升级扫描 (pending_escalation 的 escalated<2) 保持同一上限
@@ -525,7 +516,6 @@ class Pipeline:
             reason=reason,
             model="escalator",
         )
-        # 只发通道, 不改 created_at 的 SLA, 避免升级把首响时延算大
         roles = taxonomy.roles_for(level, case["event_type"])
         spec = taxonomy.spec(case["event_type"])
         channels = self.dispatcher.channels_for(level, case["event_type"])
@@ -603,8 +593,6 @@ class Pipeline:
         stations = {s.id: s for s in self.store.list_stations()}
         out = []
         for station in stations.values():
-            # 停用站点不再参与满溢预测 -- 点位都下线了, 预测和派车都不应再看到它;
-            # station_ids 收窄与 /cases 同一行级口径, 防止跨社区读出站点坐标与预测
             if station.disabled or (station_ids is not None and station.id not in station_ids):
                 continue
             samples = [FillSample(ts=t, fill_ratio=v) for t, v in self.store.fill_samples(station.id)]
@@ -673,7 +661,6 @@ class Pipeline:
         edge_status = self.edge.status([s.id for s in stations])
         predictions = {p["station_id"]: p for p in self.predictions(station_ids=station_ids)}
         # 一次查询拿回每站最新未闭环工单与总数 (窗口函数按站分区取 top-1,
-        # 替代逐站 list_cases 的 N+1, 也不像全库 limit 会在大积压时截断)
         open_map = self.store.open_case_top_per_station()
         payload = []
         for station in stations:

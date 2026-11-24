@@ -20,9 +20,6 @@ from datetime import datetime
 from typing import Any, Protocol, runtime_checkable
 
 
-# --------------------------------------------------------------------------- #
-# 领域对象 (跨层传递的结构体)
-# --------------------------------------------------------------------------- #
 @dataclass(slots=True)
 class Station:
     id: str

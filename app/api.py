@@ -51,7 +51,6 @@ from .utils import new_frame_id, now, ts
 router = APIRouter()
 
 # 入站图像体积上限 (base64 字符数): 与 /cases/{id}/handle 的照片上限保持一致,
-# 防止超大 base64 / multipart 直接把进程内存顶爆
 MAX_IMAGE_B64 = 8_000_000
 
 
@@ -76,7 +75,6 @@ def _audit(request: Request, actor: Actor, action: str, target_type: str, target
     )
 
 
-# 处置照片直传的白名单与路径规则: 只允许图片扩展名, URL 必须落在本工单自己的目录里
 _PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 _PHOTO_NAME = re.compile(r"[A-Za-z0-9._-]+")
 
@@ -165,7 +163,6 @@ async def list_users(actor: Actor = Depends(require_permission("/users", "read")
 
 @router.post("/users", response_model=UserOut, status_code=201, tags=["系统"])
 async def create_user(request: Request, payload: UserCreateRequest, actor: Actor = Depends(require_permission("/users", "write"))) -> dict:
-    # station_ids 先对照业务库校验, 避免绑到不存在的站点 (错绑=行级范围永远为空)
     bad = [sid for sid in payload.station_ids if ctx_of(request).store.get_station(sid) is None]
     if bad:
         raise HTTPException(status_code=400, detail=f"未知站点：{bad}")
@@ -186,7 +183,6 @@ async def create_user(request: Request, payload: UserCreateRequest, actor: Actor
 
 @router.patch("/users/{user_id}", response_model=UserOut, tags=["系统"])
 async def update_user(request: Request, user_id: str, payload: UserUpdateRequest, actor: Actor = Depends(require_permission("/users", "write"))) -> dict:
-    # 自锁保护: 把自己停用/降级会立刻失去管理能力且无人能救回 (单 admin 场景直接死锁)
     if user_id == actor.id and (payload.is_active is False or (payload.role is not None and payload.role != actor.role)):
         raise HTTPException(status_code=400, detail="不能停用或降级自己的账号")
     if payload.station_ids is not None:
@@ -287,7 +283,6 @@ def get_station(request: Request, station_id: str, actor: Actor = Depends(requir
 def update_station(request: Request, station_id: str, payload: StationUpdate, actor: Actor = Depends(require_permission("/stations", "write"))) -> dict:
     if not _station_in_scope(request, station_id, actor):
         raise HTTPException(status_code=404, detail="站点不存在或无权限")
-    # 白名单来自 StationUpdate 的字段定义; exclude_unset 保证"没传的字段不碰"
     fields = payload.model_dump(exclude_unset=True)
     if fields.get("rtsp_url") == "":
         fields["rtsp_url"] = None  # 空字符串语义 = 清除拉流地址
@@ -385,7 +380,6 @@ async def ingest_frame(
     phase: str | None = Form(None),
     actor: Actor = Depends(require_permission("/detect", "write")),
 ) -> dict:
-    # 与 /detections 同一口径: 登录 + 站点范围 (原先漏挂依赖, 鉴权模式下可匿名注入帧)
     require_station(actor, station_id)
     ctx = ctx_of(request)
     keys = tuple(k.strip() for k in forced_events.split(",") if k.strip())
@@ -409,7 +403,6 @@ async def ingest_frame(
         forced_events=keys,
     )
     try:
-        # ingest_frame 内含推理/研判等阻塞调用, 扔线程池避免堵住事件循环
         result = await run_in_threadpool(ctx.pipeline.ingest_frame, frame)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -484,7 +477,6 @@ def recent_frames(request: Request, limit: int = Query(20, ge=1, le=100), actor:
 def events(request: Request, actor: Actor = Depends(require_permission("/cases", "read"))) -> dict:
     ctx = ctx_of(request)
     return {
-        # 活动事件与最近帧都按行级范围收窄, 避免保洁员看到其他站点的实时态势
         "active": [
             e for e in ctx.pipeline.engine.snapshot() if e["station_id"] in actor.station_ids
         ],
@@ -563,7 +555,6 @@ def _csv_safe(value: object) -> object:
     return value
 
 
-# 必须在 /cases/{case_id} 之前注册, 否则 "export" 会被路径参数吞掉
 @router.get("/cases/export", tags=["应用层"])
 def export_cases(request: Request, limit: int = Query(2000, ge=1, le=10000), actor: Actor = Depends(require_permission("/cases", "read"))) -> Response:
     """台账导出 CSV (物业月度考核用): UTF-8 BOM 头让 Excel 直接识别中文;
@@ -727,7 +718,6 @@ def push_ack(request: Request, payload: PushAckRequest, actor: Actor = Depends(r
     push = store.get_push(payload.push_id)
     if push is None:
         raise HTTPException(status_code=404, detail="推送记录不存在")
-    # 回执也要过行级范围: 推送所属工单的站点必须在可见范围, 防止跨站改写台账
     case = store.get_case(push["case_id"])
     if case is None or case["station_id"] not in actor.station_ids:
         raise HTTPException(status_code=404, detail="推送记录不存在或无权限")
@@ -784,7 +774,6 @@ def fill_series(request: Request, limit: int = Query(40, ge=5, le=200), actor: A
     ctx = ctx_of(request)
     series = []
     for station in ctx.store.list_stations():
-        # 与 predictions 同口径: 停用站点与范围外站点都不进时序
         if station.disabled or station.id not in actor.station_ids:
             continue
         samples = ctx.store.fill_samples(station.id, limit=limit)

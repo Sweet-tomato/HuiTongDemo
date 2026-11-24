@@ -39,7 +39,6 @@ class SimulatedDetector:
         self.width = width
         self.height = height
         self.calls = 0
-        # itertools.count 的 next() 在 GIL 下原子, 替代原先 calls+=1 的竞态写法
         # (推理移出 pipeline 全局锁后, 不同站点的 detect 会真正并发)
         self._counter = itertools.count()
 
@@ -51,7 +50,6 @@ class SimulatedDetector:
 
         injected = list(frame.forced_events)
         if injected:
-            # `or` 会把注入的 0.0 置信度吞成默认 0.86, 必须与 api 层同用 is-not-None 判空
             forced_raw = frame.meta.get("forced_conf")
             forced_conf = float(forced_raw if forced_raw is not None else 0.86)
             for key in injected:

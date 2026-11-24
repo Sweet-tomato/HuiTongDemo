@@ -24,7 +24,6 @@ _CATEGORY_MAP: dict[str, str] = {
     "dumping": "default_garbage",
 }
 
-# 分级冷却表 (秒): 垃圾类容忍重复告警, 烟火必须快速复读
 _GRADED_TABLE: dict[str, float] = {
     "default_garbage": 900.0,
     "recyclable": 900.0,
@@ -50,7 +49,6 @@ class CooldownPolicy:
             return 0.0
         if self.source == "builtin":
             # builtin 语义是"统一 EDGE_COOLDOWN_SECONDS", 不乘分级缩放
-            # (否则 45s 会被 COOLDOWN_SCALE=0.05 缩成 2.25s, 冷却形同虚设)
             return float(settings.edge_cooldown_seconds)
         category = _CATEGORY_MAP.get(event_type, "default_garbage")
         return round(self.table.get(category, settings.edge_cooldown_seconds) * self.scale, 2)

@@ -50,7 +50,7 @@ class YoloOnnxBackend:
             inp = self.session.get_inputs()[0]
             self.input_name = inp.name
             # 动态维度 (字符串/None) 记 None, 推理时按实图尺寸定边长;
-            # 固定维度直接取导出值 (Ultralytics 默认 640)
+            # 固定维度直接取导出值
             self.imgsz = int(inp.shape[2]) if isinstance(inp.shape[2], int) else None
             self.names = self._read_names()
             self.loaded = True
@@ -120,13 +120,11 @@ class YoloOnnxBackend:
             logger.warning("ONNX 推理失败 %s: %s", self.path.name, exc, exc_info=True)
             return []
 
-        # squeeze 去掉全部单维 (batch=1 / 单 proposal 均兼容), atleast_2d 兜底保证二维;
         # 原 axis=0 写法遇到无 batch 维的输出会直接 ValueError
         raw = np.atleast_2d(np.squeeze(raw))
         if raw.ndim == 2:
             expected = 4 + len(self.names) if self.names else 0
             if expected:
-                # 有类别表时按 4+C 精确判定布局, 不再靠维度大小启发式猜
                 if raw.shape[0] == expected and raw.shape[1] != expected:
                     raw = raw.T  # (4+C, N) -> (N, 4+C)
                 elif raw.shape[1] != expected and raw.shape[0] != expected:
