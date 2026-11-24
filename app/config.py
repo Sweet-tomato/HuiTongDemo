@@ -150,7 +150,7 @@ class Settings:
     rtsp_reconnect_seconds: float = _env_float("RTSP_RECONNECT_SECONDS", 3.0)
     # cv2.VideoCapture 打开超时 (FFmpeg 后端): 死地址不设超时会让拉流线程长时间阻塞
     rtsp_open_timeout_ms: int = _env_int("RTSP_OPEN_TIMEOUT_MS", 5000)
-    # 时序表保留窗口 (edge_frames / fill_samples): 0 = 不清理
+    # 时序表保留窗口 (edge_frames / fill_samples / audit_logs): 0 = 不清理
     retention_hours: float = _env_float("RETENTION_HOURS", 24.0)
     rtsp_urls: dict[str, str] = field(
         default_factory=lambda: {

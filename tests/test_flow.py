@@ -905,19 +905,34 @@ def test_detections_image_too_large(api):
 
 
 def test_prune_history(api):
-    """时序表保留窗口: 过期的 fill_samples / edge_frames 被清掉, 新数据保留."""
+    """时序表 TTL 清理: 过期的 fill_samples / edge_frames / audit_logs 被清掉, 新数据保留."""
     from datetime import datetime, timedelta
+
+    from app.utils import ts
 
     store = api.app.state.ctx.store
     old = datetime.now() - timedelta(hours=48)
     store.add_fill_sample("ST-A", 0.5, at=old)
     store.add_fill_sample("ST-A", 0.6)  # 新采样应保留
+    store._conn.execute(
+        "INSERT INTO audit_logs(ts, action, target_type, community_id) VALUES (?,?,?,?)",
+        (ts(old), "old-action", "test", "C-001"),
+    )
+    store._conn.execute(
+        "INSERT INTO audit_logs(ts, action, target_type, community_id) VALUES (?,?,?,?)",
+        (ts(), "fresh-action", "test", "C-001"),
+    )
+    store._conn.commit()
 
     removed = store.prune_history(keep_hours=24.0)
     assert removed["fill_samples"] >= 1
+    assert removed["audit_logs"] >= 1
 
     samples = store.fill_samples("ST-A", limit=50)
     assert all((datetime.now() - t) < timedelta(hours=24) for t, _ in samples)
+    actions = [row["action"] for row in store.list_audit(limit=100)]
+    assert "old-action" not in actions
+    assert "fresh-action" in actions
 
 
 def test_tracker_is_scoped_per_station(api):

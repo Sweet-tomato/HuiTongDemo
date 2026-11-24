@@ -582,7 +582,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 | `LLM_API_KEY` | 空 | API Key |
 | `LLM_MODEL` | 空 | 模型名（同时作为研判器 `model` 字段） |
 | `LLM_TIMEOUT` | `8.0` | OpenAI 客户端超时（秒），构造 `openai.OpenAI(timeout=...)` 时使用 |
-| `RETENTION_HOURS` | `24.0` | `edge_frames` / `fill_samples` 的保留窗口（小时），`0` = 不清理 |
+| `RETENTION_HOURS` | `24.0` | `edge_frames` / `fill_samples` / `audit_logs` 的保留窗口（小时），`0` = 不清理 |
 | `RTSP_OPEN_TIMEOUT_MS` | `5000` | RTSP/视频源打开超时（毫秒，FFmpeg 后端），防止死地址阻塞拉流线程 |
 
 **非环境变量（代码固定）**

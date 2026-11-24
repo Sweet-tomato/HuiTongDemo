@@ -598,17 +598,22 @@ class Store:
         return [float(r["latency_ms"] or 0.0) for r in rows]
 
     def prune_history(self, keep_hours: float = 24.0) -> dict[str, int]:
-        """时序表保留窗口: edge_frames / fill_samples 每 2s 一站一行, 无限增长.
+        """时序表保留窗口: edge_frames / fill_samples / audit_logs 按 TTL 删除.
 
- 预测窗口只用最近几十个采样, 删除 keep_hours 之前的数据不影响调度层.
- 由模拟器的 APScheduler 定时调用 (见 sim.py).
- """
+ 预测窗口只用最近几十个采样, 审计也只需近期记录; 删除 keep_hours 之前的数据
+ 不影响调度层与近期审计查询. 由 APScheduler 定时调用 (见 context.py).
+"""
         cutoff = ts(now() - timedelta(hours=keep_hours))
         with self._lock:
             frames = self._conn.execute("DELETE FROM edge_frames WHERE ts<?", (cutoff,)).rowcount
             samples = self._conn.execute("DELETE FROM fill_samples WHERE ts<?", (cutoff,)).rowcount
+            audits = self._conn.execute("DELETE FROM audit_logs WHERE ts<?", (cutoff,)).rowcount
             self._conn.commit()
-        return {"edge_frames": int(frames), "fill_samples": int(samples)}
+        return {
+            "edge_frames": int(frames),
+            "fill_samples": int(samples),
+            "audit_logs": int(audits),
+        }
 
     def list_pushes(
         self,
