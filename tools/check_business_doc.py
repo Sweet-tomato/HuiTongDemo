@@ -75,7 +75,6 @@ def main() -> None:
         f"openapi.business.json 与文档表格不一致：缺 {documented - spec_ops}，多 {spec_ops - documented}"
     )
 
-    # 2) 不得残留演示项
     leftover_paths = sorted(set(spec["paths"]) & DEMO_PATHS)
     assert not leftover_paths, f"business spec 里还有演示路径：{leftover_paths}"
 

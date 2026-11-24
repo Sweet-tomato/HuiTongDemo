@@ -83,7 +83,6 @@ def test_users_admin_crud_roundtrip(auth_on):
     assert patched.status_code == 200
     assert patched.json()["role"] == "grid" and patched.json()["station_ids"] == ["ST-C"]
 
-    # 停用账号: 已签发 token 立即失效 (active=True 依赖拒收)
     auth_on.patch(f"/api/v1/users/{uid}", headers=admin, json={"is_active": False})
     assert auth_on.get("/api/v1/auth/me", headers=temp).status_code == 401
 
@@ -111,7 +110,6 @@ def test_users_validation_and_isolation(auth_on):
     assert auth_on.post("/api/v1/users", headers=admin, json={
         "email": "cleaner@demo.local", "password": "Aa@123456", "role": "cleaner"}).status_code == 409
 
-    # 跨社区 PATCH: 拿到 C-002 用户的 id, 本社区 admin 改它必须 404
     other = _login(auth_on, "other-community@demo.local", "Other@123")
     other_id = auth_on.get("/api/v1/auth/me", headers=other).json()["id"]
     assert auth_on.patch(f"/api/v1/users/{other_id}", headers=admin,
@@ -136,7 +134,6 @@ def test_station_get_patch_disable(auth_on):
     detail = auth_on.get("/api/v1/stations/ST-A", headers=admin)
     assert detail.status_code == 200 and detail.json()["disabled"] is False
 
-    # PATCH: rtsp_url 带凭据写入, 响应里必须脱敏
     patched = auth_on.patch("/api/v1/stations/ST-A", headers=admin, json={
         "name": "A 点-东门", "rtsp_url": "rtsp://admin:secret@192.168.1.20:554/ch1"})
     assert patched.status_code == 200

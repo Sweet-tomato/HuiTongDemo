@@ -18,7 +18,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# 多字节标点先换，再换单字节；逗号/冒号等补空格，保证中英文间可读
 PAIRS: list[tuple[str, str]] = [
     ("——", " -- "),
     ("……", "..."),
@@ -46,7 +45,6 @@ _SKIP_TOKENS = {tokenize.ENCODING, tokenize.NL, tokenize.COMMENT, tokenize.NEWLI
 def fix_text(text: str) -> str:
     for old, new in PAIRS:
         text = text.replace(old, new)
-    # 中英文与括号/标点之间补一个空格，避免 "检测(ONNX)" 式粘连
     text = re.sub(rf"([{CJK}])\(", r"\1 (", text)
     text = re.sub(rf"\)([{CJK}])", r") \1", text)
     # 修正标点前后多余空白：标点前不留空、连续空白合一、行尾去空白

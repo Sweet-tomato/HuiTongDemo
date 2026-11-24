@@ -157,7 +157,6 @@ def test_audit_logs_record_mutation(auth_on):
     assert ("case.photo_upload", "case") in actions
     ack = next(log for log in logs if log["action"] == "case.ack")
     assert ack["actor_name"] == "管理员" and ack["station_id"] == "ST-A"
-    # 照片上传的 station_id 必须真实 (曾被误写成 case_id 导致被范围过滤掉)
     photo = next(log for log in logs if log["action"] == "case.photo_upload")
     assert photo["station_id"] == "ST-A"
 

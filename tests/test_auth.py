@@ -119,7 +119,6 @@ def test_cross_community_aggregates_are_empty(auth_on):
 
     # C-002 的审计只能看到本社区且 station 为空的账号管理条目; 当前无任何此类操作
     assert auth_on.get("/api/v1/audit/logs", headers=other).json()["logs"] == []
-    # C-002 property 在策略里没有 /dispatch 权限, 本身就该 403 (防泄漏双保险)
     assert auth_on.get("/api/v1/dispatch/predictions", headers=other).status_code == 403
 
 

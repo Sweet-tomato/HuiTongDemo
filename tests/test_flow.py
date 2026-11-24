@@ -772,7 +772,6 @@ def test_scenario_repeatable(api):
         assert handled.json()["case"]["status"] == "verified"
         ids.append(case_id)
 
-        # 竞态回归守卫: 核销后即使收到携带旧负荷率的帧, 站点负荷也不能被写回
         stale = api.post("/api/v1/detections", json={"station_id": "ST-A", "fill_ratio": 0.9})
         assert stale.status_code == 200, stale.text
         station = next(s for s in api.get("/api/v1/stations").json() if s["id"] == "ST-A")
@@ -787,7 +786,6 @@ def test_scenario_repeatable(api):
 def test_handle_with_real_png_passes(api):
     """合法 PNG 照片走真实解码路径: 复检未检出满溢, 核销通过."""
     assert PHOTO.startswith("data:image/png;base64,")
-    # 守卫历史问题: 旧的 1x1 假 PNG 会让 cv2 刷 libpng error 并返回 None
     import base64
 
     import cv2
