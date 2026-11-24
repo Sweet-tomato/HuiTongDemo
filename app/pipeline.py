@@ -816,7 +816,7 @@ class Pipeline:
         """按 FILL_SOURCE 决定是否用视觉估计更新站点负荷率 (有证据才更新)."""
         if settings.fill_source not in ("vision", "fusion"):
             return None
-        if not getattr(frame, "image_b64", None):
+        if not (getattr(frame, "image_b64", None) or getattr(frame, "image", None) is not None):
             return None  # 没有真实画面 (模拟器帧) 不做视觉估计
         estimate = self.fill_estimator.estimate(result.detections)
         if estimate is None:

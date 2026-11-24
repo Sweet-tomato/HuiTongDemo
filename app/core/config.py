@@ -160,6 +160,14 @@ class Settings:
             if key.strip() and value.strip()
         }
     )
+    # 拉流解码：ffmpeg 优先，失败自动回退 OpenCV
+    rtsp_use_ffmpeg: bool = os.environ.get("RTSP_USE_FFMPEG", "1") not in {"0", "false", "False"}
+    rtsp_hwaccel: str = os.environ.get("RTSP_HWACCEL", "auto")
+    rtsp_transport: str = os.environ.get("RTSP_TRANSPORT", "tcp")
+    rtsp_low_latency: bool = os.environ.get("RTSP_LOW_LATENCY", "1") not in {"0", "false", "False"}
+    rtsp_jpeg_quality: int = _env_int("RTSP_JPEG_QUALITY", 90)
+    stream_queue_size: int = _env_int("STREAM_QUEUE_SIZE", 1)
+    ffmpeg_binary: str = os.environ.get("FFMPEG_BINARY", "")
 
     # 认证与授权 (fastapi-users + Casbin; 默认关闭, 开启后强制登录与数据范围)
     auth_enabled: bool = os.environ.get("AUTH_ENABLED", "0") in {"1", "true", "True"}
