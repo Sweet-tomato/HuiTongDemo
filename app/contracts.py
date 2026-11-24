@@ -1,16 +1,16 @@
-"""接口契约（等同于 Java 的 interface）。
+"""接口契约 (等同于 Java 的 interface).
 
-五个可替换的实现点，全部用 typing.Protocol 声明，实现类在各自模块里：
+七个可替换的实现点, 全部用 typing.Protocol 声明, 实现类在各自模块里:
 
-    Detector            边缘检测适配器      -> edge.SimulatedDetector / edge_onnx.HybridDetector(onnx+twin)
-    Reviewer            智能层 VLM 二次研判 -> review.MockVlmReviewer / review.LlmReviewer
-    PushChannel         分级推送通道        -> ops.InAppChannel / ops.WebhookChannel
-    DispositionVerifier 处置回执核销        -> ops.ReDetectVerifier
-    Forecaster          满溢趋势预测        -> forecast.EmaForecaster
-    RoutePlanner        清运路线规划        -> forecast.GreedyRoutePlanner
-    FrameSource         感知层取帧          -> sim.StationSimulator
+ Detector 边缘检测适配器 -> edge.SimulatedDetector / edge_onnx.HybridDetector(onnx+twin+http)
+ Reviewer 智能层 VLM 二次研判 -> review.MockVlmReviewer / review.LlmReviewer / agent.AgentReviewer
+ PushChannel 分级推送通道 -> ops.InAppChannel / ops.AppriseChannel
+ DispositionVerifier 处置回执核销 -> ops.ReDetectVerifier / agent.ChainedVerifier
+ Forecaster 满溢趋势预测 -> forecast.EmaForecaster
+ RoutePlanner 清运路线规划 -> forecast.OrtoolsRoutePlanner
+ FrameSource 感知层取帧 -> sim.StationSimulator / perception.rtsp.StreamWorker
 
-替换真实模型只需实现 Detector.detect()，上层状态机、研判、工单、调度完全不用改。
+替换真实模型只需实现 Detector.detect(), 上层状态机, 研判, 工单, 调度完全不用改.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from typing import Any, Protocol, runtime_checkable
 
 
 # --------------------------------------------------------------------------- #
-# 领域对象（跨层传递的结构体）
+# 领域对象 (跨层传递的结构体)
 # --------------------------------------------------------------------------- #
 @dataclass(slots=True)
 class Station:
@@ -41,31 +41,33 @@ class Station:
     property_owner: str = "物业-王主管"
     rtsp_url: str | None = None
     last_seen: datetime | None = None
+    # 软停用: DELETE /stations/{id} 只置位不删行, 保留工单/帧历史, 可 PATCH 恢复
+    disabled: bool = False
 
 
 @dataclass(slots=True)
 class Detection:
-    """边缘模型输出的单条结构化检测结果。"""
+    """边缘模型输出的单条结构化检测结果."""
 
     class_key: str
     confidence: float
     bbox: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
     model: str = "yolov8n-int8"
     latency_ms: float = 0.0
-    # 跟踪 ID（由 app/tracker.py 复用 Ecoscout TrackEngine 分配）
+    # 跟踪 ID(由 app/tracker.py 的 IoU TrackEngine 分配)
     track_id: int | None = None
-    # 桶体属性（仅 class_key="bin" 时有值）：由 ResNet18 颜色分类补全
+    # 桶体属性 (仅 class_key="bin" 时有值): 由 ResNet18 颜色分类补全
     bin_color: str | None = None
     bin_type: str | None = None
     bin_type_name: str | None = None
-    # 事件关联到的最近桶体（overflow/litter 用，对齐 Ecoscout detection_service 的 related_bin）
+    # 事件关联到的最近桶体 (overflow/litter 用)
     related_bin_type: str | None = None
     related_bin_type_name: str | None = None
 
 
 @dataclass(slots=True)
 class FramePacket:
-    """感知层送入边缘层的一帧画面及其站点上下文。"""
+    """感知层送入边缘层的一帧画面及其站点上下文."""
 
     station_id: str
     ts: datetime
@@ -73,7 +75,9 @@ class FramePacket:
     width: int = 1280
     height: int = 720
     fill_ratio: float | None = None
-    phase: str = "day"
+    # 空值由 ingest_frame 按当前钟点回填 day/night;
+    # 若默认写死 "day", RTSP/上传帧的夜间类事件(如违规投放)永远不会触发
+    phase: str = ""
     source: str = "camera"  # camera | upload | replay
     image_b64: str | None = None
     forced_events: tuple[str, ...] = ()
@@ -82,7 +86,7 @@ class FramePacket:
 
 @dataclass(slots=True)
 class EdgeResult:
-    """边缘层一次推理的完整结果（检测 + 时延 + 帧号）。"""
+    """边缘层一次推理的完整结果 (检测 + 时延 + 帧号)."""
 
     station_id: str
     frame_id: str
@@ -99,7 +103,7 @@ class EdgeResult:
 
 @dataclass(slots=True)
 class RuleDecision:
-    """规则引擎对一帧的判定结果。"""
+    """规则引擎对一帧的判定结果."""
 
     action: str  # none | open | sustain | close
     event_type: str | None = None
@@ -111,7 +115,7 @@ class RuleDecision:
 
 @dataclass(slots=True)
 class RuleContext:
-    """规则引擎需要的站点级上下文。"""
+    """规则引擎需要的站点级上下文."""
 
     station_id: str
     station_name: str
@@ -122,7 +126,7 @@ class RuleContext:
 
 
 # --------------------------------------------------------------------------- #
-# 智能层：VLM 研判
+# 智能层: VLM 研判
 # --------------------------------------------------------------------------- #
 @dataclass(slots=True)
 class ReviewRequest:
@@ -153,9 +157,9 @@ class ReviewVerdict:
     model: str = "vlm-mock-1.0"
     latency_ms: float = 0.0
     merged_into: str | None = None
-    # —— VLM 的三段业务价值（申报表：语义聚合 / 等级评定 / 面向角色的提示语）——
-    incident_category: str = ""  # 语义归类，如「站点满溢外溢」
-    summary: str = ""  # 一句话总结（进工单、日报、大屏）
+    # -- VLM 的三段业务价值 (申报表: 语义聚合 / 等级评定 / 面向角色的提示语) --
+    incident_category: str = ""  # 语义归类, 如"站点满溢外溢"
+    summary: str = ""  # 一句话总结 (进工单, 日报, 大屏)
     notifications: dict[str, str] = field(default_factory=dict)  # role -> 分角色推送文案
 
 
@@ -167,7 +171,7 @@ class Reviewer(Protocol):
 
 
 # --------------------------------------------------------------------------- #
-# 应用层：推送与核销
+# 应用层: 推送与核销
 # --------------------------------------------------------------------------- #
 @dataclass(slots=True)
 class PushMessage:

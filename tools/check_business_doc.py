@@ -1,8 +1,8 @@
-"""校验"正式业务版"接口文档与运行中的服务一致。
+"""校验"正式业务版"接口文档与运行中的服务一致.
 
-- 文档 §2 表里列出的每个路径/方法，必须真实存在
+- 文档 §2 表里列出的每个路径/方法, 必须真实存在
 - docs/openapi.business.json 里不得残留演示路径与演示字段
-- 演示版接口数量 - 过滤后数量 == 6（demo 专属路径数）
+- 演示版接口数量 - 过滤后数量 == 6(demo 专属路径数)
 """
 
 from __future__ import annotations
@@ -30,13 +30,13 @@ DEMO_FIELDS = ("forced_events", "forced_confidence", "simulate_unresolved")
 
 
 def _norm(path: str) -> str:
-    """文档里写的是相对路径（/cases），服务是 /api/v1/cases；去掉 query 再补前缀。"""
+    """文档里写的是相对路径 (/cases), 服务是 /api/v1/cases; 去掉 query 再补前缀."""
     clean = path.split("?")[0].rstrip()
     return clean if clean.startswith("/api/v1") else "/api/v1" + clean
 
 
 def load_live_spec() -> dict:
-    """优先取运行中服务的 openapi；服务不可达时回退到应用对象直接生成（供 CI 离线校验）。"""
+    """优先取运行中服务的 openapi; 服务不可达时回退到应用对象直接生成 (供 CI 离线校验)."""
     try:
         return httpx.get(f"{BASE}/openapi.json", timeout=3).json()
     except Exception:

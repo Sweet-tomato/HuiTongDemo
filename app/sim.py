@@ -1,66 +1,78 @@
-"""感知层与演示剧本：站点模拟器（感知层取帧）+ 一键剧本。
+"""感知层与演示剧本: 站点模拟器 (感知层取帧)+ 一键剧本.
 
-模拟器每 SIM_TICK_SECONDS 为每个在线站点产生一帧：
+模拟器每 SIM_TICK_SECONDS 为每个在线站点产生一帧:
 负荷率随时间上升 -> 超过 0.80 边缘层稳定检出满溢 -> 规则引擎连续 N 帧立案
--> 研判/推送 -> 等你在后台点“处置回传”。真实部署时把 tick() 换成 RTSP 取帧即可。
+-> 研判/推送 -> 等你在后台点“处置回传”. 真实部署时把 tick() 换成 RTSP 取帧即可.
 """
 
 from __future__ import annotations
 
 import threading
+from typing import Any
 
 from .config import settings
 from .contracts import FramePacket
 from .db import Store
 from .pipeline import Pipeline
-from .utils import now
+from .utils import current_phase, now
 
 
 class StationSimulator:
     name = "station-simulator"
 
-    def __init__(self, store: Store, pipeline: Pipeline) -> None:
+    def __init__(self, store: Store, pipeline: Pipeline, scheduler: Any = None) -> None:
         self.store = store
         self.pipeline = pipeline
-        self._scheduler = None
+        # 共享调度器由 AppContext 装配 (升级扫描/历史裁剪已在其上注册);
+        # 传 None 时自建私有调度器, 兼容脱离 context 的单测用法
+        self._scheduler = scheduler
+        self._owns_scheduler = scheduler is None
+        # 用本地标志而非 scheduler.get_job 判重: 共享调度器启动前 job 只在
+        # pending 列表里, get_job 查不到, 重复 add_job 会 ConflictingIdError
+        self._tick_registered = False
         self._lock = threading.RLock()
         self._injections: dict[str, dict[str, object]] = {}
         self._tick_count = 0
         self.last_tick_at: str | None = None
 
     # ------------------------------------------------------------------ #
-    # 生命周期：APScheduler 驱动（tick + 升级扫描）
+    # 生命周期: tick job 挂到共享调度器, 启动/停止由 lifespan 统一控制
     # ------------------------------------------------------------------ #
     def start(self) -> None:
-        if self._scheduler is not None:
-            return
-        from apscheduler.schedulers.background import BackgroundScheduler
+        if self._scheduler is None:
+            from apscheduler.schedulers.background import BackgroundScheduler
 
-        scheduler = BackgroundScheduler(timezone="Asia/Hong_Kong")
-        scheduler.add_job(
+            self._scheduler = BackgroundScheduler(timezone="Asia/Hong_Kong")
+            self._owns_scheduler = True
+        if self._tick_registered:
+            return
+        self._scheduler.add_job(
             self.tick,
             "interval",
             seconds=settings.sim_tick_seconds,
             id="station_tick",
-            max_instances=3,
+            # tick 内部持锁串行, 多实例只会在锁前排队, 1 个足够 (与架构文档一致)
+            max_instances=1,
             coalesce=True,
             misfire_grace_time=10,
         )
-        scheduler.add_job(
-            self.pipeline.sweep_escalations,
-            "interval",
-            seconds=max(settings.sim_tick_seconds * 3, 3),
-            id="escalation_sweep",
-            max_instances=2,
-            coalesce=True,
-            misfire_grace_time=10,
-        )
-        scheduler.start()
-        self._scheduler = scheduler
+        self._tick_registered = True
+        if self._owns_scheduler and not self._scheduler.running:
+            self._scheduler.start()
 
     def stop(self) -> None:
-        if self._scheduler is not None:
-            self._scheduler.shutdown(wait=False)
+        """撤下 tick job; 共享调度器的关停由 lifespan 负责, 这里不越权 shutdown."""
+        if self._scheduler is None:
+            return
+        if self._tick_registered:
+            try:
+                self._scheduler.remove_job("station_tick")
+            except Exception:  # noqa: BLE001 - 未启动时 job 只在 pending 列表, remove_job 落空属预期
+                pass
+            self._tick_registered = False
+        if self._owns_scheduler:
+            if self._scheduler.running:
+                self._scheduler.shutdown(wait=False)
             self._scheduler = None
 
     # ------------------------------------------------------------------ #
@@ -73,12 +85,16 @@ class StationSimulator:
                 self._tick_count += 1
                 self.last_tick_at = now().isoformat(timespec="seconds")
                 for station in self.store.list_stations():
-                    if not station.online:
+                    # 停用站点不再产生模拟帧; offline 的是设备断线 (仍可能是临时状态)
+                    if not station.online or station.disabled:
                         continue
-                    phase = "day" if 6 <= now().hour < 19 else "night"
+                    phase = current_phase()
                     if settings.fill_source == "vision":
-                        # 视觉反推模式下负荷率由检测结果驱动，模拟器只负责产生帧
+                        # 视觉反推模式下负荷率由检测结果驱动, 模拟器只负责产生帧;
+                        # 但 phase 仍要按钟点写回, 否则站点永远是种子值 "day",
+                        # 夜间违规投放类事件永远不会触发
                         fill = station.fill_ratio
+                        self.store.update_station(station.id, phase=phase)
                     else:
                         rate = settings.sim_fill_rate_per_min * settings.sim_tick_seconds / 60.0
                         fill = min(0.99, station.fill_ratio + rate)
@@ -99,12 +115,12 @@ class StationSimulator:
         return results
 
     def reset(self) -> dict[str, object]:
-        """重置演示数据：拿同一把锁，确保不会和后台 tick 交叉（否则会读到大半删除的站点）。"""
+        """重置演示数据: 拿同一把锁, 确保不会和后台 tick 交叉 (否则会读到大半删除的站点)."""
         with self._lock:
             self._injections.clear()
             self.store.reset()
-            self.pipeline.engine.reset()
-            self.pipeline.edge.reset()
+            # reset_runtime 一并清空事件状态机, 边缘运行时与站点桶体缓存
+            self.pipeline.reset_runtime()
             return {"reset": True, "stations": len(self.store.list_stations())}
 
     def _consume_injection(self, station_id: str) -> tuple[tuple[str, ...], float]:
@@ -118,7 +134,7 @@ class StationSimulator:
         self._injections[station_id] = {"keys": keys, "frames": frames, "conf": confidence}
 
     # ------------------------------------------------------------------ #
-    # 一键剧本（答辩演示用）
+    # 一键剧本 (答辩演示用)
     # ------------------------------------------------------------------ #
     def scenario(self, name: str) -> dict[str, object]:
         handler = {
@@ -134,12 +150,12 @@ class StationSimulator:
         return handler()
 
     def _ensure_online(self, station_id: str) -> None:
-        """剧本执行前确保站点在线：把 DB 与边缘运行时都置为在线。"""
+        """剧本执行前确保站点在线: 把 DB 与边缘运行时都置为在线."""
         self.store.update_station(station_id, online=1)
         self.pipeline.edge.set_online(station_id, True)
 
     def _drive(self, station_id: str, event_type: str, max_ticks: int = 8) -> dict[str, object] | None:
-        """持续送帧直到事件立案（或出现误报抑制），避免与后台 tick 抢帧导致漏判。"""
+        """持续送帧直到事件立案 (或出现误报抑制), 避免与后台 tick 抢帧导致漏判."""
         self._ensure_online(station_id)
         for _ in range(max_ticks):
             self.tick()

@@ -1,7 +1,8 @@
-"""FastAPI 入口：装配五层组件、托管 Web 控制台、启动站点模拟器。"""
+"""FastAPI 入口: 装配五层组件, 托管 Web 控制台, 启动站点模拟器."""
 
 from __future__ import annotations
 
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -17,6 +18,8 @@ from .context import build_context
 BASE_DIR = Path(__file__).resolve().parent
 TEMPLATE_DIR = BASE_DIR / "templates"
 
+logger = logging.getLogger(__name__)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -27,9 +30,15 @@ async def lifespan(app: FastAPI):
         ctx.streams.start_all()
     elif settings.sim_enabled:
         ctx.simulator.start()
+    # 后台任务独立于模拟器: RTSP 模式下模拟器不跑, 但升级扫描/历史裁剪必须活着;
+    # SIM_ENABLED=0 + 非 RTSP 是纯手动送帧模式, 保持无任何后台线程 (测试可复现)
+    if settings.frame_source == "rtsp" or settings.sim_enabled:
+        ctx.scheduler.start()
     yield
-    ctx.streams.stop_all()
     ctx.simulator.stop()
+    ctx.streams.stop_all()
+    if ctx.scheduler.running:
+        ctx.scheduler.shutdown(wait=False)
 
 
 def create_app() -> FastAPI:
@@ -52,14 +61,19 @@ def create_app() -> FastAPI:
     app.mount("/uploads", StaticFiles(directory=settings.upload_dir), name="uploads")
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
     app.include_router(router, prefix=settings.api_prefix)
-    # fastapi-users：JWT 登录/登出（用户 CRUD 不暴露，账号由 seed/管理端创建）
+    # fastapi-users: JWT 登录/登出 (用户 CRUD 不暴露, 账号由 seed/管理端创建)
     app.include_router(
         fastapi_users.get_auth_router(auth_backend), prefix="/api/v1/auth/jwt", tags=["认证"]
     )
 
     @app.exception_handler(Exception)
     async def unhandled_error(request: Request, exc: Exception) -> JSONResponse:
-        return JSONResponse(status_code=500, content={"error": type(exc).__name__, "detail": str(exc)})
+        # 异常细节只进服务端日志, 不回客户端 (str(exc) 可能含路径/SQL 等内部信息)
+        logger.exception("未处理异常：%s %s", request.method, request.url.path)
+        return JSONResponse(
+            status_code=500,
+            content={"error": "internal_error", "detail": "服务器内部错误，请查看服务端日志"},
+        )
 
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     def console() -> str:

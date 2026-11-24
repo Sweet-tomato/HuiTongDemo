@@ -1,12 +1,12 @@
-"""视觉反推满溢度：用检测框几何估桶口外露比例，代替模拟器灌的 fill_ratio。
+"""视觉反推满溢度: 用检测框几何估桶口外露比例, 代替模拟器灌的 fill_ratio.
 
-思路（可按现场标定调整）：
+思路 (可按现场标定调整):
 
-1. **有 overflow 且与某个桶框重叠** → 已经溢出：按「外露面积 / 桶框面积」给 0.90~0.99；
-2. **有 litter 落在桶框附近** → 桶满外溢的间接证据：给 0.80，置信度较低；
-3. **只检出桶、没有溢出/落地垃圾** → 不判断（返回 None），保留上一次值或人工校准值。
+1. **有 overflow 且与某个桶框重叠** → 已经溢出: 按"外露面积 / 桶框面积"给 0.90~0.99;
+2. **有 litter 落在桶框附近** → 桶满外溢的间接证据: 给 0.80, 置信度较低;
+3. **只检出桶, 没有溢出/落地垃圾** → 不判断 (返回 None), 保留上一次值或人工校准值.
 
-只做「有证据才更新」，不凭一张干净照片把负荷率压到 0——因为桶内不可见。
+只做"有证据才更新", 不凭一张干净照片把负荷率压到 0 -- 因为桶内不可见.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ def _center(box: tuple[float, float, float, float]) -> tuple[float, float]:
 
 
 def _near(box: tuple[float, float, float, float], target: tuple[float, float, float, float], pad: float = 0.15) -> bool:
-    """中心点是否落在 target 外扩 pad 的范围内。"""
+    """中心点是否落在 target 外扩 pad 的范围内."""
     cx, cy = _center(box)
     w, h = target[2] - target[0], target[3] - target[1]
     return (
@@ -51,7 +51,7 @@ class FillEstimate:
 
 
 class VisionFillEstimator:
-    """基于检测框的满溢度估计（无状态，可单测）。"""
+    """基于检测框的满溢度估计 (无状态, 可单测)."""
 
     name = "vision-bbox"
 
@@ -60,7 +60,7 @@ class VisionFillEstimator:
         overflow = [d for d in detections if d.class_key == "overflow"]
         litter = [d for d in detections if d.class_key == "litter"]
 
-        # 1) 溢出框与桶框重叠：最直接的证据
+        # 1) 溢出框与桶框重叠: 最直接的证据
         best: tuple[float, Detection, Detection] | None = None
         for det in overflow:
             for bin_det in bins:
@@ -72,7 +72,7 @@ class VisionFillEstimator:
                     best = (ratio, det, bin_det)
         if best is not None:
             ratio, det, _bin_det = best
-            # 外露面积占桶框 30% 以上按「完全溢出」处理
+            # 外露面积占桶框 30% 以上按"完全溢出"处理
             value = min(settings.fill_overflow_floor + 0.09 * min(ratio / 0.30, 1.0), 0.99)
             confidence = min(0.55 + 0.4 * float(det.confidence), 0.95)
             return FillEstimate(
@@ -82,7 +82,7 @@ class VisionFillEstimator:
                 evidence={"exposed_ratio": round(ratio, 3), "bins": len(bins)},
             )
 
-        # 2) 只有落地垃圾、但落在桶附近：桶满外溢的间接证据
+        # 2) 只有落地垃圾, 但落在桶附近: 桶满外溢的间接证据
         if bins:
             near_litter = [d for d in litter if any(_near(d.bbox, b.bbox) for b in bins)]
             if near_litter:
@@ -94,7 +94,7 @@ class VisionFillEstimator:
                     evidence={"litter": len(near_litter), "bins": len(bins)},
                 )
 
-        # 3) 有溢出但没桶框：仍可判「已溢出」，置信度略低
+        # 3) 有溢出但没桶框: 仍可判"已溢出", 置信度略低
         if overflow:
             det = max(overflow, key=lambda d: d.confidence)
             return FillEstimate(
@@ -104,5 +104,5 @@ class VisionFillEstimator:
                 evidence={"bins": 0},
             )
 
-        # 4) 画面干净：不覆盖既有负荷率（桶内不可见）
+        # 4) 画面干净: 不覆盖既有负荷率 (桶内不可见)
         return None

@@ -1,12 +1,13 @@
-"""应用层：分级推送 + 处置回执 + 自动核销。
+"""应用层: 分级推送 + 处置回执 + 自动核销.
 
-推送通道用开源库 Apprise：企业微信、钉钉、邮件、短信、Telegram 等上百种通道
-只需在 `APPRISE_URLS` 里配置 URL，无需为每家平台写适配代码。
-未配置外部通道时，站内消息（Web 后台 / 小程序红点）始终可用。
+推送通道用开源库 Apprise: 企业微信, 钉钉, 邮件, 短信, Telegram 等上百种通道
+只需在 `APPRISE_URLS` 里配置 URL, 无需为每家平台写适配代码.
+未配置外部通道时, 站内消息 (Web 后台 / 小程序红点) 始终可用.
 """
 
 from __future__ import annotations
 
+import json
 import time
 from datetime import datetime, timedelta
 from typing import Any
@@ -25,7 +26,7 @@ from .utils import as_dict, now, ts
 
 
 class InAppChannel:
-    """站内消息：Web 后台 + 微信小程序红点（同一份推送表）。"""
+    """站内消息: Web 后台 + 微信小程序红点 (同一份推送表)."""
 
     name = "inapp"
 
@@ -40,7 +41,7 @@ class InAppChannel:
 
 
 class AppriseChannel:
-    """Apprise 多通道网关：用于高危事件双通道推送。"""
+    """Apprise 多通道网关: 用于高危事件双通道推送."""
 
     name = "apprise"
 
@@ -69,7 +70,7 @@ class AppriseChannel:
 
 
 class DispatchService:
-    """分级推送：按事件类型与等级选角色，落推送台账并回写工单。"""
+    """分级推送: 按事件类型与等级选角色, 落推送台账并回写工单."""
 
     def __init__(self, store: Store) -> None:
         self.store = store
@@ -95,7 +96,7 @@ class DispatchService:
         receipts: list[PushReceipt] = []
         for role in roles:
             recipient = recipients.get(role, role)
-            # 面向不同角色的提示语由 VLM 生成（notifications），缺省回落到工单正文
+            # 面向不同角色的提示语由 VLM 生成 (notifications), 缺省回落到工单正文
             body = verdict.notifications.get(role) or verdict.workorder_body
             message = PushMessage(
                 case_id=case["id"],
@@ -136,7 +137,7 @@ class DispatchService:
             assignee=recipients.get(primary_role, primary_role),
             pushed_at=ts(pushed_at),
             escalation_due_at=ts(pushed_at + timedelta(seconds=settings.escalation_seconds)),
-            verdict=__import__("json").dumps(
+            verdict=json.dumps(
                 {
                     "decision": verdict.decision,
                     "level": verdict.level,
@@ -189,10 +190,10 @@ class DispatchService:
 
 
 class ReDetectVerifier:
-    """自动核销：把处置回传照片送进同一边缘检测器复检。
+    """自动核销: 把处置回传照片送进同一边缘检测器复检.
 
-    复检不到目标事件 -> 核销通过；仍检出 -> 回退整改并重新推送。
-    """
+ 复检不到目标事件 -> 核销通过; 仍检出 -> 回退整改并重新推送.
+ """
 
     name = "re-detect-v1"
 

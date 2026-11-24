@@ -1,8 +1,8 @@
-"""调度层：满溢趋势预测（EMA + 最小二乘）+ 清运路线优化（Google OR-Tools CVRPTW）。
+"""调度层: 满溢趋势预测 (EMA + 最小二乘)+ 清运路线优化 (Google OR-Tools CVRPTW).
 
-文档原文：“对各站点满溢状态建立时序序列，采用移动平均/指数平滑方法预测满溢时间窗，
-结合贪心策略生成当日清运顺序与路线建议”。路线部分这里直接用 OR-Tools 求解，
-比手写贪心更接近可落地的调度方案。
+文档原文: “对各站点满溢状态建立时序序列, 采用移动平均/指数平滑方法预测满溢时间窗,
+结合贪心策略生成当日清运顺序与路线建议”. 路线部分这里直接用 OR-Tools 求解,
+比手写贪心更接近可落地的调度方案.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from .utils import haversine_km, now
 
 
 class EmaForecaster:
-    """指数平滑 + 最小二乘斜率，预测到达满溢阈值的时间窗。"""
+    """指数平滑 + 最小二乘斜率, 预测到达满溢阈值的时间窗."""
 
     name = "ema+linear"
 
@@ -76,7 +76,7 @@ class EmaForecaster:
 
 
 def baseline_km(stations: dict[str, Station]) -> float:
-    """定时定点基线：从车库出发，无差别跑遍全部站点。"""
+    """定时定点基线: 从车库出发, 无差别跑遍全部站点."""
     if not stations:
         return 0.0
     cur = (settings.depot_lat, settings.depot_lng)
@@ -88,7 +88,7 @@ def baseline_km(stations: dict[str, Station]) -> float:
 
 
 class OrtoolsRoutePlanner:
-    """OR-Tools CVRPTW：以预测满溢时间作为最迟到达时间窗，最小化总里程。"""
+    """OR-Tools CVRPTW: 以预测满溢时间作为最迟到达时间窗, 最小化总里程."""
 
     name = "ortools-cvrptw"
     SPEED_KMH = 12.0    # 社区电瓶车

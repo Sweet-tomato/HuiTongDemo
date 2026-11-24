@@ -1,6 +1,6 @@
-"""SQLite 存储层：站点、帧、事件、工单、推送、调度计划。
+"""SQLite 存储层: 站点, 帧, 事件, 工单, 推送, 调度计划.
 
-演示用单文件库 + 进程内锁，够用且零依赖；换成 Postgres 只需替换本模块的 Store。
+演示用单文件库 + 进程内锁, 够用且零依赖; 换成 Postgres 只需替换本模块的 Store.
 """
 
 from __future__ import annotations
@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS stations (
     fill_ratio REAL DEFAULT 0.2,
     phase TEXT DEFAULT 'day',
     cleaner TEXT, grid_member TEXT, property_owner TEXT,
-    last_seen TEXT
+    last_seen TEXT,
+    disabled INTEGER DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS fill_samples (
@@ -64,6 +65,8 @@ CREATE TABLE IF NOT EXISTS cases (
     verify TEXT, closed_reason TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_case_status ON cases(status, created_at);
+-- 按站点拉取近期工单(list_cases / _recent_alerts / open_case_for)的高频路径
+CREATE INDEX IF NOT EXISTS idx_case_station ON cases(station_id, created_at);
 
 CREATE TABLE IF NOT EXISTS case_timeline (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -75,9 +78,17 @@ CREATE TABLE IF NOT EXISTS pushes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     case_id TEXT, channel TEXT, role TEXT, recipient TEXT,
     title TEXT, body TEXT, status TEXT, detail TEXT,
-    sent_at TEXT, latency_ms REAL
+    sent_at TEXT, latency_ms REAL, acked_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_push_case ON pushes(case_id, id);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT, actor_id TEXT, actor_name TEXT, role TEXT,
+    action TEXT, target_type TEXT, target_id TEXT,
+    station_id TEXT, detail TEXT, community_id TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_audit_station ON audit_logs(station_id, id);
 
 CREATE TABLE IF NOT EXISTS plans (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -146,6 +157,19 @@ CASE_UPDATABLE: frozenset[str] = frozenset(
     }
 )
 
+# 列表查询用的显式列清单: 刻意排除 photo_before/photo_after.
+# 回传照片以 base64 存库 (单条上限 8M 字符), 如果 SELECT * 会把每行照片都塞进
+# /cases, /tasks, /overview 的响应里, 控制台 2.5s 轮询会持续拖着几 MB 流量.
+# 照片只有工单详情页需要, 由 get_case 的全列查询单独带出.
+CASE_LIST_COLS: tuple[str, ...] = (
+    "id", "station_id", "station_name", "event_type", "level", "status", "title",
+    "suggestion", "workorder_body", "verdict", "duplicate_count", "hit_frames",
+    "avg_confidence", "role", "assignee", "created_at", "pushed_at", "ack_at",
+    "resolved_at", "verified_at", "escalation_due_at", "escalated",
+    "verify", "closed_reason",
+)
+CASE_LIST_SQL: str = "SELECT " + ", ".join(CASE_LIST_COLS) + " FROM cases"
+
 
 class Store:
     def __init__(self, db_path: Path) -> None:
@@ -155,6 +179,10 @@ class Store:
         self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
+        # FULL 会让每条语句的 commit 都等一次 fsync(实测 ~13ms/条, 是全帧管线最大开销).
+        # WAL 下 NORMAL 同样崩溃安全 -- 进程挂掉不丢已提交事务, 仅整机断电可能丢最后
+        # 几秒; 对本演示系统是可接受的代价 (实测每帧省 ~10ms).
+        self._conn.execute("PRAGMA synchronous=NORMAL")
         with self._lock:
             self._conn.executescript(DDL)
             self._migrate()
@@ -174,6 +202,20 @@ class Store:
         with self._lock:
             return self._conn.execute(sql, tuple(params)).fetchall()
 
+    @staticmethod
+    def _scope_sql(column: str, station_ids: list[str] | None) -> tuple[str, list[Any]]:
+        """行级范围的 WHERE 片段: None=不收窄; 空列表=恒假.
+
+        空范围必须返回空集而非全量 -- 越权社区/无绑定角色的 station_ids=[]
+        是合法状态, 不能因此泄出全部数据.
+        """
+        if station_ids is None:
+            return "", []
+        if not station_ids:
+            return " WHERE 1=0", []
+        marks = ",".join("?" for _ in station_ids)
+        return f" WHERE {column} IN ({marks})", list(station_ids)
+
     def reset(self) -> None:
         with self._lock:
             self._conn.executescript(
@@ -185,13 +227,23 @@ class Store:
         self.seed()
 
     def _migrate(self) -> None:
-        """轻量迁移：老库里补 stations.rtsp_url。"""
+        """轻量迁移: 老库里补 stations.rtsp_url / stations.disabled / pushes.acked_at."""
         columns = {row[1] for row in self._conn.execute("PRAGMA table_info(stations)")}
         if "rtsp_url" not in columns:
             self._conn.execute("ALTER TABLE stations ADD COLUMN rtsp_url TEXT")
+        if "disabled" not in columns:
+            self._conn.execute("ALTER TABLE stations ADD COLUMN disabled INTEGER DEFAULT 0")
+        push_cols = {row[1] for row in self._conn.execute("PRAGMA table_info(pushes)")}
+        if "acked_at" not in push_cols:
+            self._conn.execute("ALTER TABLE pushes ADD COLUMN acked_at TEXT")
         fill_cols = {row[1] for row in self._conn.execute("PRAGMA table_info(fill_samples)")}
         if "source" not in fill_cols:
             self._conn.execute("ALTER TABLE fill_samples ADD COLUMN source TEXT DEFAULT 'sim'")
+        audit_cols = {row[1] for row in self._conn.execute("PRAGMA table_info(audit_logs)")}
+        if "community_id" not in audit_cols:
+            self._conn.execute("ALTER TABLE audit_logs ADD COLUMN community_id TEXT")
+            # 存量审计归属默认社区 (迁移前的库只存在单社区数据)
+            self._conn.execute("UPDATE audit_logs SET community_id='C-001' WHERE community_id IS NULL")
 
     def seed(self) -> None:
         if self._query("SELECT COUNT(*) c FROM stations")[0]["c"]:
@@ -237,6 +289,8 @@ class Store:
             cleaner=row["cleaner"], grid_member=row["grid_member"], property_owner=row["property_owner"],
             rtsp_url=row["rtsp_url"] if "rtsp_url" in row.keys() else None,
             last_seen=datetime.fromisoformat(row["last_seen"]) if row["last_seen"] else None,
+            # 老库没有 disabled 列时按未停用处理 (_migrate 会补列, 这里再防一手)
+            disabled=bool(row["disabled"]) if "disabled" in row.keys() else False,
         )
 
     def add_station(
@@ -280,10 +334,12 @@ class Store:
         cols = ", ".join(f"{k}=?" for k in fields)
         self._exec(f"UPDATE stations SET {cols} WHERE id=?", (*fields.values(), station_id))
 
-    def touch_station(self, station_id: str, fill_ratio: float | None = None) -> None:
+    def touch_station(self, station_id: str, fill_ratio: float | None = None, phase: str | None = None) -> None:
         fields: dict[str, Any] = {"last_seen": ts(now())}
         if fill_ratio is not None:
             fields["fill_ratio"] = max(0.0, min(1.0, fill_ratio))
+        if phase is not None:
+            fields["phase"] = phase
         self.update_station(station_id, **fields)
 
     # ------------------------------------------------------------------ #
@@ -324,8 +380,19 @@ class Store:
         )
         return [(datetime.fromisoformat(r["ts"]), float(r["fill_ratio"])) for r in reversed(rows)]
 
-    def recent_frames(self, limit: int = 30) -> list[dict[str, Any]]:
-        rows = self._query("SELECT * FROM edge_frames ORDER BY id DESC LIMIT ?", (limit,))
+    def recent_frames(self, limit: int = 30, station_ids: list[str] | None = None) -> list[dict[str, Any]]:
+        # station_ids 为 None 表示不收窄 (内部总览用); 传空列表直接返回空,
+        # 与 list_cases 的行级隔离口径一致.
+        if station_ids is not None:
+            if not station_ids:
+                return []
+            marks = ",".join("?" for _ in station_ids)
+            rows = self._query(
+                f"SELECT * FROM edge_frames WHERE station_id IN ({marks}) ORDER BY id DESC LIMIT ?",
+                (*station_ids, limit),
+            )
+        else:
+            rows = self._query("SELECT * FROM edge_frames ORDER BY id DESC LIMIT ?", (limit,))
         return [
             {
                 "station_id": r["station_id"], "frame_id": r["frame_id"], "ts": r["ts"],
@@ -336,12 +403,15 @@ class Store:
             for r in rows
         ]
 
-    def frames_today(self) -> int:
+    def frames_today(self, station_ids: list[str] | None = None) -> int:
+        """今日帧数; station_ids 收窄与 stats() 同口径, 否则 metrics 会泄漏跨社区帧量."""
+        scope, params = self._scope_sql("station_id", station_ids)
         prefix = now().strftime("%Y-%m-%d")
-        return int(self._query("SELECT COUNT(*) c FROM edge_frames WHERE ts LIKE ?", (prefix + "%",))[0]["c"])
+        cond = scope + " AND ts LIKE ?" if scope else " WHERE ts LIKE ?"
+        return int(self._query(f"SELECT COUNT(*) c FROM edge_frames{cond}", (*params, prefix + "%"))[0]["c"])
 
     # ------------------------------------------------------------------ #
-    # 事件（规则引擎）与工单
+    # 事件 (规则引擎) 与工单
     # ------------------------------------------------------------------ #
     def create_case(self, **fields: Any) -> dict[str, Any]:
         allowed = (
@@ -404,14 +474,14 @@ class Store:
             params.append(role)
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
         rows = self._query(
-            f"SELECT * FROM cases{where} ORDER BY created_at DESC, rowid DESC LIMIT ?",
+            f"{CASE_LIST_SQL}{where} ORDER BY created_at DESC, rowid DESC LIMIT ?",
             (*params, limit),
         )
         return [self._case_row(r) for r in rows]
 
     def open_case_for(self, station_id: str, event_type: str) -> dict[str, Any] | None:
         rows = self._query(
-            "SELECT * FROM cases WHERE station_id=? AND event_type=? AND status IN (%s)"
+            f"{CASE_LIST_SQL} WHERE station_id=? AND event_type=? AND status IN (%s)"
             " ORDER BY created_at DESC LIMIT 1"
             % ",".join("?" for _ in taxonomy.OPEN_CASE_STATUSES),
             (station_id, event_type, *taxonomy.OPEN_CASE_STATUSES),
@@ -427,13 +497,41 @@ class Store:
         return int(row["c"])
 
     def pending_escalation(self) -> list[dict[str, Any]]:
+        # 'rejected'(回退整改) 也必须在扫描集里: 复检不通过时已重置 escalation_due_at,
+        # 若漏掉它, 整改超时的工单会永远停在 rejected, 升级链断裂.
         rows = self._query(
-            "SELECT * FROM cases WHERE status IN ('pushed','acked','escalated')"
+            f"{CASE_LIST_SQL} WHERE status IN ('pushed','acked','escalated','rejected')"
             " AND escalation_due_at IS NOT NULL AND escalation_due_at<=? AND escalated<2"
-            " ORDER BY created_at LIMIT 20",
+            " ORDER BY escalation_due_at LIMIT 20",  # 最逾期的先升, 积压时新到期工单不被老工单饿着
             (ts(now()),),
         )
         return [self._case_row(r) for r in rows]
+
+    def open_case_top_per_station(self) -> dict[str, dict[str, Any]]:
+        """每站最新一条未闭环工单 + 该站未闭环总数 (一次查询, 不随总量截断).
+
+ stations_payload 曾用"全库 limit 再按站点分组": 未闭环工单超过上限时,
+ 老站点的工单会被挤出窗口, open_cases 显示为 0. 窗口函数按站点分区取 top-1,
+ 语义等价于逐站查询但只扫一张表一次.
+ 返回 {station_id: 工单行 (含 open_cases 计数)}; 无未闭环工单的站点不在表里.
+ """
+        cols = ", ".join(CASE_LIST_COLS)
+        statuses = ",".join("?" for _ in taxonomy.OPEN_CASE_STATUSES)
+        rows = self._query(
+            f"""
+            SELECT {cols}, open_cases FROM (
+                SELECT {cols},
+                       COUNT(*) OVER (PARTITION BY station_id) AS open_cases,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY station_id
+                           ORDER BY created_at DESC, rowid DESC
+                       ) AS rn
+                FROM cases WHERE status IN ({statuses})
+            ) WHERE rn = 1
+            """,
+            taxonomy.OPEN_CASE_STATUSES,
+        )
+        return {item["station_id"]: item for item in (self._case_row(r) for r in rows)}
 
     @staticmethod
     def _case_row(row: sqlite3.Row) -> dict[str, Any]:
@@ -481,6 +579,42 @@ class Store:
             (case_id, channel, role, recipient, title, body, status, detail, ts(now()), latency_ms),
         )
 
+    def push_latencies(self, limit: int = 500, station_ids: list[str] | None = None) -> list[float]:
+        """只取推送时延一列, 给 /metrics 算 p95 -- 避免整行 (含推送正文) 往返."""
+        if station_ids is None:
+            rows = self._query(
+                "SELECT latency_ms FROM pushes WHERE status='sent' ORDER BY id DESC LIMIT ?",
+                (limit,),
+            )
+        elif not station_ids:
+            return []
+        else:
+            marks = ",".join("?" for _ in station_ids)
+            rows = self._query(
+                "SELECT p.latency_ms FROM pushes p JOIN cases c ON c.id = p.case_id"
+                f" WHERE p.status='sent' AND c.station_id IN ({marks}) ORDER BY p.id DESC LIMIT ?",
+                (*station_ids, limit),
+            )
+        return [float(r["latency_ms"] or 0.0) for r in rows]
+
+    def prune_history(self, keep_hours: float = 24.0) -> dict[str, int]:
+        """时序表保留窗口: edge_frames / fill_samples / audit_logs 按 TTL 删除.
+
+ 预测窗口只用最近几十个采样, 审计也只需近期记录; 删除 keep_hours 之前的数据
+ 不影响调度层与近期审计查询. 由 APScheduler 定时调用 (见 context.py).
+"""
+        cutoff = ts(now() - timedelta(hours=keep_hours))
+        with self._lock:
+            frames = self._conn.execute("DELETE FROM edge_frames WHERE ts<?", (cutoff,)).rowcount
+            samples = self._conn.execute("DELETE FROM fill_samples WHERE ts<?", (cutoff,)).rowcount
+            audits = self._conn.execute("DELETE FROM audit_logs WHERE ts<?", (cutoff,)).rowcount
+            self._conn.commit()
+        return {
+            "edge_frames": int(frames),
+            "fill_samples": int(samples),
+            "audit_logs": int(audits),
+        }
+
     def list_pushes(
         self,
         limit: int = 40,
@@ -507,6 +641,56 @@ class Store:
             out.append(item)
         return out
 
+    def get_push(self, push_id: int) -> dict[str, Any] | None:
+        rows = self._query("SELECT * FROM pushes WHERE id=?", (push_id,))
+        return dict(rows[0]) if rows else None
+
+    def ack_push(self, push_id: int, status: str, detail: str) -> None:
+        """外部通道回执: 回写送达状态 + 回执时间 + 通道返回的细节."""
+        self._exec(
+            "UPDATE pushes SET status=?, detail=?, acked_at=? WHERE id=?",
+            (status, detail, ts(now()), push_id),
+        )
+
+    def add_audit(
+        self, actor_id: str, actor_name: str, role: str, action: str,
+        target_type: str, target_id: str, station_id: str | None = None, detail: str = "",
+        community_id: str = "C-001",
+    ) -> None:
+        """操作审计: 谁, 何时, 对什么对象, 做了什么. 只记 mutating 接口, 不记查询."""
+        self._exec(
+            "INSERT INTO audit_logs(ts, actor_id, actor_name, role, action, target_type, target_id, station_id, detail, community_id)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (ts(now()), actor_id, actor_name, role, action, target_type, target_id, station_id, detail, community_id),
+        )
+
+    def list_audit(
+        self, limit: int = 100, station_ids: list[str] | None = None, community_id: str = "C-001"
+    ) -> list[dict[str, Any]]:
+        """审计查询按社区 + 站点范围双重收窄:
+        community_id 保证本社区的账号管理审计 (station_id 为空) 不漏给其他社区;
+        station_id 非空的条目还必须在调用者可见站点内 -- 与 cases/pushes 同口径."""
+        if station_ids is not None:
+            if not station_ids:
+                rows = self._query(
+                    "SELECT * FROM audit_logs WHERE community_id=? AND station_id IS NULL"
+                    " ORDER BY id DESC LIMIT ?",
+                    (community_id, limit),
+                )
+            else:
+                marks = ",".join("?" for _ in station_ids)
+                rows = self._query(
+                    f"SELECT * FROM audit_logs WHERE community_id=? AND (station_id IS NULL OR station_id IN ({marks}))"
+                    " ORDER BY id DESC LIMIT ?",
+                    (community_id, *station_ids, limit),
+                )
+        else:
+            rows = self._query(
+                "SELECT * FROM audit_logs WHERE community_id=? ORDER BY id DESC LIMIT ?",
+                (community_id, limit),
+            )
+        return [dict(r) for r in rows]
+
     def add_plan(self, payload: dict[str, Any]) -> None:
         self._exec(
             "INSERT INTO plans(created_at, payload) VALUES (?,?)",
@@ -523,11 +707,15 @@ class Store:
     # ------------------------------------------------------------------ #
     # 统计
     # ------------------------------------------------------------------ #
-    def report_summary(self) -> dict[str, Any]:
-        """台账报表（对齐 Ecoscout record_service 的统计口径：24h 分布 + 按类统计）。"""
+    def report_summary(self, station_ids: list[str] | None = None) -> dict[str, Any]:
+        """台账报表 (24h 分布 + 按类统计). station_ids 为 None 时全量, 传列表按行级范围收窄."""
+        scope, params = self._scope_sql("station_id", station_ids)
         today = now().strftime("%Y-%m-%d")
         hourly = [0] * 24
-        for row in self._query("SELECT created_at FROM cases WHERE created_at LIKE ?", (today + "%",)):
+        today_cond = (scope + " AND created_at LIKE ?") if scope else " WHERE created_at LIKE ?"
+        for row in self._query(
+            f"SELECT created_at FROM cases{today_cond}", (*params, today + "%")
+        ):
             try:
                 hourly[datetime.fromisoformat(row["created_at"]).hour] += 1
             except ValueError:
@@ -540,19 +728,20 @@ class Store:
                 "avg_confidence": round(float(r["conf"] or 0.0), 3),
             }
             for r in self._query(
-                "SELECT event_type, COUNT(*) c, AVG(avg_confidence) conf FROM cases"
-                " GROUP BY event_type ORDER BY c DESC"
+                f"SELECT event_type, COUNT(*) c, AVG(avg_confidence) conf FROM cases{scope}"
+                " GROUP BY event_type ORDER BY c DESC",
+                params,
             )
         ]
         status_counts = {
-            r["status"]: int(r["c"]) for r in self._query("SELECT status, COUNT(*) c FROM cases GROUP BY status")
+            r["status"]: int(r["c"])
+            for r in self._query(f"SELECT status, COUNT(*) c FROM cases{scope} GROUP BY status", params)
         }
         level_counts = {
-            r["level"]: int(r["c"]) for r in self._query("SELECT level, COUNT(*) c FROM cases GROUP BY level")
+            r["level"]: int(r["c"])
+            for r in self._query(f"SELECT level, COUNT(*) c FROM cases{scope} GROUP BY level", params)
         }
-        push_row = self._query(
-            "SELECT COUNT(*) c, AVG(latency_ms) avg_ms FROM pushes WHERE status='sent'"
-        )[0]
+        push_row = self._push_stats_query(station_ids, max_latency=False)
         return {
             "date": today,
             "hourly_cases": hourly,
@@ -567,26 +756,44 @@ class Store:
             "suppressed": status_counts.get("suppressed", 0),
         }
 
-    def stats(self) -> dict[str, Any]:
-        total_cases = int(self._query("SELECT COUNT(*) c FROM cases")[0]["c"])
+    def _push_stats_query(self, station_ids: list[str] | None, max_latency: bool) -> sqlite3.Row:
+        """推送聚合行 (总数/平均时延[/最大时延]); 收窄时经 cases 关联站点范围."""
+        extra_col = ", MAX(p.latency_ms) max_ms" if max_latency else ""
+        sql = f"SELECT COUNT(*) c, AVG(p.latency_ms) avg_ms{extra_col} FROM pushes p"
+        params: list[Any] = []
+        if station_ids is not None:
+            sql += " JOIN cases c ON c.id = p.case_id WHERE p.status='sent'"
+            if station_ids:
+                marks = ",".join("?" for _ in station_ids)
+                sql += f" AND c.station_id IN ({marks})"
+                params = list(station_ids)
+            else:
+                sql += " AND 1=0"
+        else:
+            sql += " WHERE p.status='sent'"
+        return self._query(sql, params)[0]
+
+    def stats(self, station_ids: list[str] | None = None) -> dict[str, Any]:
+        scope, params = self._scope_sql("station_id", station_ids)
+        total_cases = int(self._query(f"SELECT COUNT(*) c FROM cases{scope}", params)[0]["c"])
         by_status = {
             r["status"]: int(r["c"])
-            for r in self._query("SELECT status, COUNT(*) c FROM cases GROUP BY status")
+            for r in self._query(f"SELECT status, COUNT(*) c FROM cases{scope} GROUP BY status", params)
         }
         by_type = [
             dict(r) for r in self._query(
-                "SELECT event_type, COUNT(*) c FROM cases GROUP BY event_type ORDER BY c DESC"
+                f"SELECT event_type, COUNT(*) c FROM cases{scope} GROUP BY event_type ORDER BY c DESC",
+                params,
             )
         ]
         by_level = {
             r["level"]: int(r["c"])
-            for r in self._query("SELECT level, COUNT(*) c FROM cases GROUP BY level")
+            for r in self._query(f"SELECT level, COUNT(*) c FROM cases{scope} GROUP BY level", params)
         }
-        push_row = self._query(
-            "SELECT COUNT(*) c, AVG(latency_ms) avg_ms, MAX(latency_ms) max_ms FROM pushes WHERE status='sent'"
-        )[0]
+        push_row = self._push_stats_query(station_ids, max_latency=True)
         suppressed = by_status.get("suppressed", 0)
         verified = by_status.get("verified", 0)
+        st_scope, st_params = self._scope_sql("id", station_ids)
         return {
             "cases_total": total_cases,
             "cases_by_status": by_status,
@@ -598,9 +805,16 @@ class Store:
             "push_avg_ms": round(float(push_row["avg_ms"] or 0.0), 1),
             "push_max_ms": round(float(push_row["max_ms"] or 0.0), 1),
             "suppression_rate": round(suppressed / total_cases, 3) if total_cases else 0.0,
-            "frames_total": int(self._query("SELECT COUNT(*) c FROM edge_frames")[0]["c"]),
-            "stations_total": int(self._query("SELECT COUNT(*) c FROM stations")[0]["c"]),
-            "stations_online": int(self._query("SELECT COUNT(*) c FROM stations WHERE online=1")[0]["c"]),
+            "frames_total": int(
+                self._query(f"SELECT COUNT(*) c FROM edge_frames{scope}", params)[0]["c"]
+            ),
+            "stations_total": int(self._query(f"SELECT COUNT(*) c FROM stations{st_scope}", st_params)[0]["c"]),
+            "stations_online": int(
+                self._query(
+                    f"SELECT COUNT(*) c FROM stations{st_scope}{' AND' if st_scope else ' WHERE'} online=1",
+                    st_params,
+                )[0]["c"]
+            ),
         }
 
 

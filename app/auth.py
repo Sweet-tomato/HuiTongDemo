@@ -1,16 +1,17 @@
-"""认证与授权：fastapi-users（JWT 登录/用户管理）+ Casbin（角色-资源-动作策略）。
+"""认证与授权: fastapi-users(JWT 登录/用户管理)+ Casbin(角色-资源-动作策略).
 
-分工：
-- **fastapi-users** 管"你是谁"：用户表、密码哈希（argon2）、JWT 签发与校验、`/auth/jwt/login`。
-- **Casbin** 管"你能调哪个接口"：`app/security/model.conf` + `policy.csv`，按 角色 × 社区 × 资源 × 动作 判定。
-- **user_stations** 管"你能看哪些数据行"：SQL 里强制 `station_id IN (...)`，不靠前端传参。
+分工:
+- **fastapi-users** 管"你是谁": 用户表, 密码哈希 (argon2), JWT 签发与校验, `/auth/jwt/login`.
+- **Casbin** 管"你能调哪个接口": `app/security/model.conf` + `policy.csv`, 按 角色 × 社区 × 资源 × 动作 判定.
+- **user_stations** 管"你能看哪些数据行": SQL 里强制 `station_id IN (...)`, 不靠前端传参.
 
-`AUTH_ENABLED=0`（默认）时进入开发态：所有请求按 admin 放行，方便本地演示；
-`AUTH_ENABLED=1` 时打开真实隔离，未登录 401、越权 403、跨站/跨社区数据查不到。
+`AUTH_ENABLED=0`(默认) 时进入开发态: 所有请求按 admin 放行, 方便本地演示;
+`AUTH_ENABLED=1` 时打开真实隔离, 未登录 401, 越权 403, 跨站/跨社区数据查不到.
 """
 
 from __future__ import annotations
 
+import logging
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,19 +22,24 @@ from fastapi_users import BaseUserManager, FastAPIUsers, UUIDIDMixin, schemas
 from fastapi_users.authentication import AuthenticationBackend, BearerTransport, JWTStrategy
 from fastapi_users.db import SQLAlchemyBaseUserTableUUID, SQLAlchemyUserDatabase
 from fastapi_users.password import PasswordHelper
-from sqlalchemy import ForeignKey, String, select
+from sqlalchemy import ForeignKey, String, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from . import taxonomy
 from .config import settings
 
 SECURITY_DIR = Path(__file__).resolve().parent / "security"
 MODEL_PATH = SECURITY_DIR / "model.conf"
 POLICY_PATH = SECURITY_DIR / "policy.csv"
 
+# 站点资源目前只归属一个默认社区 (stations 表没有 community 字段),
+# 非本社区的账号一律看不到站点数据, 保证跨社区隔离
+DEFAULT_COMMUNITY = "C-001"
+
 
 # --------------------------------------------------------------------------- #
-# 数据模型（独立 sqlite 文件 + aiosqlite，避免与业务库的原始 sqlite3 连接抢写锁）
+# 数据模型 (独立 sqlite 文件 + aiosqlite, 避免与业务库的原始 sqlite3 连接抢写锁)
 # --------------------------------------------------------------------------- #
 class Base(DeclarativeBase):
     pass
@@ -175,19 +181,25 @@ def _dev_actor(request: Request | None = None) -> Actor:
 
 
 async def _stations_of(user: User, request: Request) -> list[str]:
-    """管理员 = 本社区全部站点；其他人 = user_stations 绑定的站点（且必须在社区内）。"""
+    """行级数据范围:
+
+ - admin / property 是社区级角色, 可见本社区全部站点 (物业要统筹整个社区);
+ - cleaner / grid 按 user_stations 绑定收窄;
+ - 站点只归属默认社区, 其他社区账号一律看不到 (跨社区隔离).
+ """
     ctx = getattr(request.app.state, "ctx", None)
     community_stations: list[str] = [s.id for s in ctx.store.list_stations()] if ctx is not None else []
-    if user.role == "admin":
+    if user.community_id != DEFAULT_COMMUNITY:
+        return []
+    if user.role in ("admin", "property"):
         return community_stations
     session_factory = _ensure_engine()
     async with session_factory() as session:
         rows = await session.execute(
             select(UserStation.station_id).where(UserStation.user_id == user.id)
         )
-    bound = [row[0] for row in rows]
-    allowed = set(bound if user.community_id == "C-001" else [])
-    return [sid for sid in community_stations if sid in allowed]
+    bound = {row[0] for row in rows}
+    return [sid for sid in community_stations if sid in bound]
 
 
 async def _actor_of(user: User, request: Request) -> Actor:
@@ -201,11 +213,11 @@ async def _actor_of(user: User, request: Request) -> Actor:
 
 
 def require_permission(obj: str, act: str):
-    """路由依赖：未登录 401 / 越权 403，并返回带数据范围的操作者。
+    """路由依赖: 未登录 401 / 越权 403, 并返回带数据范围的操作者.
 
-    鉴权交给 fastapi-users 的 `current_user` 依赖（JWT 解析、过期、禁用用户都由它处理），
-    这里只做 Casbin 过滤与数据范围装载。
-    """
+ 鉴权交给 fastapi-users 的 `current_user` 依赖 (JWT 解析, 过期, 禁用用户都由它处理),
+ 这里只做 Casbin 过滤与数据范围装载.
+ """
 
     async def dependency(request: Request, user: User | None = Depends(current_user_optional)) -> Actor:
         if not settings.auth_enabled:
@@ -287,3 +299,123 @@ async def init_auth() -> None:
     await create_tables()
     get_enforcer()
     await seed_users()
+    if settings.auth_enabled and settings.jwt_secret == "huitong-dev-secret-change-me-in-prod":
+        # 默认密钥意味着任何人都能伪造 JWT, 认证形同虚设; 启动时大声提醒
+        logging.getLogger(__name__).warning(
+            "AUTH_ENABLED=1 但 JWT_SECRET 仍是开发默认值, 请通过环境变量更换后再上线"
+        )
+
+
+# --------------------------------------------------------------------------- #
+# 账号管理 (/users 接口): 查询与写入一律按操作者社区收窄,
+# admin 也看不到/改不到其他社区的账号 (与业务数据的跨社区隔离同口径).
+# --------------------------------------------------------------------------- #
+def user_public(user: User, station_ids: list[str]) -> dict[str, Any]:
+    """对外用户对象: 只放安全字段, hashed_password 等内部列永远不出这个函数."""
+    return {
+        "id": str(user.id),
+        "email": user.email,
+        "role": user.role,
+        "role_name": taxonomy.ROLES.get(user.role, {}).get("name", user.role),
+        "community_id": user.community_id,
+        "display_name": user.display_name,
+        "is_active": user.is_active,
+        "is_superuser": user.is_superuser,
+        "station_ids": station_ids,
+    }
+
+
+async def _user_station_ids(session: AsyncSession, user_id: uuid.UUID) -> list[str]:
+    rows = await session.execute(
+        select(UserStation.station_id).where(UserStation.user_id == user_id).order_by(UserStation.station_id)
+    )
+    return [row[0] for row in rows]
+
+
+async def list_community_users(community_id: str) -> list[dict[str, Any]]:
+    session_factory = _ensure_engine()
+    async with session_factory() as session:
+        users = (
+            await session.execute(
+                select(User).where(User.community_id == community_id).order_by(User.email)
+            )
+        ).scalars().all()
+        bindings: dict[uuid.UUID, list[str]] = {u.id: [] for u in users}
+        if users:
+            rows = await session.execute(
+                select(UserStation.user_id, UserStation.station_id).where(
+                    UserStation.user_id.in_([u.id for u in users])
+                )
+            )
+            for uid, sid in rows:
+                bindings[uid].append(sid)
+    return [user_public(u, sorted(bindings[u.id])) for u in users]
+
+
+async def create_community_user(
+    *, email: str, password: str, role: str, display_name: str,
+    community_id: str, station_ids: list[str],
+) -> dict[str, Any]:
+    """创建账号; 邮箱重复抛 ValueError(路由层映射 409).
+
+ community_id 由路由层强制传操作者的社区 -- 接口层不接受跨社区开户请求体字段.
+ """
+    session_factory = _ensure_engine()
+    async with session_factory() as session:
+        exists = await session.execute(select(User.id).where(User.email == email))
+        if exists.first() is not None:
+            raise ValueError("该邮箱已被注册")
+        user = User(
+            email=email,
+            hashed_password=_password_helper.hash(password),
+            is_active=True,
+            is_verified=True,
+            is_superuser=False,
+            role=role,
+            community_id=community_id,
+            display_name=display_name,
+        )
+        session.add(user)
+        await session.flush()
+        for sid in station_ids:
+            session.add(UserStation(user_id=user.id, station_id=sid))
+        await session.commit()
+        return user_public(user, sorted(station_ids))
+
+
+async def update_community_user(
+    user_id: str,
+    community_id: str,
+    *,
+    role: str | None = None,
+    display_name: str | None = None,
+    station_ids: list[str] | None = None,
+    is_active: bool | None = None,
+    password: str | None = None,
+) -> dict[str, Any] | None:
+    """更新账号; 用户不存在或属于其他社区返回 None(路由层按 404, 不泄露存在性)."""
+    try:
+        uid = uuid.UUID(user_id)
+    except ValueError:
+        return None
+    session_factory = _ensure_engine()
+    async with session_factory() as session:
+        user = await session.get(User, uid)
+        if user is None or user.community_id != community_id:
+            return None
+        if role is not None:
+            user.role = role
+        if display_name is not None:
+            user.display_name = display_name
+        if is_active is not None:
+            user.is_active = is_active
+        if password:
+            user.hashed_password = _password_helper.hash(password)
+        if station_ids is not None:
+            # 绑定是整组替换而非增量合并: PATCH 语义里给什么就是什么,
+            # 避免"加一个绑定还得先查旧绑定"的竞态
+            await session.execute(delete(UserStation).where(UserStation.user_id == uid))
+            for sid in station_ids:
+                session.add(UserStation(user_id=uid, station_id=sid))
+        await session.commit()
+        return user_public(user, await _user_station_ids(session, uid))

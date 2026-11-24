@@ -1,7 +1,7 @@
-"""HTTP 模式：把边缘检测委托给独立运行的 Ecoscout 服务（进程/版本解耦）。
+"""HTTP 模式: 把边缘检测委托给独立运行的 Ecoscout 服务 (进程/版本解耦).
 
-调用 Ecoscout 现成接口 `POST /api/detect/base64`，只用其返回的结构化检测结果，
-不共享数据库、不 import 其代码；超时或不可用时按配置降级到数字孪生。
+调用 Ecoscout 现成接口 `POST /api/detect/base64`, 只用其返回的结构化检测结果,
+不共享数据库, 不 import 其代码; 超时或不可用时按配置降级到数字孪生.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from typing import Any
 from .config import settings
 from .contracts import Detection, FramePacket
 
-# Ecoscout 的 class_id -> 本系统事件键（见 Ecoscout app/constants.py::ALL_CLASSES）
+# Ecoscout 的 class_id -> 本系统事件键 (见 Ecoscout app/constants.py::ALL_CLASSES)
 ECOSCOUT_CLASS_MAP: dict[int, str | None] = {
     0: "bin",       # 垃圾桶
     1: "overflow",  # 垃圾溢出
@@ -86,7 +86,7 @@ class EcoscoutHttpDetector:
 
     # ------------------------------------------------------------------ #
     def try_detect(self, frame: FramePacket) -> list[Detection] | None:
-        """返回 None 表示调用失败（调用方据此降级），返回 [] 表示成功但没有目标。"""
+        """返回 None 表示调用失败 (调用方据此降级), 返回 [] 表示成功但没有目标."""
         if not frame.image_b64:
             return []
         started = time.perf_counter()
@@ -114,7 +114,7 @@ class EcoscoutHttpDetector:
 
     @staticmethod
     def _image_size(image_b64: str | None) -> tuple[int, int]:
-        """Ecoscout 返回像素坐标，这里解码出尺寸用于归一化（失败则按 1280x720 兜底）。"""
+        """Ecoscout 返回像素坐标, 这里解码出尺寸用于归一化 (失败则按 1280x720 兜底)."""
         if image_b64:
             try:
                 import base64

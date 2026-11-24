@@ -14,12 +14,12 @@ casbin>=1.30                     # 角色 × 社区 × 资源 × 动作
 sqlalchemy>=2.0                  # auth.py 直接使用（users / user_stations）
 aiosqlite>=0.20                  # 认证库异步 SQLite 驱动
 
-# ---- 边缘检测：复用 Ecoscout 的 YOLOv8 ONNX 权重与解码代码 ----
+# ---- 边缘检测：本仓库自包含 YOLOv8 ONNX 推理 (app/yolo_backend.py) ----
 onnxruntime>=1.18
 opencv-python-headless>=4.9      # cv2：解码、拉流、JPEG 编码
 numpy>=1.24                      # edge_onnx / fill_estimate / 测试直接使用
 
-# ---- 桶体颜色分类：复用 Ecoscout 的 ResNet18 权重（A 方案）----
+# ---- 桶体颜色分类：本地 ResNet18 权重 (app/bin_color.py) ----
 # CPU 机器建议：pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
 torch>=2.4
 torchvision>=0.19

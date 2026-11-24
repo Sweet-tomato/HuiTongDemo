@@ -1,7 +1,7 @@
-"""智能层 A：事件规则引擎（去抖 + 状态机 + 冷却）。
+"""智能层 A: 事件规则引擎 (去抖 + 状态机 + 冷却).
 
-文档原文：“构建事件状态机（如‘连续 N 帧满溢→触发满溢事件→30 分钟未处置→升级’）”。
-本模块只负责“这一帧该不该开/续/关一个事件”，研判与推送交给上层。
+文档原文: “构建事件状态机 (如‘连续 N 帧满溢→触发满溢事件→30 分钟未处置→升级’)”.
+本模块只负责“这一帧该不该开/续/关一个事件”, 研判与推送交给上层.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ class _Track:
 
 
 class EventRuleEngine:
-    """按（站点, 事件类型）维护状态机。线程安全，供模拟器与 API 共用。"""
+    """按 (站点, 事件类型) 维护状态机. 线程安全, 供模拟器与 API 共用."""
 
     def __init__(self, cooldown: CooldownPolicy | None = None) -> None:
         self._tracks: dict[tuple[str, str], _Track] = {}
@@ -74,7 +74,7 @@ class EventRuleEngine:
             track.last_seen = ctx.ts
 
             if track.state != "active":
-                # 冷却期内同类事件需要更多连续帧才重新立案，避免抖动刷单
+                # 冷却期内同类事件需要更多连续帧才重新立案, 避免抖动刷单
                 last_closed = self._closed_at.get((ctx.station_id, key))
                 need = confirm_frames
                 if last_closed and ctx.ts - last_closed < cooldown:
@@ -156,7 +156,7 @@ class EventRuleEngine:
             self._closed_at.clear()
 
     def resolve(self, station_id: str, event_type: str) -> None:
-        """工单核销后由应用层回调：关闭该事件的状态机并进入冷却，避免立刻重复立案。"""
+        """工单核销后由应用层回调: 关闭该事件的状态机并进入冷却, 避免立刻重复立案."""
         with self._lock:
             key = (station_id, event_type)
             track = self._tracks.get(key)
@@ -170,7 +170,7 @@ class EventRuleEngine:
             self._closed_at[key] = datetime.now()
 
     def reset_track(self, station_id: str, event_type: str) -> None:
-        """演示剧本重跑时清掉该事件的冷却，让剧本可重复执行。"""
+        """演示剧本重跑时清掉该事件的冷却, 让剧本可重复执行."""
         with self._lock:
             self._tracks.pop((station_id, event_type), None)
             self._closed_at.pop((station_id, event_type), None)

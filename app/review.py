@@ -1,8 +1,8 @@
-"""智能层 B：VLM 二次研判（语义聚合 / 误报抑制 / 等级评定 / 处置建议）。
+"""智能层 B: VLM 二次研判 (语义聚合 / 误报抑制 / 等级评定 / 处置建议).
 
-默认用规则化的 MockVlmReviewer（答辩现场无网也能跑，结果可复现）；
-配置 LLM_BASE_URL + LLM_API_KEY + LLM_MODEL 后自动切换到真实大模型，
-调用失败会回落到 Mock，保证链路不中断。
+默认用规则化的 MockVlmReviewer(答辩现场无网也能跑, 结果可复现);
+配置 LLM_BASE_URL + LLM_API_KEY + LLM_MODEL 后自动切换到真实大模型,
+调用失败会回落到 Mock, 保证链路不中断.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ SYSTEM_PROMPT = (
 
 
 class MockVlmReviewer:
-    """规则化研判：把文档里“误报抑制、等级评定、工单文案”落成可测的启发式。"""
+    """规则化研判: 把文档里“误报抑制, 等级评定, 工单文案”落成可测的启发式."""
 
     name = "vlm-mock-1.0"
 
@@ -39,7 +39,7 @@ class MockVlmReviewer:
         decision = "confirm"
         reasons: list[str] = []
 
-        # 0) 桶体颜色证据（来自 ResNet18 颜色分类，见 app/bin_color.py）
+        # 0) 桶体颜色证据 (来自 ResNet18 颜色分类, 见 app/bin_color.py)
         bins = [b for b in (request.extra.get("bins") or []) if b.get("bin_type_name")]
         bin_text = ""
         if bins:
@@ -47,7 +47,7 @@ class MockVlmReviewer:
             bin_text = "、".join(unique_types)
             reasons.append(f"桶体识别为 {bin_text}")
 
-        # 1) 高危类的低置信度：路灯反光、蒸汽、烟头雾气都可能骗过单帧检测
+        # 1) 高危类的低置信度: 路灯反光, 蒸汽, 烟头雾气都可能骗过单帧检测
         if request.event_type in ("fire", "smoke"):
             if request.avg_confidence < 0.62:
                 decision = "suppress"
@@ -66,7 +66,7 @@ class MockVlmReviewer:
             else:
                 level = "P0"
                 reasons.append("连续多帧确认明火/烟雾，按高危事件优先推送")
-        # 2) 满溢类：视觉满溢与站点负荷互相印证
+        # 2) 满溢类: 视觉满溢与站点负荷互相印证
         elif request.event_type == "overflow":
             if request.avg_confidence < settings.suppress_min_confidence:
                 decision = "suppress"
@@ -83,7 +83,7 @@ class MockVlmReviewer:
                     reasons.append("满溢持续超过 10 分钟/短时重复告警，提级为紧急")
                 else:
                     reasons.append("满溢与负荷率一致，判定为有效告警")
-        # 3) 混投/违规投放：行为类事件依赖时序，重复出现才提级；有桶体颜色则形成证据链
+        # 3) 混投/违规投放: 行为类事件依赖时序, 重复出现才提级; 有桶体颜色则形成证据链
         else:
             level = "P2"
             if request.event_type == "mixed_waste" and bin_text:
@@ -95,7 +95,7 @@ class MockVlmReviewer:
             else:
                 reasons.append("行为类事件，按中等优先级派单现场引导")
 
-        # 4) 语义聚合：同一站点短时多次告警 —— 同类已由服务层合并，这里做"跨类型"聚合
+        # 4) 语义聚合: 同一站点短时多次告警 -- 同类已由服务层合并, 这里做"跨类型"聚合
         recent_alerts = request.extra.get("recent_alerts") or []
         merge_target = self._pick_merge_target(recent_alerts, request.event_type)
         if merge_target:
@@ -142,7 +142,7 @@ class MockVlmReviewer:
         )
 
     # ------------------------------------------------------------------ #
-    # VLM 的三段业务价值：语义归类 / 总结 / 面向角色的提示语
+    # VLM 的三段业务价值: 语义归类 / 总结 / 面向角色的提示语
     # ------------------------------------------------------------------ #
     @staticmethod
     def _category(event_type: str) -> str:
@@ -157,12 +157,12 @@ class MockVlmReviewer:
 
     @staticmethod
     def _pick_merge_target(recent_alerts: list[dict], event_type: str) -> dict | None:
-        """跨类型语义聚合的约束（避免"把严重事件并进轻微事件"）：
+        """跨类型语义聚合的约束 (避免"把严重事件并进轻微事件"):
 
-        - 同站点、300s 内、仍未闭环；
-        - 同一事件族（满溢外溢 / 烟火隐患 / 投放违规），不跨族合并；
-        - 新事件等级不高于目标（litter P2 可并入 overflow P1；overflow 不会并入 litter）。
-        """
+ - 同站点, 300s 内, 仍未闭环;
+ - 同一事件族 (满溢外溢 / 烟火隐患 / 投放违规), 不跨族合并;
+ - 新事件等级不高于目标 (litter P2 可并入 overflow P1; overflow 不会并入 litter).
+ """
         families = {
             "overflow": "spill", "litter": "spill",
             "fire": "hazard", "smoke": "hazard",
@@ -179,7 +179,8 @@ class MockVlmReviewer:
             and families.get(alert.get("event_type", "")) == family
             and rank.get(alert.get("level", "P2"), 2) <= new_rank
         ]
-        return candidates[-1] if candidates else None
+        # recent_alerts 按创建时间倒序, [0] 是最近一条候选; [-1] 会并入最旧工单
+        return candidates[0] if candidates else None
 
     def _summary(
         self,
@@ -205,7 +206,7 @@ class MockVlmReviewer:
         return "；".join(parts) + "。"
 
     def _notifications(self, request: ReviewRequest, category: str, bin_text: str) -> dict[str, str]:
-        """面向保洁员 / 物业 / 网格员三类的差异化提示语（申报表原文要求）。"""
+        """面向保洁员 / 物业 / 网格员三类的差异化提示语 (申报表原文要求)."""
         spec = taxonomy.spec(request.event_type)
         where = f"{request.station_name}（{request.station_id}）"
         bin_hint = f"，重点检查{bin_text}" if bin_text else ""
@@ -227,7 +228,7 @@ class MockVlmReviewer:
 
 
 class LlmReviewer:
-    """真实 VLM 研判：用 openai 官方 SDK 调 OpenAI 兼容接口（DeepSeek/Qwen/vLLM 均可）。"""
+    """真实 VLM 研判: 用 openai 官方 SDK 调 OpenAI 兼容接口 (DeepSeek/Qwen/vLLM 均可)."""
 
     name = "vlm-llm"
 
@@ -247,7 +248,8 @@ class LlmReviewer:
         try:
             resp = self.client.chat.completions.create(
                 model=settings.llm_model,
-                temperature=0.1,
+                temperature=settings.llm_temperature,
+                max_tokens=settings.llm_max_tokens,
                 messages=[
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": json.dumps(self._brief(request), ensure_ascii=False)},
@@ -261,10 +263,19 @@ class LlmReviewer:
                 for role, text in (data.get("notifications") or {}).items()
                 if role in ("cleaner", "property", "grid", "admin") and text
             }
+            # 白名单钳制: LLM 可能返回 "high"/"P3" 等非法值,
+            # 下游 taxonomy.LEVELS[level] 索引会 KeyError 直接 500
+            decision = str(data.get("decision") or "confirm").lower()
+            if decision not in ("confirm", "suppress", "merge"):
+                decision = "confirm"
+            level = str(data.get("level") or spec.level).upper()
+            if level not in taxonomy.LEVELS:
+                level = spec.level
+            risk = float(data.get("false_positive_risk", 0.2))
             return ReviewVerdict(
-                decision=str(data.get("decision", "confirm")),
-                level=str(data.get("level", spec.level)),
-                false_positive_risk=float(data.get("false_positive_risk", 0.2)),
+                decision=decision,
+                level=level,
+                false_positive_risk=round(min(max(risk, 0.0), 1.0), 4),
                 suggestion=str(data.get("suggestion", spec.suggestion)),
                 workorder_title=str(data.get("workorder_title", f"{request.station_name}·{spec.name}")),
                 workorder_body=str(data.get("workorder_body", "")),

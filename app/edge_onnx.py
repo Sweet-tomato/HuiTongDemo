@@ -1,26 +1,28 @@
-"""真实边缘检测：直接复用 Ecoscout 工程的 YOLOv8 ONNX 权重与解码代码。
+"""真实边缘检测: YOLOv8 ONNX 权重 + 本仓库自包含解码后端.
 
-- 权重：`Ecoscout/app/models/*.onnx`（Ultralytics 导出，元数据带 `names`）
-- 解码：import Ecoscout 的 `app/services/inference.py:OnnxYoloBackend`
-  （letterbox 预处理、YOLOv8 输出解码、按类 NMS），不重复实现
-- 后端：onnxruntime（CPU）+ opencv-python
+- 权重: `model/*.onnx`(Ultralytics 导出, 元数据带 `names`)
+- 解码: `app/yolo_backend.py:YoloOnnxBackend`
+ (letterbox 预处理, YOLOv8 输出解码, 按类 NMS)
+- 后端: onnxruntime(CPU)+ opencv-python
 
-导入或加载失败时 `loaded=False`，主链路自动只走数字孪生检测器，不会阻断启动。
+导入或加载失败时 `loaded=False`, 主链路自动只走数字孪生检测器, 不会阻断启动.
 """
 
 from __future__ import annotations
 
 import base64
-import importlib.util
+import logging
 import re
-import sys
 from pathlib import Path
 from typing import Any
 
 from .config import settings
 from .contracts import Detection, FramePacket
+from .yolo_backend import YoloOnnxBackend
 
-# Ultralytics 类别名 -> 本系统事件键（bin 表示桶体，只做颜色/类型标注，不单独告警）
+logger = logging.getLogger(__name__)
+
+# Ultralytics 类别名 -> 本系统事件键 (bin 表示桶体, 只做颜色/类型标注, 不单独告警)
 _NAME_TO_KEY: dict[str, str | None] = {
     "fire": "fire",
     "flame": "fire",
@@ -40,28 +42,13 @@ _NAME_TO_KEY: dict[str, str | None] = {
 
 
 def _normalize(name: str) -> str:
-    return re.sub(r"[^a-z]", "", name.lower())
-
-
-def _load_ecoscout_backend() -> Any:
-    """按文件路径导入 Ecoscout 的 OnnxYoloBackend，避免引入其包级依赖。"""
-    path = Path(settings.ecoscout_root) / "app" / "services" / "inference.py"
-    if not path.exists():
-        return None
-    try:
-        spec = importlib.util.spec_from_file_location("ecoscout_inference", path)
-        if not spec or not spec.loader:
-            return None
-        module = importlib.util.module_from_spec(spec)
-        sys.modules["ecoscout_inference"] = module
-        spec.loader.exec_module(module)
-        return module.OnnxYoloBackend
-    except Exception:  # noqa: BLE001 - 复用外部工程，导入失败不应影响主链路
-        return None
+    # 部分导出工具会把 BOM 以字面 "\ufeff" 文本写进 ONNX names,
+    # 先剥掉再归一化, 否则 "fire" 类映射不上导致火警漏检
+    return re.sub(r"[^a-z]", "", name.replace("\\ufeff", "").lower())
 
 
 class OnnxDetector:
-    """多模型集成：垃圾分类模型 + 烟火模型 + 火焰专用模型，桶体再补颜色分类。"""
+    """多模型集成: 垃圾检测模型 + 烟火模型, 桶体再补颜色分类."""
 
     name = "onnx-yolov8"
 
@@ -72,19 +59,16 @@ class OnnxDetector:
         self.bin_color = bin_color
         self.models: list[dict[str, Any]] = []
         self.errors: list[str] = []
-        backend_cls = _load_ecoscout_backend()
-        if backend_cls is None:
-            self.errors.append(f"未找到 Ecoscout 推理代码：{settings.ecoscout_root}")
-            return
-        self.backend_name = "ecoscout.OnnxYoloBackend"
+        self.backend_name = "app.yolo_backend.YoloOnnxBackend"
         for filename in settings.model_files:
             path = self.model_dir / filename
             if not path.exists():
                 self.errors.append(f"{filename}: 文件不存在")
                 continue
             try:
-                backend = backend_cls(path)
-                names = self._read_names(path)
+                backend = YoloOnnxBackend(path)
+                # names 已由 backend 从推理 session 的元数据读出, 不再二次建 session
+                names = backend.names
                 class_map = {
                     cid: _NAME_TO_KEY.get(_normalize(name)) for cid, name in names.items()
                 }
@@ -96,19 +80,8 @@ class OnnxDetector:
                     {"file": filename, "backend": backend, "classes": class_map, "names": names}
                 )
             except Exception as exc:  # noqa: BLE001
+                logger.warning("加载检测模型 %s 失败: %s", path, exc, exc_info=True)
                 self.errors.append(f"{filename}: {type(exc).__name__}: {exc}")
-
-    @staticmethod
-    def _read_names(path: Path) -> dict[int, str]:
-        """Ultralytics 把 names 写在 ONNX 元数据里，形如 {0: 'fire', 1: 'smoke'}。"""
-        import ast
-
-        import onnxruntime as ort
-
-        meta = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"]).get_modelmeta()
-        raw = meta.custom_metadata_map.get("names", "{}")
-        data = ast.literal_eval(raw) if raw.strip().startswith("{") else {}
-        return {int(k): str(v) for k, v in data.items()}
 
     @property
     def loaded(self) -> bool:
@@ -133,10 +106,42 @@ class OnnxDetector:
         if image is None:
             return []
         height, width = image.shape[:2]
+
+        # 输入尺寸相同的模型共享一份 letterbox blob (多模型默认都是 640),
+        # 每帧只做一次预处理而不是每模型一次. 预处理串行做在并行推理之前,
+        # 避免 worker 线程里重复 letterbox;
+        # 动态输入模型按实图长边定边长, 同帧内解析结果一致所以仍能共享
+        blobs: dict[int, tuple[Any, float, float, float]] = {}
+        orig_hw = image.shape[:2]
+        for model in self.models:
+            backend = model["backend"]
+            size = backend.input_size_for(image)
+            if size not in blobs:
+                blobs[size] = backend.preprocess(image)
+
+        def run_model(model: dict[str, Any]) -> list[Any]:
+            backend = model["backend"]
+            blob, scale, pad_x, pad_y = blobs[backend.input_size_for(image)]
+            try:
+                return backend.infer_blob(blob, self.conf, self.iou, scale, pad_x, pad_y, orig_hw)
+            except Exception as exc:  # noqa: BLE001 - 单模型推理异常不丢整帧
+                logger.warning("模型 %s 推理异常: %s", model["file"], exc, exc_info=True)
+                return []
+
+        if len(self.models) > 1:
+            # 各 session.run 相互独立且线程安全, 并行可省 ~1.4x 推理墙钟;
+            # 每次临时建池的线程开销相对推理可忽略
+            from concurrent.futures import ThreadPoolExecutor
+
+            with ThreadPoolExecutor(max_workers=len(self.models)) as pool:
+                per_model = list(pool.map(run_model, self.models))
+        else:
+            per_model = [run_model(model) for model in self.models]
+
         found: list[Detection] = []
         bins: list[Detection] = []
-        for model in self.models:
-            for pred in model["backend"].predict(image, self.conf, self.iou):
+        for model, predictions in zip(self.models, per_model):
+            for pred in predictions:
                 key = model["classes"].get(int(pred.class_id))
                 if key is None:
                     continue
@@ -157,13 +162,14 @@ class OnnxDetector:
                 else:
                     found.append(detection)
 
-        # 桶体颜色分类：蓝色可回收 / 绿色厨余 / 红色有害 / 灰色其他
-        for detection in bins:
-            info = (
-                self.bin_color.classify_crop(image, detection.bbox)
-                if self.bin_color and getattr(self.bin_color, "loaded", False)
-                else None
-            )
+        # 桶体颜色分类: 蓝色可回收 / 绿色厨余 / 红色有害 / 灰色其他.
+        # 全部裁剪一次前向, 比每桶单独 forward 快 ~5-6 倍
+        infos = (
+            self.bin_color.classify_crops(image, [d.bbox for d in bins])
+            if self.bin_color and getattr(self.bin_color, "loaded", False)
+            else [None] * len(bins)
+        )
+        for detection, info in zip(bins, infos):
             if info:
                 detection.bin_color = info["label"]
                 detection.bin_type = info["bin_type"]
@@ -179,12 +185,17 @@ class OnnxDetector:
         import numpy as np
 
         payload = image_b64.split(",", 1)[-1]
-        buf = np.frombuffer(base64.b64decode(payload), dtype=np.uint8)
+        try:
+            buf = np.frombuffer(base64.b64decode(payload), dtype=np.uint8)
+        except ValueError:
+            # 畸形 base64 (binascii.Error 是 ValueError 子类) 按"无图"处理,
+            # 否则外部乱码输入会让 /detections 直接 500
+            return None
         return cv2.imdecode(buf, cv2.IMREAD_COLOR)
 
     @staticmethod
     def _merge(detections: list[Detection]) -> list[Detection]:
-        """事件类去重（同类取最高置信度），桶体保留全部（前 6 个，供颜色/类型展示）。"""
+        """事件类去重 (同类取最高置信度), 桶体保留全部 (前 6 个, 供颜色/类型展示)."""
         best: dict[str, Detection] = {}
         bins: list[Detection] = []
         for det in detections:
@@ -200,13 +211,13 @@ class OnnxDetector:
 
 
 class HybridDetector:
-    """主链路检测器，按 DETECTOR_MODE 选择真实检测路径：
+    """主链路检测器, 按 DETECTOR_MODE 选择真实检测路径:
 
-    - local：本进程 ONNX（复用 Ecoscout 权重）
-    - http：POST Ecoscout /api/detect/base64（进程解耦；超时/失败降级到数字孪生）
-    - twin：纯数字孪生（无模型环境）
-    模拟器帧与剧本注入统一走数字孪生，避免 CPU 推理拖垮 2s 节拍。
-    """
+ - local: 本进程 ONNX(仓库内 model/ 权重, 自包含解码)
+ - http: POST Ecoscout /api/detect/base64(进程解耦; 超时/失败降级到数字孪生)
+ - twin: 纯数字孪生 (无模型环境)
+ 模拟器帧与剧本注入统一走数字孪生, 避免 CPU 推理拖垮 2s 节拍.
+ """
 
     def __init__(self, twin: Any, onnx: OnnxDetector | None, http: Any = None, mode: str = "local") -> None:
         self.twin = twin
@@ -225,7 +236,7 @@ class HybridDetector:
             if detections is not None:
                 frame.meta["engine"] = "http"
                 return detections
-            # 超时 / 连接失败 / HTTP 错误：本帧降级，主链路继续
+            # 超时 / 连接失败 / HTTP 错误: 本帧降级, 主链路继续
             frame.meta["engine"] = "twin(http-degraded)"
             frame.meta["degraded_reason"] = self.http.last_error
             return self.twin.detect(frame)

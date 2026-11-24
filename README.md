@@ -51,7 +51,8 @@ HuiTongDemo/
 │  ├─ schemas.py      # API 请求/响应模型（Pydantic v2）
 │  ├─ db.py           # SQLite 存储（7 张表）+ 种子站点
 │  ├─ edge.py         # SimulatedDetector（数字孪生）+ EdgeNode（帧率/离线缓存）
-│  ├─ edge_onnx.py    # OnnxDetector（复用 Ecoscout 权重与解码）+ HybridDetector
+│  ├─ edge_onnx.py    # OnnxDetector（YOLOv8 权重 + 自包含解码）+ HybridDetector
+│  ├─ yolo_backend.py # 自包含 ONNX 后端（letterbox/解码/NMS）
 │  ├─ rules.py        # 事件规则引擎：连续 N 帧、冷却、状态机
 │  ├─ review.py       # MockVlmReviewer（规则化）/ LlmReviewer（openai SDK）
 │  ├─ ops.py          # 分级推送 + 复检核销
@@ -67,7 +68,7 @@ HuiTongDemo/
 │  ├─ static/echarts.min.js     # Apache ECharts 5.6.0（本地内置，离线可用）
 │  └─ templates/console.html    # 单页控制台（7 个 Tab，2.5s 轮询）
 ├─ samples/           # 两张真实样张（station-sample-1/2.jpg）
-├─ tests/             # conftest.py + test_flow.py（20 用例）
+├─ tests/             # conftest.py + test_flow/test_fill/test_ops_api/test_admin_api/test_auth（81 用例）
 ├─ tools/             # acceptance.py（HTTP 全量验收）、screenshot.py（Playwright 截图）
 ├─ shots/             # 控制台截图（01-overview … 09-plan，共 9 张）
 ├─ docs/              # 申报表原文、接口说明、架构说明
@@ -110,17 +111,18 @@ Windows 一键：双击 `start.bat`（内部调 `start.ps1`：检查依赖 → �
 - **业务**：`torch`+`torchvision`（桶体颜色，可关）/ `ortools` / `apscheduler` / `apprise` / `openai`
 - **测试**：`pytest` / `Pillow`；截图工具另需 `playwright`（可选，注释在文件末尾）
 
-真实 ONNX 推理要求 demo 目录与 Ecoscout 工程**同级**：
+真实 ONNX 推理只需把权重放进 `model/`（已 gitignore，属本机资产）：
 
 ```text
-智能体/
-├─ Ecoscout/                 # 权重与解码代码来源
-│  ├─ app/services/inference.py   # OnnxYoloBackend（被本 demo 动态导入）
-│  └─ app/models/{garbege,fire_smoke,only_fire}.onnx
-└─ HuiTongDemo/              # 本 demo
+HuiTongDemo/
+├─ model/
+│  ├─ Garbage/best.onnx       # 垃圾检测 (Garbage/GarbageBin/Overflow; best_int8 为量化备选)
+│  ├─ fire_smoke_p2.onnx      # 烟火检测 (tools/export_onnx.py 从 .pt 导出)
+│  └─ bin_color_resnet18.pt   # 桶体颜色分类 (torch, 可关)
+└─ samples/                   # 示例画面 (jpg/png, 控制台可直接跑)
 ```
 
-默认路径就是 `../Ecoscout` 与 `../Ecoscout/app/models`（见 `ECOSCOUT_ROOT` / `MODEL_DIR`）。权重缺失时不会阻断启动，`GET /api/v1/detector` 的 `errors` 会说明原因，主链路自动只走数字孪生。
+解码与桶色推理均为本仓库自包含实现（`app/yolo_backend.py` / `app/bin_color.py`），不再要求 Ecoscout 同级目录。权重缺失时不会阻断启动，`GET /api/v1/detector` 的 `errors` 会说明原因，主链路自动只走数字孪生。Docker 运行时挂载：`-v ./model:/app/model:ro`。
 
 ### 2.4 验证
 
@@ -157,8 +159,8 @@ python -m pytest tests -q
 | **FastAPI** + uvicorn + Pydantic v2 + python-multipart | REST 路由、请求校验、OpenAPI、静态资源与控制台托管 | 手写 `http.server` 路由表、手写参数解析与校验、手写 Swagger | `app/main.py`、`app/api.py`、`app/schemas.py`、`requirements.txt` |
 | **SQLite**（stdlib `sqlite3`，WAL 模式） | 站点 / 帧 / 工单 / 时间线 / 推送 / 满溢时序 / 计划 共 7 张表 | 自研文件存储或进程内字典（重启即丢） | `app/db.py` |
 | **onnxruntime**（CPU）+ **opencv-python-headless** | YOLOv8 ONNX 推理；base64 图像解码（`cv2.imdecode`） | 手写推理后端、手写解码 | `app/edge_onnx.py: OnnxDetector.detect/_decode` |
-| **Ecoscout 推理代码复用**（`app/services/inference.py: OnnxYoloBackend`） | letterbox 预处理、YOLOv8 输出解码、按类 NMS | 原本要自己实现的预处理 / DFL 解码 / NMS | `app/edge_onnx.py: _load_ecoscout_backend()`（按文件路径 `importlib` 导入，不引入 Ecoscout 的包级依赖）、`_read_names()`（读 ONNX 元数据 `names`）、`_NAME_TO_KEY` 类别映射、`_merge()` 多模型去重 |
-| **Ecoscout 桶体颜色模型复用**（`bin_color_resnet18.pt` + `bin_color_service.py`） | 桶体裁剪后跑 ResNet18，补 `bin_color` / `bin_type`（蓝可回收 / 绿厨余 / 红有害 / 灰其他），作为混投研判证据 | 手写颜色阈值判定（受光照影响大） | `app/bin_color.py: BinColorService`、`app/edge_onnx.py` 桶体分支、`app/review.py` 证据链 |
+| **本仓库 YOLOv8 解码**（`app/yolo_backend.py: YoloOnnxBackend`） | letterbox 预处理、YOLOv8 输出解码、按类 NMS | 原本要复用外部工程的推理代码 | `app/edge_onnx.py: OnnxDetector`、`YoloOnnxBackend.names`（读 ONNX 元数据 `names`）、`_NAME_TO_KEY` 类别映射、`_merge()` 多模型去重 |
+| **桶体颜色分类**（`bin_color_resnet18.pt` + `app/bin_color.py` 自包含推理） | 桶体裁剪后跑 ResNet18，补 `bin_color` / `bin_type`（蓝可回收 / 绿厨余 / 红有害 / 灰其他），作为混投研判证据 | 手写颜色阈值判定（受光照影响大） | `app/bin_color.py: BinColorService/_ResNet18Classifier`、`app/edge_onnx.py` 桶体分支、`app/review.py` 证据链 |
 | **Ecoscout HTTP 服务**（`POST /api/detect/base64`） | 检测下沉到独立进程：进程/版本解耦、多机部署，超时或不可用自动降级数字孪生 | 进程内 import 的强耦合（模型升级要重启 demo） | `app/edge_http.py: EcoscoutHttpDetector`、`app/edge_onnx.py: HybridDetector(mode="http")` |
 | **Google OR-Tools**（`ortools.constraint_solver`） | CVRPTW 清运路线：以预测满溢时间为最迟到达时间窗，最小化总里程 | 手写"最近邻贪心 + 排序"（旧实现） | `app/forecast.py: OrtoolsRoutePlanner.plan()` |
 | **APScheduler**（`BackgroundScheduler`） | ① 站点模拟 tick（`SIM_TICK_SECONDS`）② 超时升级扫描（`max(3s, 3×tick)`） | 手写 `threading.Timer` 循环 / 自建调度器 | `app/sim.py: StationSimulator.start()` |
@@ -173,7 +175,7 @@ python -m pytest tests -q
 
 | 缺什么 | 系统行为 | 看哪里 |
 | --- | --- | --- |
-| 缺 ONNX 权重或 Ecoscout 工程 | `OnnxDetector.loaded=False`，`HybridDetector` 全走数字孪生；`/detector` 返回 `errors` | `app/edge_onnx.py` |
+| 缺 ONNX 权重 | `OnnxDetector.loaded=False`，`HybridDetector` 全走数字孪生；`/detector` 返回 `errors` | `app/edge_onnx.py` |
 | 未配置 `APPRISE_URLS` | 只有站内通道 `inapp`；高危事件也不会有第二通道 | `app/ops.py: channels_for()` |
 | 未配置 `LLM_*`（三者任一为空） | 走 `MockVlmReviewer`，结果可复现；配齐后自动切 `LlmReviewer`，调用异常再回退 Mock | `app/review.py: build_reviewer()` |
 | 未装 OR-Tools | `/dispatch/plan` 在 `import ortools` 处失败 → 全局 500（不会静默给错方案） | `app/forecast.py` |
@@ -184,7 +186,7 @@ python -m pytest tests -q
 ### 3.2 与 Ecoscout 的两种联动模式
 
 ```powershell
-# 模式 1（默认）：本进程直接跑 ONNX，复用 Ecoscout 权重 + 解码代码 + 颜色模型
+# 模式 1（默认）：本进程直接跑 ONNX，权重在 ./model，解码与颜色分类自包含
 $env:DETECTOR_MODE="local"
 
 # 模式 2：检测下沉到独立 Ecoscout 服务（先把它跑起来）
@@ -199,8 +201,8 @@ $env:ECOSCOUT_API_TIMEOUT="2.5"
 
 | | `local` | `http` |
 | --- | --- | --- |
-| 依赖 | 只读 Ecoscout 的权重与 `inference.py` | Ecoscout 服务在线（8010） |
-| 延迟 | 进程内 ~0.8–1s/帧（三模型 CPU） | 多一跳 HTTP（本机 ~10ms + 对端推理） |
+| 依赖 | 只读 `./model` 下的权重 | Ecoscout 服务在线（8010） |
+| 延迟 | 进程内 ~0.8–1s/帧（默认 2 模型并行 CPU 推理） | 多一跳 HTTP（本机 ~10ms + 对端推理） |
 | 解耦 | 模型升级需重启 demo | Ecoscout 可独立升级/重启，demo 无感 |
 | 副作用 | 无 | 默认 `ECOSCOUT_PERSIST=0`：调 Ecoscout 时带 `persist=false&with_image=false`，**只推理不落库**；不会产生第二份台账 |
 | 失败行为 | 缺权重 → 数字孪生 | 超时/拒连 → 该帧 `twin(http-degraded)`，`/detector.http.errors` 计数 |
@@ -210,22 +212,22 @@ $env:ECOSCOUT_API_TIMEOUT="2.5"
 两种模式下，桶体颜色都会输出（`local` 用本进程 ResNet18，`http` 直接用 Ecoscout 返回的 `bin_color/bin_type_name`），并在研判与工单文案里作为「混投证据链」出现。
 
 
-### 3.3 复用 Ecoscout 业务逻辑
+### 3.3 智能层实现（全部自包含）
 
-除推理代码外，Ecoscout 里这些业务逻辑也已接进来（实现方式与推理一致：按文件路径导入，不改其仓库、撞不到包名）：
+早期版本按文件路径动态导入 Ecoscout 源码，现已全部收编为本仓库实现，不再要求 Ecoscout 目录：
 
-| 复用内容 | 来源 | 接到哪里 | 开关 |
+| 能力 | 实现 | 接到哪里 | 开关 |
 | --- | --- | --- | --- |
-| **研判智能体**：`JudgmentProvider.review()`（LangChain 结构化输出 + `_rule_review` 兜底） | `app/agent/llm_provider.py` | `app/ecoscout_agent.py: EcoscoutAgentReviewer`（实现本项目 `Reviewer`） | `REVIEWER=auto\|ecoscout\|mock`、`AGENT_PROVIDER=stub\|openai\|local` |
-| **VLM 图文核销**：`JudgmentProvider.verify_disposal()` | 同上 | `EcoscoutVlmVerifier` + `ChainedVerifier`（复检检测 + VLM 双通过才核销） | `VLM_VERIFY=1` |
-| **分级冷却表**：垃圾 15min / 烟火 90s | `app/alert_cooldown.py` | `app/cooldown.py: CooldownPolicy`（规则引擎按事件类型取冷却） | `COOLDOWN_MODE=ecoscout`、`COOLDOWN_SCALE` |
-| **IoU 跟踪**：`TrackEngine` 分配 `track_id` | `app/upgrade/tracker.py` | `app/tracker.py: IoUTracker`（挂在 `EdgeNode`，检测结果带 `track_id`） | `TRACKER_ENABLED` |
-| **检测后处理规则**：火焰优先、溢出/落地垃圾关联最近桶体 | `app/services/detection_service.py` 的思路 | `Pipeline._enrich_detections`（同帧有火时抑制垃圾类；事件挂 `related_bin_type`） | 内置 |
-| **统计口径**：24 小时分布 + 按类统计 | `app/services/record_service.py` | `Store.report_summary()` / `GET /reports/summary` | 内置 |
+| **研判智能体**：`provider.review()`（规则兜底 + OpenAI 结构化输出） | `app/agent_provider.py: get_judgment_provider()`（stub 规则 / openai 真 LLM） | `app/agent.py: AgentReviewer`（实现本项目 `Reviewer`） | `REVIEWER=auto\|agent\|mock`、`AGENT_PROVIDER=stub\|openai\|local` |
+| **VLM 图文核销**：`provider.verify_disposal()`（VLM 看图判处置） | 同上（`llm_vlm_model` 看图模型） | `AgentVlmVerifier` + `ChainedVerifier`（复检检测 + VLM 双通过才核销） | `VLM_VERIFY=1` |
+| **分级冷却表**：垃圾 15min / 烟火 90s | `app/cooldown.py` 内置 `_GRADED_TABLE` | `CooldownPolicy`（规则引擎按事件类型取冷却） | `COOLDOWN_MODE=graded\|builtin`、`COOLDOWN_SCALE` |
+| **IoU 跟踪**：`TrackEngine` 分配 `track_id` | `app/tracker.py` 内置贪心 IoU 匹配（同类降序匹配 + 寿命过期） | `IoUTracker`（挂在 `EdgeNode`，检测结果带 `track_id`） | `TRACKER_ENABLED` |
+| **检测后处理规则**：火焰优先、溢出/落地垃圾关联最近桶体 | 借鉴 Ecoscout `detection_service.py` 的思路 | `Pipeline._enrich_detections`（同帧有火时抑制垃圾类；事件挂 `related_bin_type`） | 内置 |
+| **统计口径**：24 小时分布 + 按类统计 | 借鉴 Ecoscout `record_service.py` | `Store.report_summary()` / `GET /reports/summary` | 内置 |
 
 `GET /reviewer` 会同时返回 `reviewer` / `verifier` / `tracker` / `cooldown` 四段自述，答辩时可据此说明"现在到底用的是真模型还是规则兜底"。
 
-未接入的部分也说明白：`app/agent/agent_service.py` 的 LangGraph 编排与两张表（`AgentReviewRecord`/`DisposalTask`）与我们的工单状态机重复，只借鉴节点划分；`app/upgrade/alarm.py`、`app/agent/scheduler.py` 分别被我们的规则引擎、OR-Tools 取代。
+Ecoscout 现在只剩一种联动：`DETECTOR_MODE=http` 时调用一个**正在运行的** Ecoscout 服务做检测（`POST /api/detect/base64`），属于服务间集成而非源码依赖。
 
 ---
 
@@ -239,7 +241,11 @@ $env:ECOSCOUT_API_TIMEOUT="2.5"
 | --- | --- | --- |
 | GET | `/stations` | 站点列表（在线状态、负荷率、ETA、未闭环数） |
 | POST | `/stations` | 新增站点（名称/地址/经纬度/摄像头/边缘设备/三类责任人/初始负荷） |
-| 🆕 GET | `/detector` | 检测引擎自述：`engine`（`hybrid(local+twin)`）、`loaded`、`onnx_loaded`、三个模型的类别与映射、`errors`、`conf_threshold`/`iou_threshold`、`twin` |
+| 🆕 GET | `/stations/{id}` | 站点详情（同列表项结构；越站 404） |
+| 🆕 PATCH | `/stations/{id}` | 编辑站点（名称/坐标/设备/责任人/rtsp_url/disabled，未传字段不改动） |
+| 🆕 DELETE | `/stations/{id}` | 停用站点（软删除 `disabled=1`，历史保留，PATCH `{"disabled":false}` 恢复） |
+| 🆕 POST | `/stations/{id}/fill` | 人工满溢校准 `{fill_ratio, note?}`：写站点值 + `source='manual'` 采样进预测 |
+| 🆕 GET | `/detector` | 检测引擎自述：`engine`（`hybrid(local+twin)`）、`loaded`、`onnx_loaded`、各模型（按 `MODEL_FILES` 集成，默认垃圾+烟火 2 个）的类别与映射、`errors`、`conf_threshold`/`iou_threshold`、`twin` |
 | 🆕 GET | `/samples` | 示例画面列表 `{samples:[{name,size}]}`（扫描 `samples/` 下的 jpg / jpeg / png） |
 | 🆕 GET | `/samples/{name}` | 直接返回示例画面文件（`FileResponse`） |
 | 🆕 POST | `/stations/{id}/samples/{name}` | **用示例画面跑一次真实 ONNX 推理**，返回完整落库结果 + `sample` |
@@ -267,12 +273,16 @@ $env:ECOSCOUT_API_TIMEOUT="2.5"
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/cases` | 工单列表；过滤 `status`（含 `open`）/`station_id`/`event_type`/`role`/`limit`(1–200, 默认 50) |
+| 🆕 GET | `/cases/export` | 台账导出 CSV（UTF-8 BOM + 公式注入防护，`?limit=` 上限 10000） |
 | GET | `/cases/{id}` | 工单详情：`verdict`、`verify`、`workorder_body`、`timeline`、`pushes` |
 | POST | `/cases/{id}/ack` | 接单（body 可省：`{operator?}`） |
-| POST | `/cases/{id}/handle` | **拍照回传 + 自动核销**：`{photo_base64, note?, operator?, simulate_unresolved?}` |
+| 🆕 POST | `/cases/{id}/photos` | 处置照片直传（multipart `file` + `?kind=before\|after`），返回 URL；配合 handle 的 `photo_url` 使用，base64 不进库 |
+| POST | `/cases/{id}/handle` | **拍照回传 + 自动核销**：`{photo_base64 或 photo_url, note?, operator?, simulate_unresolved?}` |
 | POST | `/cases/{id}/escalate` | 人工升级（等级 +1 并重新推送，body 可省：`{reason?}`） |
 | GET | `/tasks?role=cleaner` | 角色待办（小程序视角：`cleaner` / `property` / `grid`，`admin` 亦合法） |
 | GET | `/pushes` | 推送台账（通道、角色、接收人、状态、端到端时延）；可按 `case_id` 过滤 |
+| 🆕 POST | `/push/ack` | 外部通道回执：`{push_id, status: delivered\|failed\|read, detail?}` 回写送达状态（admin/服务账号） |
+| 🆕 GET | `/audit/logs` | 操作审计：站点写操作/工单流转/账号管理，`?limit=` 1–500（admin/property） |
 | 🆕 GET | `/reports/summary` | 台账报表：24 小时分布、按事件类型统计、状态/等级分布、推送与核销汇总 |
 | 🆕 GET | `/reports/digest` | 当日运营总结：总结 + 主要问题 + 处置建议（无 LLM 时走规则化） |
 
@@ -304,7 +314,7 @@ $env:ECOSCOUT_API_TIMEOUT="2.5"
 | 404 | 站点、工单、示例画面、剧本名不存在 | `{"detail": "..."}` |
 | 409 | 工单已结束仍接单/处置 | `{"detail": "..."}` |
 | 413 | 回传照片 base64 长度 > 8,000,000 | `{"detail": "照片过大，请压缩后重传"}` |
-| 500 | 未捕获异常（如 OR-Tools 无解） | `{"error": "RuntimeError", "detail": "..."}` |
+| 500 | 未捕获异常（如 OR-Tools 无解） | `{"error": "internal_error", "detail": "服务器内部错误..."}` |
 
 逐接口的请求/响应示例见 [`docs/接口说明.md`](docs/接口说明.md)。
 
@@ -316,12 +326,16 @@ $env:ECOSCOUT_API_TIMEOUT="2.5"
 | --- | --- | --- |
 | POST | `/auth/jwt/login` | 表单登录（`username`=邮箱、`password`），返回 `access_token` |
 | POST | `/auth/jwt/logout` | 登出（无状态 JWT，服务端仅记录） |
+| 🆕 POST | `/auth/refresh` | 刷新 JWT：有效 token 换新（过期则 401 重新登录） |
 | GET | `/auth/me` | 当前登录者：角色、社区、可见站点范围 |
 | GET | `/auth/config` | 前端探测是否需要登录 + 演示账号列表 |
+| 🆕 GET | `/users` | 账号列表（admin，仅本社区，含角色/绑定站点） |
+| 🆕 POST | `/users` | 新建账号：email/password/role/station_ids（admin，community 强制=本社区） |
+| 🆕 PATCH | `/users/{id}` | 更新账号：角色/绑定站点/停用/重置密码（admin，仅本社区） |
 
 **隔离规则**（`AUTH_ENABLED=1` 生效）：未登录 401、越权 403；数据范围由 `user_stations` 强制收窄，跨站点/跨社区一律 404 或空列表。
 
-> 例外（代码现状）：`POST /stations/{id}/frames` 未挂鉴权；`/frames`、`/events`、`/overview`、`/reports/*`、`/metrics` 未按社区/站点过滤；`/edge/status` 无鉴权。详见 [`接口说明-正式版.md`](docs/接口说明-正式版.md) §3.0。
+> 以上规则对全部业务接口生效：送帧/检测与 `/frames`、`/events`、`/edge/status` 按站点范围收窄（越站 404、跨社区空列表）；`/overview`、`/metrics`、`/reports/*`、`/dispatch/*` 仅 admin/property；`/demo/*` 仅 admin。详见 [`接口说明-正式版.md`](docs/接口说明-正式版.md) §3.0。
 
 演示账号：`admin@demo.local / Admin@12345`、`property@demo.local / Property@123`、`cleaner@demo.local / Cleaner@123`、`grid@demo.local / Grid@123`。
 
@@ -360,7 +374,7 @@ python -m uvicorn app.main:app --port 8020
   │ FramePacket
   ├──────────────▶ EdgeNode.infer
   │                  │ HybridDetector.detect
-  │                  │   ├─ OnnxDetector（ONNX 真模型，3 模型集成）
+  │                  │   ├─ OnnxDetector（ONNX 真模型，按 MODEL_FILES 集成，默认 2 个）
   │                  │   └─ SimulatedDetector（数字孪生兜底）
   │                  ▼ EdgeResult(detections, infer_ms)
   │                           │ EventRuleEngine.feed
@@ -422,7 +436,7 @@ python -m uvicorn app.main:app --port 8020
 
 | 参数 | 值 | 位置 |
 | --- | --- | --- |
-| 连续确认帧数 | fire 2、smoke 2、overflow 3、litter 3、mixed_waste 2、dumping 2 | `settings.edge_confirm_frames`（**代码内置，不可用环境变量覆盖**） |
+| 连续确认帧数 | fire 2、smoke 2、overflow 3、litter 3、mixed_waste 2、dumping 2 | `settings.edge_confirm_frames`，可用 `EDGE_CONFIRM_FRAMES` 覆盖 |
 | 自动关闭 | 连续 `EDGE_CLOSE_MISSES=4` 帧无目标 → `close` | `rules._step` |
 | 冷却期 | 关闭后 `EDGE_COOLDOWN_SECONDS=45s` 内重新立案需 `N+2` 帧 | `rules._step` |
 | 持续期内 | 只更新 `hit_frames` / `avg_confidence`（保留最近 30 个置信度），不重复建单 | `pipeline._apply_decision` |
@@ -451,7 +465,7 @@ python -m uvicorn app.main:app --port 8020
 
 **真实 VLM（`LlmReviewer`，`name` 取 `LLM_MODEL`）**
 
-- 用 `openai.OpenAI(base_url=LLM_BASE_URL, api_key=LLM_API_KEY, timeout=LLM_TIMEOUT)`，`temperature=0.1`，System Prompt 要求**只输出 JSON**（`decision/level/false_positive_risk/reason/suggestion/workorder_title/workorder_body`）；
+- 用 `openai.OpenAI(base_url=LLM_BASE_URL, api_key=LLM_API_KEY, timeout=LLM_TIMEOUT)`，`temperature=LLM_TEMPERATURE`（默认 0.2）、`max_tokens=LLM_MAX_TOKENS`（默认 1024），System Prompt 要求**只输出 JSON**（`decision/level/false_positive_risk/reason/suggestion/workorder_title/workorder_body`）；
 - 输入简报字段：`event_type/event_name/station/phase/hit_frames/duration_seconds/avg_confidence/station_fill_ratio/recent_same_type_cases`；
 - 自动剥离 ```json 代码块；任何异常 → 回退 Mock 并在 `reason` 前加 `LLM 调用失败(Type)，回退规则研判：`；
 - `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` **三者齐全**才启用。
@@ -530,6 +544,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 | `INFER_FPS_TARGET` | `12.0` | `/edge/status.target_fps` 与 `/meta`、`/metrics` 的帧率口径（文档目标 ≥10 FPS） |
 | `EDGE_CLOSE_MISSES` | `4` | 连续无目标帧数达到即 `close` |
 | `EDGE_COOLDOWN_SECONDS` | `45.0` | 事件关闭后的冷却期（冷却内重新立案需 N+2 帧） |
+| `EDGE_CONFIRM_FRAMES` | `fire=2,smoke=2,overflow=3,litter=3,mixed_waste=2,dumping=2` | `key=value` 逗号分隔的逐事件确认帧数，只覆盖写出的键 |
 | `ESCALATION_SECONDS` | `180.0` | 推送后未处置的升级阈值（文档 30 分钟，演示压缩；`1800` 即还原） |
 | `AGGREGATE_WINDOW_SECONDS` | `300.0` | 研判用的"近期同类告警"统计窗口（`recent_same_type`）；同站点同类事件仍有未闭环工单时合并，不受此窗口限制 |
 | `SUPPRESS_MIN_CONFIDENCE` | `0.55` | 研判/复检的最低置信度阈值（满溢抑制、残留判定） |
@@ -542,10 +557,10 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 | `SIM_TICK_SECONDS` | `2.0` | 模拟 tick 间隔（同时也是升级扫描的基准） |
 | `SIM_FILL_RATE_PER_MIN` | `0.05` | 每站点每分钟负荷增长率（默认从 0.2 到 0.8 约 12 分钟；剧本会直接抬负荷） |
 | `SIM_INFER_MS` | `60.0` | 数字孪生每帧 `sleep`，用于模拟端侧推理耗时 |
-| `REVIEWER` | `auto` | 研判实现：`mock` 规则 / `ecoscout` 强制接 Ecoscout 智能体 / `auto` 配了真 LLM 才接 |
-| `AGENT_PROVIDER` | `stub` | Ecoscout 智能体的 provider：`stub` / `openai` / `local` |
+| `REVIEWER` | `auto` | 研判实现：`mock` 规则 / `agent`（或兼容别名 `ecoscout`）强制用智能体 / `auto` 配了真 LLM 才接 |
+| `AGENT_PROVIDER` | `stub` | 智能体 provider：`stub`（本地规则）/ `openai` / `local`（OpenAI 兼容接口） |
 | `VLM_VERIFY` | `0` | 核销时是否叠加 VLM 图文核验（复检检测始终开启） |
-| `COOLDOWN_MODE` | `ecoscout` | 冷却策略来源：`ecoscout`（分级表）/ `builtin`（单一 `EDGE_COOLDOWN_SECONDS`） |
+| `COOLDOWN_MODE` | `ecoscout` | 冷却策略：`graded`（或兼容别名 `ecoscout`，本地分级表）/ `builtin`（单一 `EDGE_COOLDOWN_SECONDS`） |
 | `COOLDOWN_SCALE` | `0.05` | 冷却表缩放：0.05 → 垃圾 45s、烟火 4.5s；生产设 1.0 |
 | `TRACKER_ENABLED` | `1` | 是否用 IoU 跟踪给检测分配 `track_id` |
 | `LLM_VLM_MODEL` | 同 `LLM_MODEL` | VLM 图文核销用的模型（需支持图片输入） |
@@ -557,10 +572,9 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 | `ECOSCOUT_PERSIST` | `0` | 调 Ecoscout 时是否让它落库/落图；`0`=只推理，台账只留 demo 一份 |
 | `ECOSCOUT_WITH_IMAGE` | `0` | 是否让 Ecoscout 返回并保存绘制结果图（`0` 省带宽） |
 | `BIN_COLOR_ENABLED` | `1` | 是否启用桶体颜色分类（ResNet18） |
-| `BIN_COLOR_MODEL` | `<父目录>/Ecoscout/app/models/bin_color_resnet18.pt` | 桶体颜色权重路径 |
-| `ECOSCOUT_ROOT` | `<demo 父目录>/Ecoscout` | Ecoscout 工程根目录（动态导入其 `app/services/inference.py`） |
-| `MODEL_DIR` | `<demo 父目录>/Ecoscout/app/models` | ONNX 权重目录 |
-| `MODEL_FILES` | `garbege.onnx,fire_smoke.onnx,only_fire.onnx` | 逗号分隔、按序集成的模型列表（缺文件只记 `errors`，不阻断启动） |
+| `BIN_COLOR_MODEL` | `./model/bin_color_resnet18.pt` | 桶体颜色权重路径 |
+| `MODEL_DIR` | `./model` | ONNX 权重目录（Docker 里挂 `/app/model:ro`） |
+| `MODEL_FILES` | `Garbage/best.onnx,fire_smoke_p2.onnx` | 逗号分隔、按序集成的模型列表（支持子目录相对路径；缺文件只记 `errors`，不阻断启动） |
 | `MODEL_CONF` | `0.35` | 检测置信度阈值 |
 | `MODEL_IOU` | `0.45` | NMS 的 IOU 阈值 |
 | `APPRISE_URLS` | 空 | 逗号分隔的 Apprise URL；空则只有站内通道 |
@@ -568,6 +582,8 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 | `LLM_API_KEY` | 空 | API Key |
 | `LLM_MODEL` | 空 | 模型名（同时作为研判器 `model` 字段） |
 | `LLM_TIMEOUT` | `8.0` | OpenAI 客户端超时（秒），构造 `openai.OpenAI(timeout=...)` 时使用 |
+| `RETENTION_HOURS` | `24.0` | `edge_frames` / `fill_samples` / `audit_logs` 的保留窗口（小时），`0` = 不清理 |
+| `RTSP_OPEN_TIMEOUT_MS` | `5000` | RTSP/视频源打开超时（毫秒，FFmpeg 后端），防止死地址阻塞拉流线程 |
 
 **非环境变量（代码固定）**
 
@@ -578,7 +594,6 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 | `api_prefix` | `/api/v1` |
 | `upload_dir` | `<demo>/data/uploads`（挂载在 `/uploads`） |
 | `samples_dir` | `<demo>/samples`（🆕 `/samples` 系列接口） |
-| `edge_confirm_frames` | `{fire:2, smoke:2, overflow:3, litter:3, mixed_waste:2, dumping:2}` |
 
 ---
 
@@ -650,10 +665,10 @@ python -m pytest tests -q     # 全量用例（当前 52 个）
 
 ## 10. 已知边界与口径
 
-1. **真实模型是 FP32 CPU 推理**：`MODEL_FILES` 三个 ONNX（垃圾分类 + 烟火 + 火焰专用）**串行**跑完再按事件键取最高置信度，答辩机型实测约 **0.8–1 s/帧**；`Pipeline.ingest_frame` 内有全局锁，8 站点 × 2s 的节拍在真模型下会排队，现场演示请用数字孪生或单张样张检测。申报表的"INT8 量化 / ≥10 FPS"是部署目标，不是本 demo 的实测值；`/edge/status.fps` 是按平均推理耗时折算的**理论上限**，另有 `sample_fps` 反映实际采样率。
+1. **真实模型是 FP32 CPU 推理**：`MODEL_FILES` 各 ONNX（默认垃圾检测 + 烟火共两个）共享一份 letterbox 预处理并**并行** `session.run`（实测 ~1.4×），桶体颜色分类为批量前向，答辩机型实测约 **0.8–1 s/帧**；推理不持全局锁——跨站点 detect/track 并行（demo 口径不设站点锁），`Pipeline._lock` 只守规则引擎与台账写入。8 站点 × 2s 的节拍在真模型下受 CPU 核数约束，现场演示请用数字孪生或单张样张检测。申报表的"INT8 量化 / ≥10 FPS"是部署目标，不是本 demo 的实测值；`/edge/status.fps` 是按平均推理耗时折算的**理论上限**，另有 `sample_fps` 反映实际采样率。
 2. **数字孪生只用于模拟帧**：`HybridDetector` 仅在"无 `image_b64`"或"有 `forced_events` 剧本注入"时走 `SimulatedDetector`；它按站点负荷率与随机种子生成检测结果，**不评估模型精度**，`/detector` 的 `onnx_loaded`/`loaded`/`models` 与控制台检测引擎徽标会说明当前到底跑的是哪套。
 3. **时间被压缩**：`ESCALATION_SECONDS=180s`（文档 30 分钟）、`SIM_TICK_SECONDS=2s`、模拟推理 `SIM_INFER_MS=60ms`；`/meta.demo_config` 与 `doc_note` 会把压缩口径返回给前端。
-4. **单进程；鉴权默认关闭**：SQLite WAL + 进程内 `RLock`，适合 8 站点演示。`AUTH_ENABLED=1` 时可启用 JWT + Casbin（登录 `/auth/jwt/login`、当前用户 `/auth/me`，见 §4.7）；但 `POST /stations/{id}/frames` 尚未挂鉴权，`/frames`、`/events`、`/overview`、`/reports/*`、`/metrics` 尚未按社区过滤（见 [`接口说明-正式版.md`](docs/接口说明-正式版.md) §3.0 已知缺口）。
+4. **单进程；鉴权默认关闭**：SQLite WAL + 进程内 `RLock`，适合 8 站点演示。`AUTH_ENABLED=1` 时启用 JWT + Casbin（登录 `/auth/jwt/login`、当前用户 `/auth/me`，见 §4.7），全部业务接口已挂鉴权并按社区/站点做行级过滤；账号侧的刷新令牌、`/users` 管理、站点编辑停用、照片直传、审计台账、通道回执、台账导出与人工满溢校准均已补齐，原生产缺口清单（[`接口说明-正式版.md`](docs/接口说明-正式版.md) §7）已清零。
 5. **图片不落盘**：回传照片以 base64 存在 `cases.photo_after` 字段，`data/uploads` 仅作为静态挂载目录；单张上限 8,000,000 字符（超限 413）。
 6. **外部通道与 VLM 默认关闭**：不配 `APPRISE_URLS` 就只有站内通道；不配 `LLM_*` 就只有规则化 Mock 研判——这是刻意的降级设计，保证断网答辩也能跑完整链路。
 7. **配置项均已接线**：`SUPPRESS_FIRE_MIN_HITS`（研判抑制帧上限）与 `LLM_TIMEOUT`（openai 客户端超时）都在运行路径上生效；原预留的 `PUSH_RETRY_LIMIT` 已移除，避免"配了不生效"。

@@ -1,7 +1,7 @@
-"""事件分类学：事件类型、等级、角色、路由、话术。
+"""事件分类学: 事件类型, 等级, 角色, 路由, 话术.
 
-这些常量直接对应申报表里的文字（满溢 / 落地垃圾 / 混投 / 烟火隐患 / 人员违规投放，
-保洁员 / 物业 / 社区网格员，高危事件 5 秒推送等），改动前请同步 README。
+这些常量直接对应申报表里的文字 (满溢 / 落地垃圾 / 混投 / 烟火隐患 / 人员违规投放,
+保洁员 / 物业 / 社区网格员, 高危事件 5 秒推送等), 改动前请同步 README.
 """
 
 from __future__ import annotations
@@ -120,11 +120,17 @@ def level_color(level: str) -> str:
 
 
 def roles_for(level: str, event_type: str) -> tuple[str, ...]:
-    """分级推送路由：先看事件指定的角色，再按等级兜底。"""
-    spec_roles = spec(event_type).roles
-    if spec_roles:
-        return spec_roles
-    return tuple(LEVELS[level]["roles"])  # type: ignore[arg-type]
+    """分级推送路由: 事件指定角色 ∪ 当前等级的应有受众 (保序去重).
+
+    立案时等级=事件基线, 并集退化为 spec.roles;
+    升级后等级角色并入 (如 overflow 升 P0 -> 保洁 + 物业 + 网格员),
+    否则"升级"只升了标签不扩通知面, LEVELS.roles 形同虚设.
+    """
+    out: list[str] = list(spec(event_type).roles)
+    for role in LEVELS.get(level, {}).get("roles") or ():
+        if role not in out:
+            out.append(role)
+    return tuple(out)
 
 
 def next_level(level: str) -> str:
