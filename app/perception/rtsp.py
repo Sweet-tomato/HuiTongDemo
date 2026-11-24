@@ -1,22 +1,30 @@
-"""感知层: RTSP 实时拉流 (OpenCV/FFmpeg), 支持断流重连, 抽帧, 本地视频回放.
+"""感知层：RTSP 实时拉流（ffmpeg 优先 / OpenCV 回退），采集与推理解耦。
 
-- `RtspSource`: cv2.VideoCapture 拉 RTSP/HTTP 流; 读失败按退避重连.
-- `FileVideoSource`: 本地视频文件, 循环播放 (无摄像头时做联调/演示).
-- `StreamWorker`: 每站点一个线程, 按 `target_fps` 抽帧, 把 JPEG 交给 `on_frame` 回调.
-- `StreamManager`: 按站点启停, 汇总状态 (帧数, 实际帧率, 重连次数, 最后错误).
+- `FFmpegCapture`：ffmpeg 低延迟解码，`-vf fps=N` 在解码侧抽帧，输出 bgr24 原始帧；
+- `_Capture`：OpenCV 回退实现，兼容本地视频与不支持 ffmpeg 的环境；
+- `StreamWorker`：拉流线程 + 处理线程 + 容量 1 的“最新帧”队列。
+  处理慢时丢弃旧帧而不是阻塞拉流，保证实时性与低延迟；
+- `StreamManager`：按站点启停、汇总帧率/丢帧/重连/解码后端等状态。
+
+与旧实现的区别：
+  1. 不在拉流线程里同步跑推理，避免推理慢导致 RTSP 缓冲区堆积；
+  2. 不再强制 JPEG → base64 → 再解码，原始帧可直接送入 ONNX；
+  3. 抽帧在 ffmpeg 内完成，Python 不再读取并丢弃多余帧。
 """
 
 from __future__ import annotations
 
 import base64
+import queue
 import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable
 
-from app.core.config import settings
-from app.core.utils import mask_url_credentials
+from ..core.config import settings
+from ..core.utils import mask_url_credentials
+from ..media.ffmpeg import FFmpegCapture, find_ffmpeg, is_live_url
 
 @dataclass(slots=True)
 class StreamConfig:
@@ -27,22 +35,46 @@ class StreamConfig:
 
 
 @dataclass(slots=True)
+class FrameSample:
+    """一帧原始画面；`image_b64` 仅在兼容旧回调时生成。"""
+
+    station_id: str
+    ts: datetime
+    image: Any | None = None
+    image_b64: str | None = None
+    source: str = "rtsp"
+    width: int = 0
+    height: int = 0
+
+
+@dataclass(slots=True)
 class StreamStats:
     state: str = "idle"  # idle | connecting | running | reconnecting | stopped | error
-    frames: int = 0
+    frames: int = 0  # 已处理（送入推理）的帧数
+    captured_frames: int = 0  # 解码输出的帧数
+    dropped_frames: int = 0  # 因处理不过来丢弃的旧帧
     reconnects: int = 0
     last_error: str | None = None
     last_frame_at: datetime | None = None
     started_at: datetime | None = None
     reader_fps: float = 0.0
+    infer_fps: float = 0.0
+    decode_backend: str = ""
+    queue_depth: int = 0
     _times: list[float] = field(default_factory=list)
+    _infer_times: list[float] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "state": self.state,
             "frames": self.frames,
+            "captured_frames": self.captured_frames,
+            "dropped_frames": self.dropped_frames,
             "reconnects": self.reconnects,
             "reader_fps": self.reader_fps,
+            "infer_fps": self.infer_fps,
+            "decode_backend": self.decode_backend,
+            "queue_depth": self.queue_depth,
             "last_error": self.last_error,
             "last_frame_at": self.last_frame_at.isoformat(timespec="seconds") if self.last_frame_at else None,
             "started_at": self.started_at.isoformat(timespec="seconds") if self.started_at else None,
@@ -51,6 +83,8 @@ class StreamStats:
 
 class _Capture:
     """对 cv2.VideoCapture 的薄封装, 便于测试替换."""
+
+    backend = "cv2"
 
     def __init__(self, url: str, loop: bool = True) -> None:
         import cv2
@@ -67,7 +101,9 @@ class _Capture:
         if not self.cap.isOpened():
             raise RuntimeError(f"无法打开视频源：{url}")
 
-    def read(self, cv2: Any) -> Any:
+    def read(self, cv2: Any | None = None) -> Any:
+        if cv2 is None:
+            import cv2
         ok, frame = self.cap.read()
         if not ok and self.loop and not self.url.lower().startswith(("rtsp://", "http://", "https://")):
             self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
@@ -78,19 +114,47 @@ class _Capture:
         self.cap.release()
 
 
+def _open_capture(url: str, loop: bool, target_fps: float) -> Any:
+    """优先 ffmpeg；不可用时静默回退 OpenCV。"""
+    if getattr(settings, "rtsp_use_ffmpeg", True):
+        try:
+            return FFmpegCapture(
+                url,
+                target_fps=target_fps,
+                loop=loop,
+                # 本地文件回放不需要硬件解码；硬件探测在部分机器上会引入约 1s 启动延迟
+                hwaccel=settings.rtsp_hwaccel if is_live_url(url) else "none",
+                transport=settings.rtsp_transport,
+                low_latency=settings.rtsp_low_latency,
+                binary=getattr(settings, "ffmpeg_binary", None) or None,
+            )
+        except Exception:
+            pass
+    return _Capture(url, loop)
+
+
 class StreamWorker:
     def __init__(
         self,
         config: StreamConfig,
-        on_frame: Callable[[str, str, datetime], None],
-        capture_factory: Callable[[str, bool], _Capture] | None = None,
+        on_frame: Callable[[str, str, datetime], None] | None = None,
+        capture_factory: Callable[[str, bool], Any] | None = None,
+        on_sample: Callable[[FrameSample], None] | None = None,
     ) -> None:
+        if on_frame is None and on_sample is None:
+            raise ValueError("必须提供 on_frame 或 on_sample 回调")
         self.config = config
         self.on_frame = on_frame
-        self.capture_factory = capture_factory or (lambda url, loop: _Capture(url, loop))
+        self.on_sample = on_sample
+        self.capture_factory = capture_factory or (
+            lambda url, loop: _open_capture(url, loop, self.config.target_fps)
+        )
         self.stats = StreamStats()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._processor: threading.Thread | None = None
+        self._capture: Any | None = None
+        self._queue: queue.Queue = queue.Queue(maxsize=max(1, int(getattr(settings, "stream_queue_size", 1))))
 
     # ------------------------------------------------------------------ #
     def start(self) -> None:
@@ -98,14 +162,38 @@ class StreamWorker:
             return
         self._stop.clear()
         self.stats = StreamStats(state="connecting", started_at=datetime.now())
+        self._processor = threading.Thread(
+            target=self._process_loop,
+            name=f"infer-{self.config.station_id}",
+            daemon=True,
+        )
+        self._processor.start()
         self._thread = threading.Thread(target=self._run, name=f"rtsp-{self.config.station_id}", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
         self._stop.set()
+        # 主动关闭解码管道，唤醒可能阻塞在 read() 上的拉流线程
+        if self._capture is not None:
+            self._capture.release()
+            self._capture = None
         if self._thread:
             self._thread.join(timeout=3)
+        try:
+            self._queue.put_nowait(None)
+        except queue.Full:
+            try:
+                self._queue.get_nowait()
+            except queue.Empty:
+                pass
+            try:
+                self._queue.put_nowait(None)
+            except queue.Full:
+                pass
+        if self._processor:
+            self._processor.join(timeout=3)
         self.stats.state = "stopped"
+        self.stats.queue_depth = 0
 
     @property
     def running(self) -> bool:
@@ -113,11 +201,9 @@ class StreamWorker:
 
     # ------------------------------------------------------------------ #
     def _run(self) -> None:
-        import cv2
-
         interval = 1.0 / max(self.config.target_fps, 0.1)
         backoff = max(settings.rtsp_reconnect_seconds, 0.05)
-        capture: _Capture | None = None
+        capture: Any | None = None
         next_at = time.monotonic()
 
         while not self._stop.is_set():
@@ -125,8 +211,10 @@ class StreamWorker:
                 self.stats.state = "connecting"
                 try:
                     capture = self.capture_factory(self.config.url, self.config.loop)
+                    self._capture = capture
                     self.stats.state = "running"
                     self.stats.last_error = None
+                    self.stats.decode_backend = getattr(capture, "backend", "cv2")
                 except Exception as exc:  # noqa: BLE001 - 拉流失败要能自愈
                     self.stats.reconnects += 1
                     self.stats.state = "reconnecting"
@@ -135,10 +223,11 @@ class StreamWorker:
                     backoff = min(backoff * 2, 30.0)
                     continue
 
-            frame = capture.read(cv2)
+            frame = capture.read()
             if frame is None:
                 capture.release()
                 capture = None
+                self._capture = None
                 self.stats.reconnects += 1
                 self.stats.state = "reconnecting"
                 self.stats.last_error = "读帧失败（网络中断或流结束）"
@@ -147,17 +236,18 @@ class StreamWorker:
                 continue
 
             backoff = max(settings.rtsp_reconnect_seconds, 0.05)
-            ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 82])
-            if ok:
-                payload = "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode()
-                now = datetime.now()
-                try:
-                    self.on_frame(self.config.station_id, payload, now)
-                except Exception as exc:  # noqa: BLE001 - 单帧处理异常不能停流
-                    self.stats.last_error = f"回调异常：{type(exc).__name__}: {exc}"
-                self.stats.frames += 1
-                self.stats.last_frame_at = now
-                self._record_rate()
+            height, width = frame.shape[:2]
+            sample = FrameSample(
+                station_id=self.config.station_id,
+                ts=datetime.now(),
+                image=frame,
+                source="rtsp",
+                width=int(width),
+                height=int(height),
+            )
+            self.stats.captured_frames += 1
+            self._publish(sample)
+            self._record_rate(self.stats._times, "reader")
 
             next_at += interval
             sleep_for = next_at - time.monotonic()
@@ -168,15 +258,72 @@ class StreamWorker:
 
         if capture is not None:
             capture.release()
+            self._capture = None
 
-    def _record_rate(self) -> None:
+    def _publish(self, sample: FrameSample) -> None:
+        """容量 1 的“最新帧”队列：处理不过来就丢旧帧，绝不阻塞拉流。"""
+        try:
+            self._queue.put_nowait(sample)
+        except queue.Full:
+            try:
+                self._queue.get_nowait()
+            except queue.Empty:
+                pass
+            self.stats.dropped_frames += 1
+            try:
+                self._queue.put_nowait(sample)
+            except queue.Full:
+                pass
+        self.stats.queue_depth = self._queue.qsize()
+
+    def _process_loop(self) -> None:
+        while True:
+            sample = self._queue.get()
+            if sample is None:
+                break
+            try:
+                if self.on_sample is not None:
+                    self.on_sample(sample)
+                else:
+                    payload = self._encode_jpeg(sample.image)
+                    if payload and self.on_frame is not None:
+                        self.on_frame(sample.station_id, payload, sample.ts)
+                self.stats.frames += 1
+                self.stats.last_frame_at = sample.ts
+                self._record_rate(self.stats._infer_times, "infer")
+            except Exception as exc:  # noqa: BLE001 - 单帧处理异常不能停流
+                self.stats.last_error = f"回调异常：{type(exc).__name__}: {exc}"
+            finally:
+                self.stats.queue_depth = self._queue.qsize()
+
+    @staticmethod
+    def _encode_jpeg(frame: Any) -> str | None:
+        if frame is None:
+            return None
+        import cv2
+
+        ok, buf = cv2.imencode(
+            ".jpg",
+            frame,
+            [int(cv2.IMWRITE_JPEG_QUALITY), int(getattr(settings, "rtsp_jpeg_quality", 90))],
+        )
+        if not ok:
+            return None
+        return "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode()
+
+    def _record_rate(self, times: list[float], kind: str) -> None:
         now = time.monotonic()
-        self.stats._times.append(now)
+        times.append(now)
         cutoff = now - 5.0
-        self.stats._times = [t for t in self.stats._times if t >= cutoff]
-        if len(self.stats._times) >= 2:
-            span = self.stats._times[-1] - self.stats._times[0]
-            self.stats.reader_fps = round((len(self.stats._times) - 1) / span, 2) if span > 0 else 0.0
+        times[:] = [t for t in times if t >= cutoff]
+        fps = 0.0
+        if len(times) >= 2:
+            span = times[-1] - times[0]
+            fps = round((len(times) - 1) / span, 2) if span > 0 else 0.0
+        if kind == "reader":
+            self.stats.reader_fps = fps
+        else:
+            self.stats.infer_fps = fps
 
 
 class StreamManager:
@@ -188,10 +335,26 @@ class StreamManager:
         self.workers: dict[str, StreamWorker] = {}
         self._lock = threading.RLock()
 
-    def _on_frame(self, station_id: str, image_b64: str, ts: datetime) -> None:
+    @staticmethod
+    def _ffmpeg_ready() -> bool:
+        try:
+            find_ffmpeg(getattr(settings, "ffmpeg_binary", None) or None)
+            return True
+        except Exception:
+            return False
+
+    def _on_sample(self, sample: FrameSample) -> None:
         from app.core.contracts import FramePacket
         self.pipeline.ingest_frame(
-            FramePacket(station_id=station_id, ts=ts, image_b64=image_b64, source="rtsp")
+            FramePacket(
+                station_id=sample.station_id,
+                ts=sample.ts,
+                image=sample.image,
+                image_b64=sample.image_b64,
+                width=sample.width or 1280,
+                height=sample.height or 720,
+                source="rtsp",
+            )
         )
 
     def start(self, station_id: str, url: str | None = None, target_fps: float | None = None) -> dict[str, Any]:
@@ -213,7 +376,7 @@ class StreamManager:
                     url=source_url,
                     target_fps=target_fps or settings.rtsp_target_fps,
                 ),
-                self._on_frame,
+                on_sample=self._on_sample,
             )
             self.workers[station_id] = worker
             worker.start()
@@ -244,9 +407,15 @@ class StreamManager:
     def status(self) -> dict[str, Any]:
         stations = self.store.list_stations()
         workers = {sid: w.stats.to_dict() for sid, w in self.workers.items()}
+        backends = {w.stats.decode_backend for w in self.workers.values() if w.stats.decode_backend}
+        transport = ",".join(sorted(backends)) if backends else (
+            "ffmpeg" if self._ffmpeg_ready() and settings.rtsp_use_ffmpeg else "opencv"
+        )
         return {
             "source": settings.frame_source,
             "target_fps": settings.rtsp_target_fps,
+            "transport": transport,
+            "hwaccel": settings.rtsp_hwaccel,
             "stations": [
                 {
                     "station_id": s.id,

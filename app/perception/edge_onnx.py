@@ -99,7 +99,7 @@ class OnnxDetector:
         }
 
     def detect(self, frame: FramePacket) -> list[Detection]:
-        image = self._decode(frame.image_b64)
+        image = self._image(frame)
         if image is None:
             return []
         height, width = image.shape[:2]
@@ -173,6 +173,14 @@ class OnnxDetector:
         return self._merge(found)
 
     @staticmethod
+    def _image(frame: FramePacket) -> Any:
+        """优先使用感知层直通的原始帧，避免 JPEG/base64 往返损耗。"""
+        image = getattr(frame, "image", None)
+        if image is not None:
+            return image
+        return OnnxDetector._decode(frame.image_b64)
+
+    @staticmethod
     def _decode(image_b64: str | None) -> Any:
         if not image_b64:
             return None
@@ -221,7 +229,8 @@ class HybridDetector:
         self.name = f"hybrid({mode}+twin)"
 
     def detect(self, frame: FramePacket) -> list[Detection]:
-        if frame.forced_events or not frame.image_b64:
+        has_image = getattr(frame, "image", None) is not None or bool(frame.image_b64)
+        if frame.forced_events or not has_image:
             frame.meta["engine"] = "twin"
             return self.twin.detect(frame)
 
