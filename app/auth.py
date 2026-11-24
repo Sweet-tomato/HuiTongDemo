@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -298,6 +299,11 @@ async def init_auth() -> None:
     await create_tables()
     get_enforcer()
     await seed_users()
+    if settings.auth_enabled and settings.jwt_secret == "huitong-dev-secret-change-me-in-prod":
+        # 默认密钥意味着任何人都能伪造 JWT, 认证形同虚设; 启动时大声提醒
+        logging.getLogger(__name__).warning(
+            "AUTH_ENABLED=1 但 JWT_SECRET 仍是开发默认值, 请通过环境变量更换后再上线"
+        )
 
 
 # --------------------------------------------------------------------------- #

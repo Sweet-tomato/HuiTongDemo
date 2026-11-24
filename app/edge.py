@@ -51,7 +51,9 @@ class SimulatedDetector:
 
         injected = list(frame.forced_events)
         if injected:
-            forced_conf = float(frame.meta.get("forced_conf") or 0.86)
+            # `or` 会把注入的 0.0 置信度吞成默认 0.86, 必须与 api 层同用 is-not-None 判空
+            forced_raw = frame.meta.get("forced_conf")
+            forced_conf = float(forced_raw if forced_raw is not None else 0.86)
             for key in injected:
                 detections.append(self._make(key, clamp(forced_conf + rnd.random() * 0.03, 0.0, 0.99), rnd))
         elif frame.fill_ratio is not None:
@@ -114,7 +116,9 @@ class EdgeNode:
             if st is None:
                 st = {
                     "online": True,
-                    "backlog": [],
+                    # deque maxlen 给离线缓存封顶: 断网站点每帧一条 EdgeResult,
+                    # 不设上限会一直堆内存直到补传或重启
+                    "backlog": deque(maxlen=500),
                     "frame_count": 0,
                     "latencies": deque(maxlen=60),
                     "infer_times": deque(maxlen=60),

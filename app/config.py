@@ -55,7 +55,10 @@ class Settings:
     db_path: Path = field(
         default_factory=lambda: Path(os.environ.get("HUITONG_DB") or BASE_DIR / "data" / "huitong.db")
     )
-    upload_dir: Path = field(default_factory=lambda: BASE_DIR / "data" / "uploads")
+    # 处置照片直传目录; Docker 下指向 /data/uploads 与业务库同卷持久化
+    upload_dir: Path = field(
+        default_factory=lambda: Path(os.environ.get("UPLOAD_DIR") or BASE_DIR / "data" / "uploads")
+    )
 
     # 边缘侧 (文档指标: 单路 ≥10 FPS, 端侧响应 ≤3 秒)
     infer_fps_target: float = _env_float("INFER_FPS_TARGET", 12.0)

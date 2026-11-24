@@ -30,9 +30,15 @@ async def lifespan(app: FastAPI):
         ctx.streams.start_all()
     elif settings.sim_enabled:
         ctx.simulator.start()
+    # 后台任务独立于模拟器: RTSP 模式下模拟器不跑, 但升级扫描/历史裁剪必须活着;
+    # SIM_ENABLED=0 + 非 RTSP 是纯手动送帧模式, 保持无任何后台线程 (测试可复现)
+    if settings.frame_source == "rtsp" or settings.sim_enabled:
+        ctx.scheduler.start()
     yield
-    ctx.streams.stop_all()
     ctx.simulator.stop()
+    ctx.streams.stop_all()
+    if ctx.scheduler.running:
+        ctx.scheduler.shutdown(wait=False)
 
 
 def create_app() -> FastAPI:

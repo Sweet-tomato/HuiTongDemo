@@ -75,7 +75,9 @@ class FramePacket:
     width: int = 1280
     height: int = 720
     fill_ratio: float | None = None
-    phase: str = "day"
+    # 空值由 ingest_frame 按当前钟点回填 day/night;
+    # 若默认写死 "day", RTSP/上传帧的夜间类事件(如违规投放)永远不会触发
+    phase: str = ""
     source: str = "camera"  # camera | upload | replay
     image_b64: str | None = None
     forced_events: tuple[str, ...] = ()

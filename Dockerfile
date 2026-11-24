@@ -72,16 +72,19 @@ COPY app ./app
 COPY samples ./samples
 
 # ---- 非 root 用户与数据目录-----------------------------------------------------
-# SQLite 两个库 (业务库 + 认证库) 都放 /data, 挂卷即可持久化
+# SQLite 两个库 (业务库 + 认证库) 与处置照片目录都放 /data, 挂卷即可持久化
 RUN useradd --create-home --uid 10001 huitong \
     && mkdir -p /data \
     && chown -R huitong:huitong /app /data
 USER huitong
 
-# 数据库路径走环境变量, 与.env.example 口径一致.
+# 数据库与上传路径走环境变量, 与.env.example 口径一致.
+# UPLOAD_DIR 必须落在卷内: 默认 BASE_DIR/data/uploads=/app/data/uploads 不在挂载点,
+# 容器重建会丢全部处置照片, 而工单库里只剩 URL 悬空引用.
 # MODEL_DIR 不设值: 默认即 /app/model (BASE_DIR/model), `-v./model:/app/model:ro` 挂载即用.
 ENV HUITONG_DB=/data/huitong.db \
-    AUTH_DB=/data/auth.db
+    AUTH_DB=/data/auth.db \
+    UPLOAD_DIR=/data/uploads
 
 EXPOSE 8020
 VOLUME ["/data"]

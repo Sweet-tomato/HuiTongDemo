@@ -96,6 +96,34 @@ def test_cross_community_is_empty(auth_on):
     assert auth_on.get("/api/v1/stations", headers=other).json() == []
 
 
+def test_cross_community_aggregates_are_empty(auth_on):
+    """回归: 聚合接口同样按行级范围收窄 -- overview/metrics/reports/audit
+    曾不做 station_ids 过滤, 跨社区用户能读出别家的统计与审计."""
+    admin = _login(auth_on, "admin@demo.local", "Admin@12345")
+    auth_on.post("/api/v1/demo/scenario/closed_loop", headers=admin)
+
+    other = _login(auth_on, "other-community@demo.local", "Other@123")
+    overview = auth_on.get("/api/v1/overview", headers=other).json()
+    assert overview["stations"] == []
+    assert overview["cases"] == []
+    assert overview["pushes"] == []
+    assert overview["frames"] == []
+    assert overview["stats"]["cases_total"] == 0
+
+    metrics = auth_on.get("/api/v1/metrics", headers=other).json()
+    assert metrics["edge"]["stations"] == 0
+    assert metrics["ops"]["push_total"] == 0
+
+    report = auth_on.get("/api/v1/reports/summary", headers=other).json()
+    assert report["total_cases"] == 0
+    assert report["push_total"] == 0
+
+    # C-002 的审计只能看到本社区且 station 为空的账号管理条目; 当前无任何此类操作
+    assert auth_on.get("/api/v1/audit/logs", headers=other).json()["logs"] == []
+    # C-002 property 在策略里没有 /dispatch 权限, 本身就该 403 (防泄漏双保险)
+    assert auth_on.get("/api/v1/dispatch/predictions", headers=other).status_code == 403
+
+
 def test_dev_mode_keeps_working(api):
     """AUTH_ENABLED=0: 开发态按 admin 放行, 现有 demo/截图流程不受影响."""
     assert settings.auth_enabled is False

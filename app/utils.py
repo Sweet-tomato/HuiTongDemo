@@ -11,6 +11,12 @@ def now() -> datetime:
     return datetime.now()
 
 
+def current_phase(at: datetime | None = None) -> str:
+    """按本地钟点给帧打时段标签: 06:00-19:00 白天, 其余夜间 (与模拟器同一口径)."""
+    hour = (at or now()).hour
+    return "day" if 6 <= hour < 19 else "night"
+
+
 def ts(value: datetime | None = None) -> str:
     return (value or now()).isoformat(timespec="milliseconds")
 

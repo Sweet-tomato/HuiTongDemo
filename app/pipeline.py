@@ -38,7 +38,7 @@ from .forecast import EmaForecaster, build_route_planner
 from .ops import DispatchService, ReDetectVerifier
 from .review import build_reviewer
 from .rules import EventRuleEngine
-from .utils import as_dict, mask_url_credentials, new_frame_id, now, p95, ts
+from .utils import as_dict, current_phase, mask_url_credentials, new_frame_id, now, p95, ts
 
 
 class Pipeline:
@@ -116,7 +116,10 @@ class Pipeline:
         if station is None:
             raise KeyError(f"未知站点 {frame.station_id}")
         frame.fill_ratio = station.fill_ratio if frame.fill_ratio is None else frame.fill_ratio
-        frame.phase = frame.phase or station.phase
+        # 帧未显式指定时段时按钟点回填 (RTSP/上传帧 phase 默认为空);
+        # 同步进 station 对象与库表, 让下游研判上下文与站点卡片口径一致
+        frame.phase = frame.phase or current_phase()
+        station.phase = frame.phase
 
         # 推理不持全局锁: EdgeNode 按站点加锁保序, 跨站点 detect/track 真正并行.
         # 全局锁只守规则引擎去抖与工单/台账写入 (µs 级, 见 tools/bench_pipeline.py),
@@ -126,8 +129,8 @@ class Pipeline:
             self._enrich_detections(result.detections)
             fill_estimate = self._update_fill_from_vision(station, result, frame)
             self.store.add_frame(result)
-            # 只刷新心跳, 不把帧里的负荷率写回站点: 站点负荷的唯一写入方是模拟器/清运动作
-            self.store.touch_station(station.id)
+            # 只刷新心跳与时段, 不把帧里的负荷率写回站点: 站点负荷的唯一写入方是模拟器/清运动作
+            self.store.touch_station(station.id, phase=frame.phase)
 
             if not self.edge.state_of(station.id)["online"]:
                 return {
@@ -386,7 +389,8 @@ class Pipeline:
             ts=now(),
             frame_id=new_frame_id(),
             fill_ratio=after_fill,
-            phase=station.phase,
+            # 复检照片是"当下"拍的, 用钟点算时段; station.phase 在非模拟链路下可能是陈旧种子值
+            phase=current_phase(),
             source="upload",
             image_b64=photo_b64,
             forced_events=forced,
@@ -594,12 +598,13 @@ class Pipeline:
     # ------------------------------------------------------------------ #
     # 调度层
     # ------------------------------------------------------------------ #
-    def predictions(self) -> list[dict[str, Any]]:
+    def predictions(self, station_ids: list[str] | None = None) -> list[dict[str, Any]]:
         stations = {s.id: s for s in self.store.list_stations()}
         out = []
         for station in stations.values():
-            # 停用站点不再参与满溢预测 -- 点位都下线了, 预测和派车都不应再看到它
-            if station.disabled:
+            # 停用站点不再参与满溢预测 -- 点位都下线了, 预测和派车都不应再看到它;
+            # station_ids 收窄与 /cases 同一行级口径, 防止跨社区读出站点坐标与预测
+            if station.disabled or (station_ids is not None and station.id not in station_ids):
                 continue
             samples = [FillSample(ts=t, fill_ratio=v) for t, v in self.store.fill_samples(station.id)]
             prediction = self.forecaster.predict(station, samples)
@@ -620,8 +625,11 @@ class Pipeline:
         out.sort(key=lambda p: (p["eta_minutes"] if p["eta_minutes"] is not None else 10_000, -p["current_fill"]))
         return out
 
-    def build_plan(self) -> dict[str, Any]:
-        stations = {s.id: s for s in self.store.list_stations()}
+    def build_plan(self, station_ids: list[str] | None = None) -> dict[str, Any]:
+        stations = {
+            s.id: s for s in self.store.list_stations()
+            if station_ids is None or s.id in station_ids
+        }
         preds = []
         for station in stations.values():
             if station.disabled:
@@ -649,16 +657,20 @@ class Pipeline:
     # ------------------------------------------------------------------ #
     # 总览与指标
     # ------------------------------------------------------------------ #
-    def stations_payload(self) -> list[dict[str, Any]]:
+    def stations_payload(self, station_ids: list[str] | None = None) -> list[dict[str, Any]]:
         """站点卡片载荷: /stations 与 /overview 共用.
 
  刻意只查三类数据: 站点表 + 边缘状态 (内存)+ 预测/未闭环工单 (各一次聚合查询),
  不跑 stats()/list_pushes()/recent_frames() -- /stations 不需要总览级别的统计,
  避免为一个站点清单接口付出整页总览的代价.
+ station_ids 收窄后, 预测/工单聚合也只在可见站点上计算.
  """
         stations = self.store.list_stations()
+        if station_ids is not None:
+            scope = set(station_ids)
+            stations = [s for s in stations if s.id in scope]
         edge_status = self.edge.status([s.id for s in stations])
-        predictions = {p["station_id"]: p for p in self.predictions()}
+        predictions = {p["station_id"]: p for p in self.predictions(station_ids=station_ids)}
         # 一次查询拿回每站最新未闭环工单与总数 (窗口函数按站分区取 top-1,
         # 替代逐站 list_cases 的 N+1, 也不像全库 limit 会在大积压时截断)
         open_map = self.store.open_case_top_per_station()
@@ -695,18 +707,22 @@ class Pipeline:
             )
         return payload
 
-    def overview(self) -> dict[str, Any]:
-        stats = self.store.stats()
-        cases = self.store.list_cases(limit=40)
+    def overview(self, station_ids: list[str] | None = None) -> dict[str, Any]:
+        """总览载荷; station_ids 收窄后所有聚合与列表都只在可见站点内计算 (行级隔离)."""
+        stats = self.store.stats(station_ids=station_ids)
+        cases = self.store.list_cases(limit=40, station_ids=station_ids)
+        scope = set(station_ids) if station_ids is not None else None
         return {
             "server_time": ts(now()),
             "started_at": ts(self.started_at),
-            "stations": self.stations_payload(),
+            "stations": self.stations_payload(station_ids=station_ids),
             "stats": stats,
             "cases": cases[:12],
-            "active_events": self.engine.snapshot(),
-            "pushes": self.store.list_pushes(limit=10),
-            "frames": self.store.recent_frames(limit=12),
+            "active_events": [
+                e for e in self.engine.snapshot() if scope is None or e["station_id"] in scope
+            ],
+            "pushes": self.store.list_pushes(limit=10, station_ids=station_ids),
+            "frames": self.store.recent_frames(limit=12, station_ids=station_ids),
             "reviewer": getattr(self.reviewer, "name", "?"),
             "reviewer_info": (
                 self.reviewer.describe()
@@ -730,14 +746,17 @@ class Pipeline:
             "taxonomy": taxonomy_payload(),
         }
 
-    def metrics(self) -> dict[str, Any]:
-        stats = self.store.stats()
-        stations = self.store.list_stations()
+    def metrics(self, station_ids: list[str] | None = None) -> dict[str, Any]:
+        stats = self.store.stats(station_ids=station_ids)
+        stations = [
+            s for s in self.store.list_stations()
+            if station_ids is None or s.id in station_ids
+        ]
         edge_status = self.edge.status([s.id for s in stations])
         latencies = [v["infer_ms_avg"] for v in edge_status.values() if v["infer_ms_avg"]]
         fps_values = [v["fps"] for v in edge_status.values() if v["fps"]]
         # 单列查询代替整行往返 (p95 只需要 latency_ms)
-        push_latencies = self.store.push_latencies(limit=500)
+        push_latencies = self.store.push_latencies(limit=500, station_ids=station_ids)
         verified = stats["cases_by_status"].get("verified", 0)
         rejected = stats["cases_by_status"].get("rejected", 0)
         reviewed = stats["cases_total"] - stats["cases_by_status"].get("new", 0)
@@ -752,7 +771,7 @@ class Pipeline:
                 "avg_fps": round(sum(fps_values) / len(fps_values), 1) if fps_values else 0.0,
                 "avg_infer_ms": round(sum(latencies) / len(latencies), 1) if latencies else 0.0,
                 "frames_total": stats["frames_total"],
-                "frames_today": self.store.frames_today(),
+                "frames_today": self.store.frames_today(station_ids=station_ids),
                 "backlog": sum(v["backlog"] for v in edge_status.values()),
                 "detector": detector,
             },

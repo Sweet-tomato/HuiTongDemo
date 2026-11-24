@@ -943,3 +943,79 @@ def test_tracker_is_scoped_per_station(api):
     tracker.annotate([Detection("overflow", 0.82, bbox)], frame_b)
 
     assert set(tracker._engines) == {"ST-A", "ST-B"}, "跟踪状态应按站点隔离"
+
+
+def test_roles_for_escalation_expands_audience():
+    """回归: 升级要扩通知面 — 事件角色 ∪ 等级角色; overflow 升 P0 应并入物业+网格员."""
+    assert set(taxonomy.roles_for("P1", "overflow")) == {"cleaner"}
+    assert set(taxonomy.roles_for("P0", "overflow")) == {"cleaner", "property", "grid"}
+    # 立案级不变: fire 基线就是 P0, 并集退化为事件自身角色
+    assert set(taxonomy.roles_for("P0", "fire")) == {"property", "grid"}
+
+
+def test_phase_backfilled_by_clock(api):
+    """回归: 上传帧 phase 缺省时按钟点回填并落库, 不再恒为种子值 day."""
+    from app.utils import current_phase
+
+    feed(api, "ST-A", [], frames=1)
+    station = api.app.state.ctx.store.get_station("ST-A")
+    assert station.phase == current_phase()
+
+
+def test_scheduler_owns_long_lived_jobs(api):
+    """回归: 升级扫描/历史裁剪挂在 context 共享调度器上, 与模拟器是否运行无关."""
+    ctx = api.app.state.ctx
+    assert ctx.simulator._scheduler is ctx.scheduler
+    assert ctx.simulator._owns_scheduler is False
+    # 调度器未启动时 job 在 pending 列表而非 jobstore, 两种形态都兼容地取 id
+    pending = getattr(ctx.scheduler, "_pending_jobs", None)
+    if pending:
+        job_ids = {item[0].id if isinstance(item, tuple) else item.id for item in pending}
+    else:
+        job_ids = {job.id for job in ctx.scheduler.get_jobs()}
+    assert "escalation_sweep" in job_ids
+    if settings.retention_hours > 0:
+        assert "history_prune" in job_ids
+
+
+def test_forced_confidence_zero_not_swallowed(api):
+    """回归: forced_confidence=0.0 是合法注入值, `or` 判空会把它吞成 0.86."""
+    resp = api.post(
+        "/api/v1/detections",
+        json={"station_id": "ST-A", "forced_events": ["overflow"], "forced_confidence": 0.0},
+    )
+    assert resp.status_code == 200, resp.text
+    conf = resp.json()["detections"][0]["confidence"]
+    assert conf < 0.05, f"0.0 置信度被吞成默认值: {conf}"
+
+
+def test_edge_backlog_is_bounded(api):
+    """回归: 离线缓存 deque 有 maxlen 上限, 断网站点不能无限堆内存."""
+    backlog = api.app.state.ctx.pipeline.edge.state_of("ST-F")["backlog"]
+    assert backlog.maxlen is not None and backlog.maxlen > 0
+
+
+def test_dispatch_series_excludes_disabled(api):
+    """回归: /dispatch/series 与 predictions 同口径, 停用站点不进时序."""
+    api.delete("/api/v1/stations/ST-C")
+    series = api.get("/api/v1/dispatch/series").json()["series"]
+    assert "ST-C" not in {s["station_id"] for s in series}
+    preds = api.app.state.ctx.pipeline.predictions(station_ids=["ST-A"])
+    assert {p["station_id"] for p in preds} <= {"ST-A"}
+
+
+def test_stations_include_coordinates(api):
+    """回归: 站点卡片要出坐标 (控制台地图依赖), response_model 不能裁掉 lat/lng."""
+    station = api.get("/api/v1/stations").json()[0]
+    assert station["lat"] != 0.0 and station["lng"] != 0.0
+
+
+def test_overview_honors_station_scope(api):
+    """回归: overview/metrics 聚合按站点范围收窄 (行级隔离的最小验证)."""
+    feed(api, "ST-A", ["overflow"], frames=3)
+    ctx = api.app.state.ctx
+    scoped = ctx.pipeline.overview(station_ids=["ST-A"])
+    assert {s["id"] for s in scoped["stations"]} == {"ST-A"}
+    assert {c["station_id"] for c in scoped["cases"]} <= {"ST-A"}
+    metrics = ctx.pipeline.metrics(station_ids=["ST-A"])
+    assert metrics["edge"]["stations"] == 1

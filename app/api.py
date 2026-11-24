@@ -71,7 +71,8 @@ def _audit(request: Request, actor: Actor, action: str, target_type: str, target
            station_id: str | None = None, detail: str = "") -> None:
     """操作审计埋点: 只在 mutating 接口成功路径上调用, 失败/越权不落审计."""
     ctx_of(request).store.add_audit(
-        actor.id, actor.name, actor.role, action, target_type, target_id, station_id, detail
+        actor.id, actor.name, actor.role, action, target_type, target_id, station_id, detail,
+        community_id=actor.community_id,
     )
 
 
@@ -108,7 +109,6 @@ def health(request: Request) -> dict[str, object]:
         "stations": len(ctx.store.list_stations()),
         "sim_enabled": settings.sim_enabled,
         "reviewer": getattr(ctx.pipeline.reviewer, "name", "?"),
-        "db": str(settings.db_path),
     }
 
 
@@ -241,9 +241,9 @@ def meta() -> dict[str, object]:
 # --------------------------------------------------------------------------- #
 @router.get("/stations", response_model=list[StationOut], tags=["感知层"])
 def list_stations(request: Request, actor: Actor = Depends(require_permission("/stations", "read"))) -> list[dict]:
-    # 走轻量载荷而非完整 overview(): 站点列表不需要 stats/工单/帧/推送
-    data = ctx_of(request).pipeline.stations_payload()
-    return [s for s in data if s["id"] in actor.station_ids]
+    # 走轻量载荷而非完整 overview(): 站点列表不需要 stats/工单/帧/推送;
+    # 范围下推给 payload, 越界站点连预测/工单聚合都不必计算
+    return ctx_of(request).pipeline.stations_payload(station_ids=actor.station_ids)
 
 
 @router.post("/stations", response_model=StationOut, tags=["感知层"])
@@ -403,7 +403,7 @@ async def ingest_frame(
         ts=now(),
         frame_id=new_frame_id(),
         fill_ratio=fill_ratio,
-        phase=phase or "day",
+        phase=phase or "",  # 空值交给 ingest 按钟点回填, 不写死 "day"
         source="upload",
         image_b64=image_b64,
         forced_events=keys,
@@ -433,11 +433,12 @@ def detect_json(request: Request, payload: FrameIngestRequest, actor: Actor = De
         ts=now(),
         frame_id=new_frame_id(),
         fill_ratio=payload.fill_ratio,
-        phase=payload.phase or "day",
+        phase=payload.phase or "",
         source="upload",
         image_b64=payload.image_base64,
         forced_events=tuple(payload.forced_events),
-        meta={"forced_conf": payload.forced_confidence or 0.86},
+        # 显式 is not None: `or` 会把合法的 0.0 置信度吞掉, 无法注入零置信误报场景
+        meta={"forced_conf": payload.forced_confidence if payload.forced_confidence is not None else 0.86},
     )
     try:
         return ctx.pipeline.ingest_frame(frame)
@@ -467,8 +468,11 @@ def edge_link(request: Request, station_id: str, action: str, actor: Actor = Dep
     if action not in ("offline", "online", "flush"):
         raise HTTPException(status_code=400, detail="action 只支持 offline/online/flush")
     if action == "flush":
-        return ctx.pipeline.flush_station(station_id)
-    return ctx.pipeline.set_edge_online(station_id, action == "online")
+        out = ctx.pipeline.flush_station(station_id)
+    else:
+        out = ctx.pipeline.set_edge_online(station_id, action == "online")
+    _audit(request, actor, f"edge.{action}", "station", station_id, station_id)
+    return out
 
 
 @router.get("/frames", tags=["边缘层"])
@@ -515,12 +519,15 @@ def stream_control(
     ctx = ctx_of(request)
     if action == "start":
         try:
-            return ctx.streams.start(station_id, url=url)
+            out = ctx.streams.start(station_id, url=url)
         except (KeyError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-    if action == "stop":
-        return ctx.streams.stop(station_id)
-    raise HTTPException(status_code=400, detail="action 只支持 start/stop")
+    elif action == "stop":
+        out = ctx.streams.stop(station_id)
+    else:
+        raise HTTPException(status_code=400, detail="action 只支持 start/stop")
+    _audit(request, actor, f"stream.{action}", "station", station_id, station_id, url or "")
+    return out
 
 
 @router.get("/cases", tags=["应用层"])
@@ -734,7 +741,11 @@ def push_ack(request: Request, payload: PushAckRequest, actor: Actor = Depends(r
 @router.get("/audit/logs", tags=["应用层"])
 def audit_logs(request: Request, limit: int = Query(100, ge=1, le=500), actor: Actor = Depends(require_permission("/audit", "read"))) -> dict:
     """操作审计: 谁, 何时, 对哪个对象, 做了什么 (站点写操作/工单流转/账号管理)."""
-    return {"logs": ctx_of(request).store.list_audit(limit=limit, station_ids=actor.station_ids)}
+    return {
+        "logs": ctx_of(request).store.list_audit(
+            limit=limit, station_ids=actor.station_ids, community_id=actor.community_id
+        )
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -746,18 +757,25 @@ def predictions(request: Request, actor: Actor = Depends(require_permission("/di
     return {
         "threshold": settings.fill_forecast_threshold,
         "method": "EMA(alpha=%.2f) + 最小二乘斜率" % settings.forecast_ema_alpha,
-        "predictions": ctx.pipeline.predictions(),
+        "predictions": ctx.pipeline.predictions(station_ids=actor.station_ids),
     }
 
 
 @router.post("/dispatch/plan", tags=["调度层"])
 def build_plan(request: Request, actor: Actor = Depends(require_permission("/dispatch", "write"))) -> dict:
-    return ctx_of(request).pipeline.build_plan()
+    return ctx_of(request).pipeline.build_plan(station_ids=actor.station_ids)
 
 
 @router.get("/dispatch/plans", tags=["调度层"])
 def list_plans(request: Request, limit: int = Query(5, ge=1, le=20), actor: Actor = Depends(require_permission("/dispatch", "read"))) -> dict:
-    return {"plans": ctx_of(request).store.list_plans(limit)}
+    """历史清运计划; 计划是站点级路线, 站点范围外的 stops 一律剔除."""
+    scope = set(actor.station_ids)
+    plans = []
+    for plan in ctx_of(request).store.list_plans(limit):
+        payload = dict(plan["payload"])
+        payload["stops"] = [s for s in payload.get("stops") or [] if s.get("station_id") in scope]
+        plans.append({"id": plan["id"], "created_at": plan["created_at"], "payload": payload})
+    return {"plans": plans}
 
 
 @router.get("/dispatch/series", tags=["调度层"])
@@ -766,6 +784,9 @@ def fill_series(request: Request, limit: int = Query(40, ge=5, le=200), actor: A
     ctx = ctx_of(request)
     series = []
     for station in ctx.store.list_stations():
+        # 与 predictions 同口径: 停用站点与范围外站点都不进时序
+        if station.disabled or station.id not in actor.station_ids:
+            continue
         samples = ctx.store.fill_samples(station.id, limit=limit)
         series.append(
             {
@@ -806,15 +827,15 @@ def reviewer_info(request: Request, actor: Actor = Depends(require_permission("/
 @router.get("/reports/summary", tags=["应用层"])
 def report_summary(request: Request, actor: Actor = Depends(require_permission("/dashboard", "read"))) -> dict:
     """台账报表: 24 小时分布, 按事件类型统计, 状态/等级分布, 推送与核销."""
-    return ctx_of(request).store.report_summary()
+    return ctx_of(request).store.report_summary(station_ids=actor.station_ids)
 
 
 @router.get("/reports/digest", tags=["应用层"])
 def report_digest(request: Request, actor: Actor = Depends(require_permission("/dashboard", "read"))) -> dict:
     """当日 VLM 运营总结: 一段人话总结 + 主要问题 + 处置建议 (无 LLM 时走规则化总结)."""
     ctx = ctx_of(request)
-    summary = ctx.store.report_summary()
-    cases = ctx.store.list_cases(limit=200)
+    summary = ctx.store.report_summary(station_ids=actor.station_ids)
+    cases = ctx.store.list_cases(limit=200, station_ids=actor.station_ids)
     station_counter = Counter(case["station_name"] for case in cases)
     payload = {
         "date": summary.get("date"),
@@ -854,12 +875,12 @@ def report_digest(request: Request, actor: Actor = Depends(require_permission("/
 
 @router.get("/overview", tags=["总览"])
 def overview(request: Request, actor: Actor = Depends(require_permission("/dashboard", "read"))) -> dict:
-    return ctx_of(request).pipeline.overview()
+    return ctx_of(request).pipeline.overview(station_ids=actor.station_ids)
 
 
 @router.get("/metrics", tags=["总览"])
 def metrics(request: Request, actor: Actor = Depends(require_permission("/dashboard", "read"))) -> dict:
-    return ctx_of(request).pipeline.metrics()
+    return ctx_of(request).pipeline.metrics(station_ids=actor.station_ids)
 
 
 @router.post("/demo/scenario/{name}", response_model=ScenarioOut, tags=["演示"])

@@ -98,6 +98,8 @@ class StationOut(BaseModel):
     code: str
     name: str
     address: str
+    lat: float = 0.0
+    lng: float = 0.0
     camera: str
     edge_device: str
     online: bool
