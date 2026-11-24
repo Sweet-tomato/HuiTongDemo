@@ -49,8 +49,9 @@ class YoloOnnxBackend:
             self.session = ort.InferenceSession(str(self.path), providers=["CPUExecutionProvider"])
             inp = self.session.get_inputs()[0]
             self.input_name = inp.name
-            # 动态维度 (字符串/None) 时回退 640, Ultralytics 默认导出尺寸
-            self.imgsz = int(inp.shape[2]) if isinstance(inp.shape[2], int) else 640
+            # 动态维度 (字符串/None) 记 None, 推理时按实图尺寸定边长;
+            # 固定维度直接取导出值 (Ultralytics 默认 640)
+            self.imgsz = int(inp.shape[2]) if isinstance(inp.shape[2], int) else None
             self.names = self._read_names()
             self.loaded = True
         except Exception as exc:  # noqa: BLE001 - 单模型加载失败不阻断其余模型
@@ -58,6 +59,17 @@ class YoloOnnxBackend:
             self.session = None
             self.input_name = ""
             self.imgsz = 640
+
+    def input_size_for(self, image_bgr: Any) -> int:
+        """推理输入边长: 固定输入模型用 ONNX 导出尺寸;
+        动态输入按实图长边取 32 倍数并封顶 1280 -- 手机回传照片通常 3-4k 像素,
+        若一律压到 640, 小目标 (散落垃圾/烟点) 的细节全部丢失."""
+        if self.imgsz:
+            return self.imgsz
+        import math
+
+        h, w = image_bgr.shape[:2]
+        return min(1280, max(32, math.ceil(max(h, w) / 32) * 32))
 
     def _read_names(self) -> dict[int, str]:
         """从已建立的 session 读 names 元数据; 元数据缺失/畸形时返回空表."""
@@ -73,9 +85,9 @@ class YoloOnnxBackend:
     def preprocess(self, image_bgr: Any) -> tuple[Any, float, float, float]:
         """letterbox + BGR->RGB + 归一化 + NCHW, 返回 (blob, scale, pad_x, pad_y).
 
-        输入尺寸 (imgsz) 相同的多个模型可共享同一份 blob, 避免每模型重复预处理.
+        输入尺寸相同的多个模型可共享同一份 blob, 避免每模型重复预处理.
         """
-        blob, scale, pad_x, pad_y = _letterbox(image_bgr, self.imgsz)
+        blob, scale, pad_x, pad_y = _letterbox(image_bgr, self.input_size_for(image_bgr))
         blob = cv2.cvtColor(blob, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
         blob = np.transpose(blob, (2, 0, 1))[np.newaxis, ...]
         return blob, scale, pad_x, pad_y

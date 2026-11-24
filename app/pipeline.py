@@ -121,8 +121,9 @@ class Pipeline:
         frame.phase = frame.phase or current_phase()
         station.phase = frame.phase
 
-        # 推理不持全局锁: EdgeNode 按站点加锁保序, 跨站点 detect/track 真正并行.
-        # 全局锁只守规则引擎去抖与工单/台账写入 (µs 级, 见 tools/bench_pipeline.py),
+        # 推理不持全局锁: 跨站点 detect/track 可并行; 评审口径 demo 阶段
+        # 不上站点锁, 同站并发帧的跟踪/统计不保序属可接受代价.
+        # 全局锁只守规则引擎去抖与工单/台账写入 (µs 级),
         # 否则一次 ~1s 的 ONNX 推理会阻塞所有站点的帧
         result = self.edge.infer(frame)
         with self._lock:

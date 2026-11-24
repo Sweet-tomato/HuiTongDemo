@@ -109,17 +109,19 @@ class OnnxDetector:
 
         # 输入尺寸相同的模型共享一份 letterbox blob (多模型默认都是 640),
         # 每帧只做一次预处理而不是每模型一次. 预处理串行做在并行推理之前,
-        # 避免 worker 线程里重复 letterbox
+        # 避免 worker 线程里重复 letterbox;
+        # 动态输入模型按实图长边定边长, 同帧内解析结果一致所以仍能共享
         blobs: dict[int, tuple[Any, float, float, float]] = {}
         orig_hw = image.shape[:2]
         for model in self.models:
             backend = model["backend"]
-            if backend.imgsz not in blobs:
-                blobs[backend.imgsz] = backend.preprocess(image)
+            size = backend.input_size_for(image)
+            if size not in blobs:
+                blobs[size] = backend.preprocess(image)
 
         def run_model(model: dict[str, Any]) -> list[Any]:
             backend = model["backend"]
-            blob, scale, pad_x, pad_y = blobs[backend.imgsz]
+            blob, scale, pad_x, pad_y = blobs[backend.input_size_for(image)]
             try:
                 return backend.infer_blob(blob, self.conf, self.iou, scale, pad_x, pad_y, orig_hw)
             except Exception as exc:  # noqa: BLE001 - 单模型推理异常不丢整帧
@@ -127,8 +129,8 @@ class OnnxDetector:
                 return []
 
         if len(self.models) > 1:
-            # 各 session.run 相互独立且线程安全, 并行可省 ~1.4x 推理墙钟
-            # (tools/bench_onnx.py 实测); 每次临时建池的线程开销相对推理可忽略
+            # 各 session.run 相互独立且线程安全, 并行可省 ~1.4x 推理墙钟;
+            # 每次临时建池的线程开销相对推理可忽略
             from concurrent.futures import ThreadPoolExecutor
 
             with ThreadPoolExecutor(max_workers=len(self.models)) as pool:

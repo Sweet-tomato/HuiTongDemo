@@ -4,8 +4,6 @@ __pycache__/
 .venv/
 _*.py
 !**/__init__.py
-tools/bench/sidecar
-tools/bench/huitong_rs/target/
 
 # ---- 模型权重与演示素材（本机资产, 不入库, 运行时挂载/打包）----
 model/

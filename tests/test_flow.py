@@ -630,10 +630,10 @@ def test_yolo_backend_handles_both_output_layouts(api):
 
 
 def test_edge_infers_parallel_across_stations(api):
-    """回归: EdgeNode 站点锁——不同站点 detect 真并行, 同站点帧严格保序.
+    """回归: EdgeNode 无站点锁 (评审口径: demo 不上锁), 跨站点 detect 仍真并行.
 
-    推理已不再持 pipeline 全局锁; 若退化回"同站并发"会丢跟踪顺序,
-    若退化回"全局串行"则 ST-B 的 span 不会与任何 ST-A span 重叠.
+    若退化回"全局串行"则 ST-B 的 span 不会与任何 ST-A span 重叠;
+    同站并发帧的保序性在去掉站点锁后不再断言.
     """
     import threading
     import time
@@ -670,8 +670,6 @@ def test_edge_infers_parallel_across_stations(api):
     a_spans = sorted(s for s in spans if s[0] == "ST-A")
     b_spans = [s for s in spans if s[0] == "ST-B"]
     assert len(a_spans) == 2 and len(b_spans) == 1
-    # 同站两帧严格不重叠 (站点锁保序, 跟踪/帧统计依赖顺序)
-    assert a_spans[1][1] >= a_spans[0][2]
     # 跨站确实并行: B 的 100ms 窗口必然落在某一段 A 窗口内,
     # 全局串行实现下两个站点绝不重叠
     overlap = any(b_spans[0][1] < a[2] and a[1] < b_spans[0][2] for a in a_spans)

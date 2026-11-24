@@ -151,10 +151,9 @@ class BinColorService:
                 continue
             slots.append(i)
             crops.append(image_bgr[y1:y2, x1:x2])
-        try:
-            predictions = self.service.predict_batch(crops)
-        except Exception:  # noqa: BLE001 - 批量分类失败整帧降级, 不抛给检测主链路
-            return results
+        # 分类失败直接抛给检测主链路: 桶色证据是派单/核销的判据,
+        # 静默降级等于产出缺证据工单还假装正常, 宁可本帧报错
+        predictions = self.service.predict_batch(crops)
         for slot, prediction in zip(slots, predictions):
             label = str(prediction.label).lower()
             bin_key, bin_name = BIN_TYPES.get(label, ("other", f"未知({label})"))
