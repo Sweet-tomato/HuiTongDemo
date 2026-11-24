@@ -34,10 +34,11 @@ MODULE_TO_PACKAGE = {
     "playwright": "playwright",
     "torch": "torch",
     "torchvision": "torchvision",
+    "ultralytics": "ultralytics",
 }
 
 # 只在工具/测试里用, 或按需启用, 缺失只告警不失败
-OPTIONAL = {"playwright", "torch", "torchvision", "pytest"}
+OPTIONAL = {"playwright", "torch", "torchvision", "pytest", "ultralytics"}
 
 
 def imports_in(paths: list[pathlib.Path]) -> set[str]:
