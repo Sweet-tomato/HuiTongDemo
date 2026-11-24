@@ -14,8 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .config import settings
-
+from app.core.config import settings
 BIN_TYPES: dict[str, tuple[str, str]] = {
     "blue": ("recyclable", "可回收物"),
     "green": ("kitchen", "厨余垃圾"),

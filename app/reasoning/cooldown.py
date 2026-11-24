@@ -12,8 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .config import settings
-
+from app.core.config import settings
 # 本系统事件键 -> 冷却表里的类别
 _CATEGORY_MAP: dict[str, str] = {
     "fire": "fire",

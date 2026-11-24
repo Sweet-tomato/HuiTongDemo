@@ -16,10 +16,9 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .config import settings
-from .contracts import Detection, FramePacket
-from .yolo_backend import YoloOnnxBackend
-
+from app.core.config import settings
+from app.core.contracts import Detection, FramePacket
+from app.perception.yolo_backend import YoloOnnxBackend
 logger = logging.getLogger(__name__)
 
 # Ultralytics 类别名 -> 本系统事件键 (bin 表示桶体, 只做颜色/类型标注, 不单独告警)

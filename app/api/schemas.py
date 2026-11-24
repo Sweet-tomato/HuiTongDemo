@@ -10,8 +10,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-from . import taxonomy
-
+from app.core import taxonomy
 
 class StationCreate(BaseModel):
     name: str = Field(..., max_length=40, description="站点名称")

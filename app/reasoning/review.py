@@ -10,10 +10,9 @@ from __future__ import annotations
 import json
 import time
 
-from . import taxonomy
-from .config import settings
-from .contracts import ReviewRequest, ReviewVerdict
-
+from app.core import taxonomy
+from app.core.config import settings
+from app.core.contracts import ReviewRequest, ReviewVerdict
 SYSTEM_PROMPT = (
     "你是社区垃圾站点的告警研判助手（VLM），输入是边缘 YOLO 模型产生的结构化告警以及该站点近期告警列表。"
     "请完成四件事：①语义聚合——若与近期某条告警属于同一起事件（同站点、短时间、因果相关），"

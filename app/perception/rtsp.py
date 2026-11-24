@@ -15,9 +15,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable
 
-from ..config import settings
-from ..utils import mask_url_credentials
-
+from app.core.config import settings
+from app.core.utils import mask_url_credentials
 
 @dataclass(slots=True)
 class StreamConfig:
@@ -190,8 +189,7 @@ class StreamManager:
         self._lock = threading.RLock()
 
     def _on_frame(self, station_id: str, image_b64: str, ts: datetime) -> None:
-        from ..contracts import FramePacket
-
+        from app.core.contracts import FramePacket
         self.pipeline.ingest_frame(
             FramePacket(station_id=station_id, ts=ts, image_b64=image_b64, source="rtsp")
         )

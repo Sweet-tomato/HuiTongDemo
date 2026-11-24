@@ -15,10 +15,9 @@ from collections import deque
 from datetime import datetime
 from typing import Any
 
-from .contracts import Detection, EdgeResult, FramePacket
-from .config import settings
-from .utils import clamp, new_frame_id, rng
-
+from app.core.contracts import Detection, EdgeResult, FramePacket
+from app.core.config import settings
+from app.core.utils import clamp, new_frame_id, rng
 # 检测框的归一化模板 (x1,y1,x2,y2), 只为让前端画框有位置感
 _BBOX_TEMPLATES: dict[str, tuple[float, float, float, float]] = {
     "overflow": (0.30, 0.35, 0.62, 0.80),

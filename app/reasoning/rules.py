@@ -10,11 +10,10 @@ import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from . import taxonomy
-from .config import settings
-from .contracts import Detection, RuleContext, RuleDecision
-from .cooldown import CooldownPolicy
-
+from app.core import taxonomy
+from app.core.config import settings
+from app.core.contracts import Detection, RuleContext, RuleDecision
+from app.reasoning.cooldown import CooldownPolicy
 
 @dataclass(slots=True)
 class _Track:

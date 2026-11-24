@@ -12,17 +12,15 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from . import taxonomy
-from .agent_provider import get_judgment_provider
-from .contracts import (
-    Detection,
+from app.core import taxonomy
+from app.reasoning.agent_provider import get_judgment_provider
+from app.core.contracts import (    Detection,
     ReviewRequest,
     ReviewVerdict,
     VerifyOutcome,
     VerifyRequest,
 )
-from .review import MockVlmReviewer
-
+from app.reasoning.review import MockVlmReviewer
 _SEVERITY_TO_LEVEL = {"critical": "P0", "warning": "P1", "info": "P2"}
 _LEVEL_TO_SEVERITY = {"P0": "critical", "P1": "warning", "P2": "info"}
 
@@ -224,8 +222,7 @@ class ChainedVerifier:
     name = "re-detect+vlm"
 
     def __init__(self, detector: Any, vlm: AgentVlmVerifier | None = None) -> None:
-        from .ops import ReDetectVerifier
-
+        from app.analytics.ops import ReDetectVerifier
         self.redetect = ReDetectVerifier(detector)
         self.vlm = vlm
 

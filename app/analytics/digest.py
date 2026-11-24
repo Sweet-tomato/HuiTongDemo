@@ -10,9 +10,8 @@ import json
 import time
 from typing import Any
 
-from . import taxonomy
-from .config import settings
-
+from app.core import taxonomy
+from app.core.config import settings
 DIGEST_PROMPT = (
     "你是社区垃圾分类站点的运营分析助手。根据当日结构化事件统计，写一份面向物业与社区管理者的日报。"
     "要求：①3~4 句中文总结，点出总量、最严重的等级、最集中的站点与事件类型；"

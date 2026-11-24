@@ -6,10 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from app.config import settings
-from app.contracts import Detection
-from app.fill_estimate import VisionFillEstimator
-
+from app.core.config import settings
+from app.core.contracts import Detection
+from app.perception.fill_estimate import VisionFillEstimator
 # 视觉样张体量大不入库; 只有本地放了样张才跑依赖它的用例
 SAMPLE = Path(__file__).resolve().parents[1] / "samples" / "station-sample-1.jpg"
 needs_sample = pytest.mark.skipif(not SAMPLE.exists(), reason=f"requires local sample {SAMPLE}")

@@ -26,10 +26,9 @@ from sqlalchemy import ForeignKey, String, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from . import taxonomy
-from .config import settings
-
-SECURITY_DIR = Path(__file__).resolve().parent / "security"
+from app.core import taxonomy
+from app.core.config import settings
+SECURITY_DIR = Path(__file__).resolve().parent.parent / "security"
 MODEL_PATH = SECURITY_DIR / "model.conf"
 POLICY_PATH = SECURITY_DIR / "policy.csv"
 

@@ -5,12 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from .config import settings
-from .db import Store
-from .perception.rtsp import StreamManager
-from .pipeline import Pipeline
-from .sim import StationSimulator
-
+from app.core.config import settings
+from app.storage.db import Store
+from app.perception.rtsp import StreamManager
+from app.pipeline import Pipeline
+from app.simulation.sim import StationSimulator
 
 @dataclass(slots=True)
 class AppContext:

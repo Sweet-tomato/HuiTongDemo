@@ -10,11 +10,10 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .api import router
-from .auth import auth_backend, fastapi_users, init_auth
-from .config import settings
-from .context import build_context
-
+from app.api.api import router
+from app.api.auth import auth_backend, fastapi_users, init_auth
+from app.core.config import settings
+from app.context import build_context
 BASE_DIR = Path(__file__).resolve().parent
 TEMPLATE_DIR = BASE_DIR / "templates"
 

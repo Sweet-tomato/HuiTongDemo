@@ -14,11 +14,10 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Reques
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response
 
-from . import taxonomy
-from .config import settings
-from .pipeline import taxonomy_payload
-from .schemas import (
-    AckRequest,
+from app.core import taxonomy
+from app.core.config import settings
+from app.pipeline import taxonomy_payload
+from app.api.schemas import (    AckRequest,
     CaseDetailOut,
     CaseOut,
     EscalateRequest,
@@ -34,8 +33,7 @@ from .schemas import (
     UserOut,
     UserUpdateRequest,
 )
-from .auth import (
-    Actor,
+from app.api.auth import (    Actor,
     User,
     create_community_user,
     current_user_optional,
@@ -45,9 +43,8 @@ from .auth import (
     require_station,
     update_community_user,
 )
-from .contracts import FramePacket
-from .utils import new_frame_id, now, ts
-
+from app.core.contracts import FramePacket
+from app.core.utils import new_frame_id, now, ts
 router = APIRouter()
 
 # 入站图像体积上限 (base64 字符数): 与 /cases/{id}/handle 的照片上限保持一致,

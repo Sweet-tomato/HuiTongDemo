@@ -13,9 +13,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from .config import settings
-from .contracts import Detection, FramePacket
-
+from app.core.config import settings
+from app.core.contracts import Detection, FramePacket
 # 事件键 -> 稳定整数 id(轨迹只在同类检测间匹配)
 _CLASS_IDS: dict[str, int] = {
     "bin": 0,

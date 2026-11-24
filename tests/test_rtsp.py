@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from app.config import settings
+from app.core.config import settings
 from app.perception.rtsp import StreamConfig, StreamManager, StreamWorker, _Capture
 
 

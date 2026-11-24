@@ -9,9 +9,8 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from .config import settings
-from .contracts import Detection, FramePacket
-
+from app.core.config import settings
+from app.core.contracts import Detection, FramePacket
 # Ecoscout 的 class_id -> 本系统事件键 (见 Ecoscout app/constants.py::ALL_CLASSES)
 ECOSCOUT_CLASS_MAP: dict[int, str | None] = {
     0: "bin",       # 垃圾桶

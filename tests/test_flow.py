@@ -3,10 +3,15 @@
 运行: python -m pytest tests -q
 """
 
+
+
 from __future__ import annotations
 
-from app import taxonomy
-from app.config import settings
+
+
+from app.core import taxonomy
+
+from app.core.config import settings
 from conftest import PHOTO, feed
 
 
@@ -170,6 +175,7 @@ def test_edge_offline_caches_then_flushes(api):
 
 def test_forecast_and_route_plan(api):
     ctx = api.app.state.ctx
+
     from datetime import datetime, timedelta
 
     start = datetime.now() - timedelta(minutes=40)
@@ -210,8 +216,8 @@ def test_metrics_shape(api):
 
 def test_normalize_strips_escaped_bom():
     """fire_smoke_p2.onnx 的 names 含字面 \\ufeff 文本, 归一化后须能映射 fire."""
-    from app.edge_onnx import _normalize
 
+    from app.perception.edge_onnx import _normalize
     assert _normalize("\\ufeffFire") == "fire"
     assert _normalize("﻿Fire") == "fire"  # 真 BOM 字符 (显式 \ufeff)
 
@@ -270,14 +276,14 @@ def test_ecoscout_http_detector_maps_and_reports_failure():
     """B. HTTP 模式: 映射 Ecoscout 返回结构, 失败时返回 None 以便降级."""
     import base64
     import io
+
     from datetime import datetime
 
     import httpx
+
     from PIL import Image
-
-    from app.contracts import FramePacket
-    from app.edge_http import EcoscoutHttpDetector
-
+    from app.core.contracts import FramePacket
+    from app.perception.edge_http import EcoscoutHttpDetector
     buf = io.BytesIO()
     Image.new("RGB", (64, 64), (200, 200, 200)).save(buf, format="PNG")
     image = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
@@ -319,16 +325,16 @@ def test_http_mode_degrades_to_twin(api):
     """B. HTTP 不可用时该帧降级数字孪生, 主链路不中断."""
     import base64
     import io
+
     from datetime import datetime
 
     import httpx
+
     from PIL import Image
-
-    from app.contracts import FramePacket
-    from app.edge_http import EcoscoutHttpDetector
-    from app.edge_onnx import HybridDetector
-    from app.edge import SimulatedDetector
-
+    from app.core.contracts import FramePacket
+    from app.perception.edge_http import EcoscoutHttpDetector
+    from app.perception.edge_onnx import HybridDetector
+    from app.perception.edge import SimulatedDetector
     buf = io.BytesIO()
     Image.new("RGB", (64, 64), (200, 200, 200)).save(buf, format="PNG")
     image = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
@@ -349,11 +355,10 @@ def test_http_mode_degrades_to_twin(api):
 
 def test_reviewer_uses_bin_evidence(api):
     """A. 桶体颜色证据进入研判与工单文案."""
+
     from datetime import datetime
-
-    from app.contracts import ReviewRequest
-    from app.review import MockVlmReviewer
-
+    from app.core.contracts import ReviewRequest
+    from app.reasoning.review import MockVlmReviewer
     verdict = MockVlmReviewer().review(
         ReviewRequest(
             case_id="C-TEST",
@@ -380,14 +385,14 @@ def test_http_mode_sends_persist_false(api):
     """B. 默认调用 Ecoscout 时带 persist=false & with_image=false, 避免重复台账与多余带宽."""
     import base64
     import io
+
     from datetime import datetime
 
     import httpx
+
     from PIL import Image
-
-    from app.contracts import FramePacket
-    from app.edge_http import EcoscoutHttpDetector
-
+    from app.core.contracts import FramePacket
+    from app.perception.edge_http import EcoscoutHttpDetector
     buf = io.BytesIO()
     Image.new("RGB", (64, 64), (210, 210, 210)).save(buf, format="PNG")
     frame = FramePacket(
@@ -416,13 +421,12 @@ def test_http_mode_sends_persist_false(api):
 
 def test_agent_reviewer_and_cooldown_and_tracker(api):
     """自包含的研判智能体 / 分级冷却表 / IoU 跟踪."""
+
     from datetime import datetime
-
-    from app.agent import AgentReviewer
-    from app.contracts import Detection, FramePacket, ReviewRequest
-    from app.cooldown import CooldownPolicy
-    from app.tracker import IoUTracker
-
+    from app.reasoning.agent import AgentReviewer
+    from app.core.contracts import Detection, FramePacket, ReviewRequest
+    from app.reasoning.cooldown import CooldownPolicy
+    from app.perception.tracker import IoUTracker
     # 研判: stub provider 走本地规则实现, 也能映射成我们的 verdict
     reviewer = AgentReviewer()
     assert reviewer.available
@@ -462,9 +466,9 @@ def test_agent_reviewer_and_cooldown_and_tracker(api):
 
 def test_post_rules_bin_association_and_fire_priority(api):
     """检测后处理: 火焰优先抑制垃圾类; 满溢/落地垃圾关联最近桶体."""
-    from app.contracts import Detection
-    from app.pipeline import Pipeline
 
+    from app.core.contracts import Detection
+    from app.pipeline import Pipeline
     detections = [
         Detection(class_key="bin", confidence=0.8, bbox=(0.1, 0.3, 0.3, 0.9), bin_color="blue",
                   bin_type="recyclable", bin_type_name="可回收物（蓝色桶）"),
@@ -525,12 +529,11 @@ def test_vlm_semantic_merge_across_types(api):
 
 def test_merge_picks_newest_recent_alert(api):
     """回归: recent_alerts 按创建时间倒序, 语义聚合须并入 [0] 最近一条而非 [-1] 最旧一条."""
+
     from datetime import datetime
-
-    from app.agent import AgentReviewer
-    from app.contracts import ReviewRequest
-    from app.review import MockVlmReviewer
-
+    from app.reasoning.agent import AgentReviewer
+    from app.core.contracts import ReviewRequest
+    from app.reasoning.review import MockVlmReviewer
     recent = [
         {"case_id": "C-NEW", "event_type": "overflow", "status": "pushed", "level": "P1", "age_seconds": 30},
         {"case_id": "C-OLD", "event_type": "litter", "status": "pushed", "level": "P2", "age_seconds": 200},
@@ -562,8 +565,8 @@ def test_merge_picks_newest_recent_alert(api):
 
 def test_builtin_cooldown_is_not_scaled(api):
     """回归: builtin 模式 = 统一 EDGE_COOLDOWN_SECONDS, 不乘 COOLDOWN_SCALE."""
-    from app.cooldown import CooldownPolicy
 
+    from app.reasoning.cooldown import CooldownPolicy
     original = (settings.cooldown_mode, settings.cooldown_scale, settings.edge_cooldown_seconds)
     try:
         settings.cooldown_scale = 0.1
@@ -582,8 +585,8 @@ def test_builtin_cooldown_is_not_scaled(api):
 
 def test_decode_malformed_base64_returns_none(api):
     """回归: 畸形 base64 按"无图"返回 None, 不能让 binascii.Error 冒成 500."""
-    from app.edge_onnx import OnnxDetector
 
+    from app.perception.edge_onnx import OnnxDetector
     assert OnnxDetector._decode("!!!not-base64!!!") is None
     assert OnnxDetector._decode("a" * 7) is None  # 非法 padding -> binascii.Error
     assert OnnxDetector._decode(f"data:image/jpeg;base64,{'a' * 7}") is None
@@ -592,12 +595,11 @@ def test_decode_malformed_base64_returns_none(api):
 
 def test_yolo_backend_handles_both_output_layouts(api):
     """回归: predict 按 names 判定布局, (1,4+C,N) 与 (1,N,4+C) 解出同一检测."""
+
     from pathlib import Path
 
     import numpy as np
-
-    from app.yolo_backend import YoloOnnxBackend
-
+    from app.perception.yolo_backend import YoloOnnxBackend
     class _FakeSession:
         def __init__(self, output):
             self.output = output
@@ -637,11 +639,10 @@ def test_edge_infers_parallel_across_stations(api):
     """
     import threading
     import time
+
     from datetime import datetime
-
-    from app.contracts import FramePacket
-    from app.edge import EdgeNode
-
+    from app.core.contracts import FramePacket
+    from app.perception.edge import EdgeNode
     spans: list[tuple[str, float, float]] = []
     spans_lock = threading.Lock()
 
@@ -704,10 +705,10 @@ def test_report_digest_rule_fallback(api):
 
 def test_vlm_verifier_fail_closed_on_degraded(api):
     """VLM 核验降级时必须判不通过 (fail-closed), 不能因为"有照片"就放行."""
-    from app.agent import AgentVlmVerifier
-    from app.contracts import VerifyRequest, FramePacket
-    from app.utils import now
 
+    from app.reasoning.agent import AgentVlmVerifier
+    from app.core.contracts import VerifyRequest, FramePacket
+    from app.core.utils import now
     class FakeProvider:
         name = "langchain"
 
@@ -906,10 +907,9 @@ def test_detections_image_too_large(api):
 
 def test_prune_history(api):
     """时序表 TTL 清理: 过期的 fill_samples / edge_frames / audit_logs 被清掉, 新数据保留."""
+
     from datetime import datetime, timedelta
-
-    from app.utils import ts
-
+    from app.core.utils import ts
     store = api.app.state.ctx.store
     old = datetime.now() - timedelta(hours=48)
     store.add_fill_sample("ST-A", 0.5, at=old)
@@ -937,11 +937,10 @@ def test_prune_history(api):
 
 def test_tracker_is_scoped_per_station(api):
     """IoU 跟踪按站点隔离: 不同站点的框不能续上同一 track_id."""
+
     from datetime import datetime
-
-    from app.contracts import Detection, FramePacket
-    from app.tracker import IoUTracker
-
+    from app.core.contracts import Detection, FramePacket
+    from app.perception.tracker import IoUTracker
     tracker = IoUTracker()
     if not tracker.available:
         import pytest
@@ -968,8 +967,8 @@ def test_roles_for_escalation_expands_audience():
 
 def test_phase_backfilled_by_clock(api):
     """回归: 上传帧 phase 缺省时按钟点回填并落库, 不再恒为种子值 day."""
-    from app.utils import current_phase
 
+    from app.core.utils import current_phase
     feed(api, "ST-A", [], frames=1)
     station = api.app.state.ctx.store.get_station("ST-A")
     assert station.phase == current_phase()

@@ -9,10 +9,9 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from .config import settings
-from .contracts import FillPrediction, FillSample, RoutePlan, RouteStop, Station
-from .utils import haversine_km, now
-
+from app.core.config import settings
+from app.core.contracts import FillPrediction, FillSample, RoutePlan, RouteStop, Station
+from app.core.utils import haversine_km, now
 
 class EmaForecaster:
     """指数平滑 + 最小二乘斜率, 预测到达满溢阈值的时间窗."""
