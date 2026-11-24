@@ -122,3 +122,92 @@ def test_stream_api_permissions_when_auth_on(api):
         assert api.post("/api/v1/stations/ST-A/stream/start").status_code == 401
     finally:
         settings.auth_enabled = original
+
+
+# ---------------------------------------------------------------------------
+# ffmpeg 直通链路
+# ---------------------------------------------------------------------------
+
+def test_capture_cmd_live_flags():
+    from app.media.ffmpeg import CaptureSpec, build_capture_cmd
+
+    cmd = build_capture_cmd(
+        CaptureSpec(url="rtsp://demo/live", width=1280, height=720, target_fps=8, hwaccel="none")
+    )
+    joined = " ".join(cmd)
+    assert "-rtsp_transport" in cmd
+    assert "-fflags" in cmd and "nobuffer" in cmd
+    assert "fps=8.000000" in joined
+
+
+def test_ffmpeg_capture_reads_raw_frames(video):
+    from app.media.ffmpeg import FFmpegCapture, find_ffmpeg
+
+    try:
+        find_ffmpeg()
+    except Exception:
+        pytest.skip("未安装 ffmpeg")
+    cap = FFmpegCapture(video, target_fps=10, loop=False, hwaccel="none")
+    try:
+        frames = [cap.read() for _ in range(3)]
+    finally:
+        cap.release()
+    assert all(frame is not None for frame in frames)
+    assert frames[0].shape == (120, 160, 3)
+    assert cap.backend == "ffmpeg"
+
+
+def test_capture_falls_back_to_opencv(video, monkeypatch):
+    from app.perception import rtsp
+
+    monkeypatch.setattr(rtsp.settings, "rtsp_use_ffmpeg", False)
+    cap = rtsp._open_capture(video, True, 10)
+    try:
+        assert cap.backend == "cv2"
+        assert cap.read() is not None
+    finally:
+        cap.release()
+
+
+def test_worker_raw_sample_and_decoupling(video):
+    """处理慢时必须继续拉流并丢旧帧，而不是把 RTSP 缓冲拖满。"""
+    samples = []
+
+    def slow(sample):
+        samples.append(sample)
+        time.sleep(0.15)
+
+    worker = StreamWorker(
+        StreamConfig(station_id="ST-R", url=video, target_fps=10, loop=True),
+        on_sample=slow,
+    )
+    worker.start()
+    time.sleep(1.4)
+    worker.stop()
+
+    assert samples, "应至少处理一帧"
+    assert samples[0].image is not None
+    assert samples[0].image_b64 is None, "原始帧路径不应强制 JPEG 编码"
+    assert worker.stats.decode_backend == "ffmpeg"
+    assert worker.stats.captured_frames >= worker.stats.frames
+    assert worker.stats.dropped_frames >= 1
+    assert worker.stats.queue_depth <= 1
+
+
+def test_manager_passes_raw_frame_to_pipeline(api, video, monkeypatch):
+    ctx = api.app.state.ctx
+    packets = []
+    original = ctx.pipeline.ingest_frame
+
+    def spy(frame):
+        packets.append(frame)
+        return original(frame)
+
+    monkeypatch.setattr(ctx.pipeline, "ingest_frame", spy)
+    ctx.streams.start("ST-A", url=video)
+    time.sleep(1.2)
+    ctx.streams.stop("ST-A")
+
+    assert packets, "StreamManager 应把帧送入 pipeline"
+    assert any(getattr(packet, "image", None) is not None for packet in packets)
+    assert all(packet.source == "rtsp" for packet in packets)

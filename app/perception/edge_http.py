@@ -86,7 +86,8 @@ class EcoscoutHttpDetector:
     # ------------------------------------------------------------------ #
     def try_detect(self, frame: FramePacket) -> list[Detection] | None:
         """返回 None 表示调用失败 (调用方据此降级), 返回 [] 表示成功但没有目标."""
-        if not frame.image_b64:
+        image_b64 = self._image_b64(frame)
+        if not image_b64:
             return []
         started = time.perf_counter()
         self.calls += 1
@@ -94,14 +95,14 @@ class EcoscoutHttpDetector:
             resp = self._http().post(
                 self.base_url + "/api/detect/base64",
                 params=self.query_params(),
-                json={"image": frame.image_b64},
+                json={"image": image_b64},
                 timeout=self.timeout,
             )
             resp.raise_for_status()
             payload = resp.json()
             self.last_latency_ms = (time.perf_counter() - started) * 1000
             self.last_error = None
-            return self._to_detections(payload, self._image_size(frame.image_b64))
+            return self._to_detections(payload, self._image_size(image_b64))
         except Exception as exc:  # noqa: BLE001 - 超时/连接失败/HTTP 错误都走降级
             self.errors += 1
             self.last_error = f"{type(exc).__name__}: {exc}"
@@ -110,6 +111,23 @@ class EcoscoutHttpDetector:
 
     def detect(self, frame: FramePacket) -> list[Detection]:
         return self.try_detect(frame) or []
+
+    @staticmethod
+    def _image_b64(frame: FramePacket) -> str | None:
+        """HTTP 模式只接受 base64；原始帧按需编码一次，避免感知层强制 JPEG。"""
+        if frame.image_b64:
+            return frame.image_b64
+        image = getattr(frame, "image", None)
+        if image is None:
+            return None
+        import base64
+
+        import cv2
+
+        ok, buf = cv2.imencode(".jpg", image, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+        if not ok:
+            return None
+        return "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode()
 
     @staticmethod
     def _image_size(image_b64: str | None) -> tuple[int, int]:

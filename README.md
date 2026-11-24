@@ -22,6 +22,8 @@
 | `docs/openapi.business.json` | 过滤后的机器可读规范（可生成前端 TS 类型），由 `tools/export_business_openapi.py` 导出 |
 | `docs/架构说明.md` | 五层数据流、模块职责、数据表、关键设计取舍 |
 | `docs/设计决策说明.md` | 主链路的实现约束、异常分支与测试背景 |
+| `docs/视频链路-ffmpeg设计.md` | 感知层 ffmpeg 拉流、解码侧抽帧、采集/推理解耦与端侧配置 |
+| `docs/视频链路-阶段报告.md` | 本阶段改动、实测数据、测试口径与后续计划 |
 
 ---
 
