@@ -198,7 +198,9 @@ python tools/check_business_doc.py
 
 ## 9. Android 监控节点
 
-用 Android Studio 打开 [mobile/android](mobile/android/)，使用 JDK 17、Android SDK 34，在 Android 8.1（API 27）及以上设备运行。将 [MainActivity](mobile/android/app/src/main/java/com/example/garbage/mobile/MainActivity.java) 中的 `BASE_URL` 设为手机能访问的后端地址（带 `/api/v1`），将 `STATION_ID` 设为已注册站点。局域网联调时让 Uvicorn 监听主机的局域网地址。本机快速开始命令只监听回环地址。
+用 Android Studio 打开 [mobile/android](mobile/android/)，使用 JDK 17、Android SDK 34，在 Android 8.1（API 27）及以上设备运行。用 USB 连接手机，开启并授权 USB 调试。按第 1 节在电脑上启动后端，再在电脑上执行 `adb reverse tcp:8020 tcp:8020`，将手机的 8020 端口转发到电脑的回环端口。
+
+将 [MainActivity](mobile/android/app/src/main/java/com/example/garbage/mobile/MainActivity.java) 中的 `BASE_URL` 设为 `http://127.0.0.1:8020/api/v1`，`STATION_ID` 设为已注册站点（例如 `ST-A`），然后构建并运行应用。
 
 授权摄像头后，Camera2 采集 JPEG，程序每两秒把最新画面发往 `POST /api/v1/detections`。[客户端](mobile/android/app/src/main/java/com/example/garbage/mobile/HuitongClient.java) 也封装了登录、待办、接单和处置接口。当前监控入口直接开始送帧，启用后端认证时需先调用登录方法。
 
