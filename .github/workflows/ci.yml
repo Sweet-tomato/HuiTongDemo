@@ -3,12 +3,29 @@ name: CI
 on:
   push:
   pull_request:
+    types: [opened, reopened, synchronize, closed, labeled, unlabeled, assigned, unassigned, review_requested]
+  pull_request_review:
+    types: [submitted, dismissed]
+  pull_request_review_comment:
+    types: [created, edited]
+  issue_comment:
+    types: [created, edited]
+  issues:
+    types: [opened, closed, reopened, labeled, assigned]
+  create:
+  delete:
+  fork:
+  watch:
+    types: [started]
+  release:
+    types: [published, deleted]
   workflow_dispatch:
 
 jobs:
   # 静态层：只装 ruff，不装项目依赖，秒级完成
   static-check:
     name: 代码规则与静态检查
+    if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -27,6 +44,7 @@ jobs:
   # 运行层：装精简依赖（排除 torch/torchvision），跑单元测试 + 文档一致性
   test:
     name: 单元测试与文档校验
+    if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     env:
       BIN_COLOR_ENABLED: "0"
@@ -48,7 +66,7 @@ jobs:
       - name: 文档一致性校验（离线，无需启动 8020）
         run: python tools/check_business_doc.py
 
-  # 通知层：任一检查失败或成功都推送到企业微信群机器人
+  # 通知层：任何 GitHub 操作都推送到企业微信群机器人
   # 需在仓库 Settings → Secrets → Actions 配置 WECHAT_WEBHOOK_URL
   # （企业微信群 → 设置 → 群机器人 → 添加 → 复制 Webhook 地址）
   notify:
@@ -57,15 +75,29 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: 发送 CI 结果
+      - name: 发送事件通知
         env:
           WEBHOOK_URL: ${{ secrets.WECHAT_WEBHOOK_URL }}
           STATIC_RESULT: ${{ needs.static-check.result }}
           TEST_RESULT: ${{ needs.test.result }}
-          BRANCH: ${{ github.ref_name }}
-          COMMIT_SHA: ${{ github.sha }}
-          ACTOR: ${{ github.actor }}
           EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          ACTOR: ${{ github.actor }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          REVIEW_STATE: ${{ github.event.review.state }}
+          REVIEW_BODY: ${{ github.event.review.body }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          REF_TYPE: ${{ github.event.ref_type }}
+          REF_NAME: ${{ github.event.ref }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_NAME: ${{ github.event.release.name }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           python3 - <<'PY'
@@ -75,19 +107,68 @@ jobs:
           if not url:
               print("::notice::未配置 WECHAT_WEBHOOK_URL，跳过推送")
               raise SystemExit(0)
-          static = os.environ["STATIC_RESULT"]
-          test = os.environ["TEST_RESULT"]
-          ok = static == "success" and test == "success"
-          icon = "✅" if ok else "❌"
-          title = "CI 通过" if ok else "CI 失败"
-          sha = os.environ["COMMIT_SHA"][:7]
+
+          event = os.environ.get("EVENT_NAME", "")
+          action = os.environ.get("EVENT_ACTION", "")
+          actor = os.environ.get("ACTOR", "unknown")
+          ref = os.environ.get("REF", "")
+          repo = os.environ.get("REPO", "")
+
+          labels = {
+              "push": "代码推送", "pull_request": "PR 变更",
+              "pull_request_review": "PR 评审", "pull_request_review_comment": "PR 行内评论",
+              "issue_comment": "评论", "issues": "Issue 变更",
+              "create": "创建分支/标签", "delete": "删除分支/标签",
+              "fork": "Fork", "watch": "Star", "release": "Release",
+              "workflow_dispatch": "手动触发",
+          }
+          title = labels.get(event, event)
+
+          detail = ""
+          if event == "push":
+              detail = f"`{ref}` · `{os.environ.get('SHA', '')[:7]}`"
+          elif event == "pull_request":
+              num = os.environ.get("PR_NUMBER", "")
+              ptitle = os.environ.get("PR_TITLE", "")
+              detail = f"#{num} {ptitle}（{action}）\n> 链接：{os.environ.get('PR_URL', '')}"
+          elif event == "pull_request_review":
+              num = os.environ.get("PR_NUMBER", "")
+              state = os.environ.get("REVIEW_STATE", "")
+              body = (os.environ.get("REVIEW_BODY") or "")[:120]
+              detail = f"PR #{num} · {state}" + (f"\n> {body}" if body else "")
+          elif event in ("pull_request_review_comment", "issue_comment"):
+              num = os.environ.get("PR_NUMBER") or os.environ.get("ISSUE_NUMBER", "")
+              body = (os.environ.get("COMMENT_BODY") or "")[:120]
+              detail = f"#{num}\n> {body}"
+          elif event == "issues":
+              num = os.environ.get("ISSUE_NUMBER", "")
+              ititle = os.environ.get("ISSUE_TITLE", "")
+              detail = f"#{num} {ititle}（{action}）"
+          elif event in ("create", "delete"):
+              detail = f"{os.environ.get('REF_TYPE', '')} `{os.environ.get('REF_NAME', '')}`"
+          elif event == "release":
+              detail = f"`{os.environ.get('RELEASE_TAG', '')}` {os.environ.get('RELEASE_NAME', '')}（{action}）"
+          elif event == "fork":
+              detail = f"仓库被 fork"
+          elif event == "watch":
+              detail = f"仓库获得 Star"
+
+          static = os.environ.get("STATIC_RESULT", "")
+          test = os.environ.get("TEST_RESULT", "")
+          ci_line = ""
+          if event in ("push", "pull_request", "workflow_dispatch"):
+              ok = static == "success" and test == "success"
+              icon = "✅" if ok else "❌"
+              title = f"{icon} CI {'通过' if ok else '失败'}"
+              ci_line = f"> 静态检查：{static} | 测试：{test}\n"
+
           content = (
-              f"{icon} **{title}**\n"
-              f"> 分支：`{os.environ['BRANCH']}`\n"
-              f"> 提交：`{sha}` by {os.environ['ACTOR']}\n"
-              f"> 触发：{os.environ['EVENT_NAME']}\n"
-              f"> 静态检查：{static} | 测试：{test}\n"
-              f"> [查看运行详情]({os.environ['RUN_URL']})"
+              f"🔔 **{title}**\n"
+              f"> 仓库：`{repo}`\n"
+              f"> 操作者：{actor}\n"
+              + (f"> {detail}\n" if detail else "")
+              + ci_line
+              + f"> [查看运行详情]({os.environ.get('RUN_URL', '')})"
           )
           payload = {"msgtype": "markdown", "markdown": {"content": content}}
           req = urllib.request.Request(
