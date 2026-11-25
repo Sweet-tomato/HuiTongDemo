@@ -306,7 +306,7 @@ image: Any | None = None  # BGR ndarray，RTSP 直通
 | RTSP 尺寸探测多一次连接 | 已按 URL TTL 缓存；已知分辨率可用 `RTSP_WIDTH/HEIGHT` 完全跳过 | 后续用 ffprobe/ffmpeg stderr 解析，替代 OpenCV 探测 |
 | 分辨率中途变化 | 已用 `scale=W:H` 强制输出到探测尺寸；画面会被缩放而非错位 | 需要自适应时改为带帧头的容器（如 `nut`/`mjpeg`） |
 | 硬件解码兼容性 | 首帧失败保留原始 stderr 并回退软解；设备级失败在进程内记忆 10 分钟 | 按 codec/profile 细分失败原因，避免误拉黑 |
-| 多站点资源 | 推理并发由模型会话决定，缺少显式 CPU/显存配额 | 增加每路资源采样与调度，按实测动态调 `RTSP_MAX_STREAMS` |
+| 多站点资源 | 推理已由共享 ONNX 线程池并发，池大小按 `RTSP_MAX_STREAMS` 设上限；缺少显式 CPU/显存配额 | 增加每路资源采样与调度，按实测动态调整并发上限 |
 | 浏览器预览未接 | 控制台仍展示最近检测结果 | 可加 WebRTC/HLS 预览 |
 | 延迟统计 | 已有队列等待、帧龄与卡流标记 | 增加 `capture_ts → case_ts` 的端到端耗时 |
 | 真实 RTSP 回归 | CI 只用本地文件 + 假进程覆盖逻辑分支 | 加 mediamtx nightly / 管道半途 SIGSTOP 故障注入 |

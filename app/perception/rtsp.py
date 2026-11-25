@@ -541,14 +541,15 @@ class StreamManager:
         stations = self.store.list_stations()
         workers = {sid: w.stats.to_dict() for sid, w in self.workers.items()}
         backends = {w.stats.decode_backend for w in self.workers.values() if w.stats.decode_backend}
-        transport = ",".join(sorted(backends)) if backends else (
+        decode_backend = ",".join(sorted(backends)) if backends else (
             "ffmpeg" if self._ffmpeg_ready() and settings.rtsp_use_ffmpeg else "opencv"
         )
         active = sum(1 for w in self.workers.values() if w.running)
         return {
             "source": settings.frame_source,
             "target_fps": settings.rtsp_target_fps,
-            "transport": transport,
+            "transport": settings.rtsp_transport,
+            "decode_backend": decode_backend,
             "hwaccel": settings.rtsp_hwaccel,
             "max_streams": int(getattr(settings, "rtsp_max_streams", 0) or 0),
             "active_streams": active,

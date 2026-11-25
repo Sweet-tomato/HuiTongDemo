@@ -124,7 +124,7 @@ class EcoscoutHttpDetector:
 
         import cv2
 
-        ok, buf = cv2.imencode(".jpg", image, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+        ok, buf = cv2.imencode(".jpg", image, [int(cv2.IMWRITE_JPEG_QUALITY), int(getattr(settings, "rtsp_jpeg_quality", 90))])
         if not ok:
             return None
         return "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode()
