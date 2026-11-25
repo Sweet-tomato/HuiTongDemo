@@ -905,9 +905,9 @@ def metrics(request: Request, actor: Actor = Depends(require_permission("/dashbo
     data = ctx.pipeline.metrics(station_ids=actor.station_ids)
     sensing = ctx.streams.status()
     rows = [s for s in sensing["stations"] if s["station_id"] in actor.station_ids]
-    waits = [s["queue_wait_ms"] for s in rows if s.get("queue_wait_ms")]
+    waits = [float(s["queue_wait_ms"]) for s in rows if s.get("queue_wait_ms") is not None]
     data["sensing"] = {
-        "active_streams": sum(1 for s in rows if s.get("state") == "running"),
+        "active_streams": sum(1 for s in rows if s.get("state") == "running" and not s.get("stalled")),
         "max_streams": sensing["max_streams"],
         "stalled_count": sum(1 for s in rows if s.get("stalled")),
         "dropped_frames": sum(int(s.get("dropped_frames", 0) or 0) for s in rows),

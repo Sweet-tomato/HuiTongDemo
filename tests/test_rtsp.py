@@ -140,6 +140,23 @@ def test_stream_manager_start_stop_status(api, video):
     assert manager.status()["source"] in ("sim", "rtsp")
 
 
+def test_stream_status_separates_transport_and_decode_backend(api):
+    ctx = api.app.state.ctx
+    manager: StreamManager = ctx.streams
+    # 清空遗留 worker，确保 decode_backend 走可预测的回退分支
+    manager.stop_all()
+
+    original = settings.rtsp_transport
+    settings.rtsp_transport = "udp"
+    try:
+        data = api.get("/api/v1/streams").json()
+        # transport 是真正的 RTSP 传输方式，decode_backend 是解码后端，二者不再混淆
+        assert data["transport"] == "udp"
+        assert data["decode_backend"] in {"ffmpeg", "opencv"}
+    finally:
+        settings.rtsp_transport = original
+
+
 def test_stream_api_requires_url(api):
     resp = api.post("/api/v1/stations/ST-B/stream/start")
     assert resp.status_code == 400
@@ -414,6 +431,25 @@ def test_settings_validate_stream_env(monkeypatch):
         assert _env_choice("RTSP_HWACCEL", "auto", HWACCEL_CHOICES) == "auto"
     with pytest.warns(RuntimeWarning):
         assert _env_choice("RTSP_TRANSPORT", "tcp", frozenset({"tcp", "udp"})) == "tcp"
+
+
+def test_settings_env_bool_case_insensitive(monkeypatch):
+    from app.core.config import _env_bool
+
+    # 假值：大小写与别名均应识别
+    monkeypatch.setenv("X", "FALSE")
+    assert _env_bool("X", True) is False
+    monkeypatch.setenv("X", "OFF")
+    assert _env_bool("X", True) is False
+    # 真值：大小写与别名均应识别
+    monkeypatch.setenv("X", "yes")
+    assert _env_bool("X", True) is True
+    monkeypatch.setenv("X", "ON")
+    assert _env_bool("X", True) is True
+    # 非法值：告警并回退默认值
+    monkeypatch.setenv("X", "bogus")
+    with pytest.warns(RuntimeWarning):
+        assert _env_bool("X", True) is True
 
 
 # ---------------------------------------------------------------------------

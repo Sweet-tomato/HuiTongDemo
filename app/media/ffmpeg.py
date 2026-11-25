@@ -48,6 +48,9 @@ def _looks_like_hwaccel_failure(text: str) -> bool:
     # 这些是编码档次/分辨率级失败, 换一路流可能就恢复, 不应长期拉黑硬解
     per_stream = (
         "unsupported profile",
+        "unsupported codec",
+        "codec not supported",
+        "profile not supported",
         "hw surface",
         "decode_slice_header",
         "invalid data",
@@ -55,12 +58,17 @@ def _looks_like_hwaccel_failure(text: str) -> bool:
     )
     if any(word in lowered for word in per_stream):
         return False
+    # 不用裸 "hwaccel": 编解码/档次错误也会带该词, 误判会把硬解拉黑 10 分钟,
+    # 这里只保留明确指向设备级失败的复合短语
     keywords = (
         "no capable devices",
         "cannot load",
         "failed to initialise",
         "failed to initialize",
-        "hwaccel",
+        "hwaccel not supported",
+        "hwaccel initialization",
+        "hwaccel init",
+        "no hwaccel",
         "cuda",
         "vaapi",
         "qsv",

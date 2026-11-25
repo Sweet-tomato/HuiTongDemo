@@ -864,7 +864,7 @@
           "感知层"
         ],
         "summary": "Stream Status",
-        "description": "各站点实时拉流状态: state / frames / reader_fps / reconnects / queue_wait_ms / last_frame_age_seconds / stalled / last_error.",
+        "description": "各站点实时拉流状态: state / frames / reader_fps / reconnects / queue_wait_ms / last_frame_age_seconds / stalled / last_error / transport / decode_backend。transport 为 tcp/udp，decode_backend 为 ffmpeg/cv2。",
         "operationId": "stream_status_api_v1_streams_get",
         "responses": {
           "200": {
@@ -1946,6 +1946,7 @@
           "总览"
         ],
         "summary": "Metrics",
+        "description": "运行指标；sensing.active_streams 只统计 state=running 且未 stalled 的站点，avg_queue_wait_ms 把零等待计入均值。",
         "operationId": "metrics_api_v1_metrics_get",
         "responses": {
           "200": {
