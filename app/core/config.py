@@ -7,10 +7,15 @@
 from __future__ import annotations
 
 import os
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..media.ffmpeg import HWACCEL_CHOICES
+
 BASE_DIR = Path(__file__).resolve().parent.parent.parent  # 仓库根 (data/ model/ samples/)
+
+_TRANSPORT_CHOICES = frozenset({"tcp", "udp", "udp_multicast", "http", "https"})
 
 
 def _env_float(name: str, default: float) -> float:
@@ -43,6 +48,24 @@ def _env_int_map(name: str, default: dict[str, int]) -> dict[str, int]:
         except ValueError:
             continue
     return result
+
+
+def _env_int_range(name: str, default: int, low: int, high: int) -> int:
+    """读取整型配置并夹到合法区间，避免 0/负数等边界值在运行时静默失效。"""
+    return min(high, max(low, _env_int(name, default)))
+
+
+def _env_choice(name: str, default: str, choices: frozenset[str]) -> str:
+    """按白名单校验枚举型配置，非法值回退默认值并显式告警。"""
+    value = os.environ.get(name, default).strip().lower()
+    if value not in choices:
+        warnings.warn(
+            f"{name}={value!r} 不在可选范围 {sorted(choices)} 内，已回退为 {default!r}",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+        return default
+    return value
 
 
 @dataclass(slots=True)
@@ -162,10 +185,11 @@ class Settings:
     )
     # 拉流解码：ffmpeg 优先，失败自动回退 OpenCV
     rtsp_use_ffmpeg: bool = os.environ.get("RTSP_USE_FFMPEG", "1") not in {"0", "false", "False"}
-    rtsp_hwaccel: str = os.environ.get("RTSP_HWACCEL", "auto")
-    rtsp_transport: str = os.environ.get("RTSP_TRANSPORT", "tcp")
+    rtsp_hwaccel: str = _env_choice("RTSP_HWACCEL", "auto", HWACCEL_CHOICES)
+    rtsp_transport: str = _env_choice("RTSP_TRANSPORT", "tcp", _TRANSPORT_CHOICES)
     rtsp_low_latency: bool = os.environ.get("RTSP_LOW_LATENCY", "1") not in {"0", "false", "False"}
-    rtsp_jpeg_quality: int = _env_int("RTSP_JPEG_QUALITY", 90)
+    # JPEG 质量必须在 1~100：0 会让部分 OpenCV 构建编码失败，旧回调链路整段丢帧
+    rtsp_jpeg_quality: int = _env_int_range("RTSP_JPEG_QUALITY", 90, 1, 100)
     stream_queue_size: int = _env_int("STREAM_QUEUE_SIZE", 1)
     ffmpeg_binary: str = os.environ.get("FFMPEG_BINARY", "")
 

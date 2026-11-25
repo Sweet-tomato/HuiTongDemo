@@ -16,6 +16,16 @@ from app.core.config import settings
 from app.perception.rtsp import StreamConfig, StreamManager, StreamWorker, _Capture
 
 
+def wait_until(predicate, timeout: float = 5.0, interval: float = 0.02) -> bool:
+    """轮询等待条件成立，避免固定 sleep 在慢速 CI 上抖动。"""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(interval)
+    return bool(predicate())
+
+
 def make_video(path: str, frames: int = 40, fps: float = 10.0) -> str:
     writer = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"mp4v"), fps, (160, 120))
     for i in range(frames):
@@ -55,10 +65,13 @@ def test_worker_emits_jpeg_frames(video):
         on_frame,
     )
     worker.start()
-    time.sleep(0.8)
-    worker.stop()
+    try:
+        assert wait_until(lambda: worker.stats.frames >= 3), (
+            f"应至少抽到 3 帧，实际 {worker.stats.frames}"
+        )
+    finally:
+        worker.stop()
 
-    assert worker.stats.frames >= 3, f"应至少抽到 3 帧，实际 {worker.stats.frames}"
     assert received and received[0][0] == "ST-A"
     payload = received[0][1]
     assert payload.startswith("data:image/jpeg;base64,")
@@ -84,8 +97,10 @@ def test_worker_reconnects_then_runs(video, monkeypatch):
         capture_factory=flaky,
     )
     worker.start()
-    time.sleep(0.9)
-    worker.stop()
+    try:
+        assert wait_until(lambda: worker.stats.frames >= 1 and attempts["n"] >= 3)
+    finally:
+        worker.stop()
 
     assert worker.stats.reconnects >= 2
     assert attempts["n"] >= 3
@@ -98,13 +113,14 @@ def test_stream_manager_start_stop_status(api, video):
 
     started = manager.start("ST-A", url=video)
     assert started["state"] in ("connecting", "running")
-    time.sleep(1.2)
-    status = api.get("/api/v1/streams").json()
-    row = next(s for s in status["stations"] if s["station_id"] == "ST-A")
-    assert row["rtsp_url"] == video
-    assert row["frames"] >= 1
-
-    stopped = manager.stop("ST-A")
+    try:
+        assert wait_until(lambda: manager.workers["ST-A"].stats.frames >= 1)
+        status = api.get("/api/v1/streams").json()
+        row = next(s for s in status["stations"] if s["station_id"] == "ST-A")
+        assert row["rtsp_url"] == video
+        assert row["frames"] >= 1
+    finally:
+        stopped = manager.stop("ST-A")
     assert stopped["state"] == "stopped"
     assert manager.status()["source"] in ("sim", "rtsp")
 
@@ -138,6 +154,15 @@ def test_capture_cmd_live_flags():
     assert "-rtsp_transport" in cmd
     assert "-fflags" in cmd and "nobuffer" in cmd
     assert "fps=8.000000" in joined
+    # 强制输出尺寸，避免分辨率变化时 rawvideo 帧错位
+    assert "scale=1280:720" in joined
+
+
+def test_capture_cmd_rejects_unknown_hwaccel():
+    from app.media.ffmpeg import CaptureSpec, build_capture_cmd
+
+    with pytest.raises(ValueError, match="硬件解码器"):
+        build_capture_cmd(CaptureSpec(url="rtsp://demo/live", width=16, height=16, hwaccel="bogus"))
 
 
 def test_ffmpeg_capture_reads_raw_frames(video):
@@ -182,8 +207,10 @@ def test_worker_raw_sample_and_decoupling(video):
         on_sample=slow,
     )
     worker.start()
-    time.sleep(1.4)
-    worker.stop()
+    try:
+        assert wait_until(lambda: worker.stats.frames >= 1 and worker.stats.dropped_frames >= 1)
+    finally:
+        worker.stop()
 
     assert samples, "应至少处理一帧"
     assert samples[0].image is not None
@@ -191,7 +218,7 @@ def test_worker_raw_sample_and_decoupling(video):
     assert worker.stats.decode_backend == "ffmpeg"
     assert worker.stats.captured_frames >= worker.stats.frames
     assert worker.stats.dropped_frames >= 1
-    assert worker.stats.queue_depth <= 1
+    assert worker.stats.queue_depth == 0
 
 
 def test_manager_passes_raw_frame_to_pipeline(api, video, monkeypatch):
@@ -205,9 +232,163 @@ def test_manager_passes_raw_frame_to_pipeline(api, video, monkeypatch):
 
     monkeypatch.setattr(ctx.pipeline, "ingest_frame", spy)
     ctx.streams.start("ST-A", url=video)
-    time.sleep(1.2)
-    ctx.streams.stop("ST-A")
+    try:
+        assert wait_until(lambda: len(packets) >= 1)
+    finally:
+        ctx.streams.stop("ST-A")
 
     assert packets, "StreamManager 应把帧送入 pipeline"
     assert any(getattr(packet, "image", None) is not None for packet in packets)
     assert all(packet.source == "rtsp" for packet in packets)
+
+
+# ---------------------------------------------------------------------------
+# 生命周期与失败注入（对应评审的 Critical / Major 项）
+# ---------------------------------------------------------------------------
+
+class _FakeProc:
+    """可控的 ffmpeg 子进程：硬件解码命令返回失败，软解返回整帧。"""
+
+    def __init__(self, cmd):
+        self.cmd = cmd
+        self.timed_out = False
+        _FakeProc.commands.append(cmd)
+
+    commands: list[list[str]] = []
+
+    def read_into(self, buffer, *, timeout=None):
+        if "-hwaccel" in self.cmd:
+            return 0
+        buffer[:] = b"\x01" * len(buffer)
+        return len(buffer)
+
+    def poll(self):
+        return 0
+
+    def stderr_tail(self):
+        return "CUDA error: no capable devices" if "-hwaccel" in self.cmd else ""
+
+    def terminate(self):
+        pass
+
+
+def test_capture_falls_back_to_software(monkeypatch):
+    from app.media import ffmpeg as media
+
+    _FakeProc.commands = []
+    monkeypatch.setattr(media, "find_ffmpeg", lambda *args, **kwargs: "/fake/ffmpeg")
+    monkeypatch.setattr(media, "FFmpegProcess", _FakeProc)
+
+    cap = media.FFmpegCapture(
+        "rtsp://demo/live", width=160, height=120, target_fps=10, hwaccel="auto"
+    )
+    try:
+        frame = cap.read()
+    finally:
+        cap.release()
+
+    assert frame is not None and frame.shape == (120, 160, 3)
+    assert cap.hwaccel == "none"
+    assert "-hwaccel" in _FakeProc.commands[0]
+    assert "-hwaccel" not in _FakeProc.commands[1]
+    # 回退前的原始错误必须保留，不能只剩「读帧失败」
+    assert "CUDA error" in (cap.last_error or "")
+
+
+def test_capture_reports_short_frame_and_stops_reading(monkeypatch):
+    from app.media import ffmpeg as media
+
+    class ShortProc(_FakeProc):
+        def read_into(self, buffer, *, timeout=None):
+            return max(1, len(buffer) // 2)
+
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(media, "find_ffmpeg", lambda *args, **kwargs: "/fake/ffmpeg")
+    monkeypatch.setattr(media, "FFmpegProcess", ShortProc)
+
+    cap = media.FFmpegCapture("rtsp://demo/live", width=160, height=120, hwaccel="none")
+    try:
+        assert cap.read() is None
+        assert "帧数据不完整" in (cap.last_error or "")
+        assert cap.read() is None, "半帧之后继续读只会错位，应直接交给上层重连"
+    finally:
+        cap.release()
+
+
+class _ExplodingCapture:
+    backend = "boom"
+
+    def read(self):
+        raise RuntimeError("管道被并发关闭")
+
+    def release(self):
+        pass
+
+
+def test_worker_survives_capture_exception(monkeypatch):
+    monkeypatch.setattr(settings, "rtsp_reconnect_seconds", 0.05)
+    worker = StreamWorker(
+        StreamConfig(station_id="ST-E", url="rtsp://demo/live", target_fps=10),
+        on_sample=lambda sample: None,
+        capture_factory=lambda url, loop: _ExplodingCapture(),
+    )
+    worker.start()
+    try:
+        assert wait_until(lambda: worker.stats.reconnects >= 2)
+        assert "管道被并发关闭" in (worker.stats.last_error or "")
+        assert worker.stats.state == "reconnecting"
+    finally:
+        worker.stop()
+
+    assert worker.stats.state == "stopped"
+
+
+class _FastCapture:
+    backend = "fake"
+
+    def __init__(self):
+        self.n = 0
+        self.released = False
+
+    def read(self):
+        self.n += 1
+        frame = np.zeros((24, 32, 3), np.uint8)
+        frame[0, 0, 0] = self.n % 255
+        return frame
+
+    def release(self):
+        self.released = True
+
+
+def test_worker_stop_is_bounded_with_slow_processor(monkeypatch):
+    worker = StreamWorker(
+        StreamConfig(station_id="ST-S", url="rtsp://demo/live", target_fps=30),
+        on_sample=lambda sample: time.sleep(0.3),
+        capture_factory=lambda url, loop: _FastCapture(),
+    )
+    worker.start()
+    assert wait_until(lambda: worker.stats.frames >= 1)
+    started = time.monotonic()
+    worker.stop()
+    elapsed = time.monotonic() - started
+
+    assert elapsed < 3.0, f"停止不应被慢处理拖死，实际 {elapsed:.2f}s"
+    assert worker.stats.state == "stopped"
+    assert worker.stats.queue_depth == 0
+    assert worker._processor is not None and not worker._processor.is_alive()
+
+
+def test_settings_validate_stream_env(monkeypatch):
+    from app.core.config import HWACCEL_CHOICES, _env_choice, _env_int_range
+
+    monkeypatch.setenv("RTSP_JPEG_QUALITY", "0")
+    monkeypatch.setenv("RTSP_HWACCEL", "bogus")
+    monkeypatch.setenv("RTSP_TRANSPORT", "carrier-pigeon")
+
+    assert _env_int_range("RTSP_JPEG_QUALITY", 90, 1, 100) == 1
+    with pytest.warns(RuntimeWarning):
+        assert _env_choice("RTSP_HWACCEL", "auto", HWACCEL_CHOICES) == "auto"
+    with pytest.warns(RuntimeWarning):
+        assert _env_choice("RTSP_TRANSPORT", "tcp", frozenset({"tcp", "udp"})) == "tcp"
