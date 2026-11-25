@@ -245,3 +245,36 @@ def test_station_fill_calibrate(auth_on):
                         json={"fill_ratio": 0.5}).status_code == 403
     assert auth_on.post("/api/v1/stations/ST-NOPE/fill", headers=admin,
                         json={"fill_ratio": 0.5}).status_code == 404
+
+
+# --------------------------------------------------------------------------- #
+# GET /metrics 的 sensing 汇总
+# --------------------------------------------------------------------------- #
+def test_metrics_sensing_summary(api):
+    resp = api.get("/api/v1/metrics")
+    assert resp.status_code == 200, resp.text
+    sensing = resp.json()["sensing"]
+    for key in ("active_streams", "max_streams", "stalled_count", "dropped_frames",
+                "reconnects", "avg_queue_wait_ms"):
+        assert key in sensing
+
+
+def test_metrics_sensing_zero_wait_and_stalled(api, monkeypatch):
+    """零等待也要计入均值；卡流的 running 流不计入 active_streams。"""
+    ctx = api.app.state.ctx
+
+    def fake_status():
+        return {
+            "max_streams": 8,
+            "stations": [
+                {"station_id": "ST-A", "state": "running", "stalled": False, "queue_wait_ms": 0.0},
+                {"station_id": "ST-B", "state": "running", "stalled": True, "queue_wait_ms": 10.0},
+            ],
+        }
+
+    monkeypatch.setattr(ctx.streams, "status", fake_status)
+    resp = api.get("/api/v1/metrics")
+    assert resp.status_code == 200, resp.text
+    sensing = resp.json()["sensing"]
+    assert sensing["avg_queue_wait_ms"] == 5.0
+    assert sensing["active_streams"] == 1
