@@ -7,8 +7,11 @@
 from __future__ import annotations
 
 import os
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from .options import HWACCEL_CHOICES, TRANSPORT_CHOICES
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent  # 仓库根 (data/ model/ samples/)
 
@@ -43,6 +46,42 @@ def _env_int_map(name: str, default: dict[str, int]) -> dict[str, int]:
         except ValueError:
             continue
     return result
+
+
+def _env_int_range(name: str, default: int, low: int, high: int) -> int:
+    """读取整型配置并夹到合法区间，避免 0/负数等边界值在运行时静默失效。"""
+    return min(high, max(low, _env_int(name, default)))
+
+
+def _env_choice(name: str, default: str, choices: frozenset[str]) -> str:
+    """按白名单校验枚举型配置，非法值回退默认值并显式告警。"""
+    value = os.environ.get(name, default).strip().lower()
+    if value not in choices:
+        warnings.warn(
+            f"{name}={value!r} 不在可选范围 {sorted(choices)} 内，已回退为 {default!r}",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+        return default
+    return value
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    """读取布尔型配置，兼容常见真/假字面量，非法值回退默认值并显式告警。"""
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    value = value.strip().lower()
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    warnings.warn(
+        f"{name}={value} 无法识别，已回退为 {default}",
+        RuntimeWarning,
+        stacklevel=2,
+    )
+    return default
 
 
 @dataclass(slots=True)
@@ -86,12 +125,12 @@ class Settings:
     reviewer_mode: str = os.environ.get("REVIEWER", "auto").lower()
     agent_provider: str = os.environ.get("AGENT_PROVIDER", "stub").lower()
     # 核销: 复检检测必开; VLM 图文核验按需叠加 (需要可用的 LLM provider)
-    vlm_verify: bool = os.environ.get("VLM_VERIFY", "0") not in {"0", "false", "False"}
+    vlm_verify: bool = _env_bool("VLM_VERIFY", False)
     # 冷却策略: graded(本地分级表: 垃圾 15min / 烟火 90s, ecoscout 为旧别名) | builtin(统一冷却),
     # 再按比例缩放适配演示节奏
     cooldown_mode: str = os.environ.get("COOLDOWN_MODE", "graded").lower()
     cooldown_scale: float = _env_float("COOLDOWN_SCALE", 0.05)
-    tracker_enabled: bool = os.environ.get("TRACKER_ENABLED", "1") not in {"0", "false", "False"}
+    tracker_enabled: bool = _env_bool("TRACKER_ENABLED", True)
 
     # 满溢度来源: sim=模拟器推进 / vision=视觉反推 / fusion=有把握时用视觉
     fill_source: str = os.environ.get("FILL_SOURCE", "sim").lower()
@@ -108,21 +147,21 @@ class Settings:
     depot_lng: float = _env_float("DEPOT_LNG", 113.7300)
 
     # 站点模拟器
-    sim_enabled: bool = os.environ.get("SIM_ENABLED", "1") not in {"0", "false", "False"}
+    sim_enabled: bool = _env_bool("SIM_ENABLED", True)
     sim_tick_seconds: float = _env_float("SIM_TICK_SECONDS", 2.0)
     sim_fill_rate_per_min: float = _env_float("SIM_FILL_RATE_PER_MIN", 0.05)
     sim_infer_ms: float = _env_float("SIM_INFER_MS", 60.0)
 
     # 真实模型 (仓库内 model/ 下的 YOLOv8 ONNX, app/yolo_backend.py 自包含解码)
-    model_enabled: bool = os.environ.get("MODEL_ENABLED", "1") not in {"0", "false", "False"}
+    model_enabled: bool = _env_bool("MODEL_ENABLED", True)
     # 检测器形态: twin(纯数字孪生)/ local(本进程 ONNX)/ http(调 Ecoscout 服务)
     detector_mode: str = os.environ.get("DETECTOR_MODE", "local").lower()
     ecoscout_api: str = os.environ.get("ECOSCOUT_API", "http://127.0.0.1:8010")
     ecoscout_api_timeout: float = _env_float("ECOSCOUT_API_TIMEOUT", 2.5)
     # 调用 Ecoscout 时是否让它落库/落图: 默认 false -- 只做纯推理, 台账以 demo 为唯一权威
-    ecoscout_persist: bool = os.environ.get("ECOSCOUT_PERSIST", "0") in {"1", "true", "True"}
-    ecoscout_with_image: bool = os.environ.get("ECOSCOUT_WITH_IMAGE", "0") in {"1", "true", "True"}
-    bin_color_enabled: bool = os.environ.get("BIN_COLOR_ENABLED", "1") not in {"0", "false", "False"}
+    ecoscout_persist: bool = _env_bool("ECOSCOUT_PERSIST", False)
+    ecoscout_with_image: bool = _env_bool("ECOSCOUT_WITH_IMAGE", False)
+    bin_color_enabled: bool = _env_bool("BIN_COLOR_ENABLED", True)
     bin_color_model: str = os.environ.get(
         "BIN_COLOR_MODEL", str(BASE_DIR / "model" / "bin_color_resnet18.pt")
     )
@@ -136,6 +175,12 @@ class Settings:
     )
     model_conf_threshold: float = _env_float("MODEL_CONF", 0.35)
     model_iou_threshold: float = _env_float("MODEL_IOU", 0.45)
+    # ONNX Runtime 线程预算: 多个模型各自持有一个 session, 默认按 CPU/模型数均分,
+    # 避免每个 session 都开满线程导致端侧严重超卖
+    ort_intra_op_threads: int = _env_int_range("ORT_INTRA_OP_THREADS", 0, 0, 64)
+    ort_inter_op_threads: int = _env_int_range("ORT_INTER_OP_THREADS", 1, 0, 16)
+    # 上传/安卓相机帧的最长边上限: 0=不缩放; 4K 手机图先缩到 1280 再做推理/颜色分类
+    ingest_max_dim: int = _env_int_range("INGEST_MAX_DIM", 1280, 0, 8192)
     samples_dir: Path = field(default_factory=lambda: BASE_DIR / "samples")
 
     # 推送: Apprise 支持企业微信/钉钉/邮件/短信等上百种通道
@@ -160,9 +205,34 @@ class Settings:
             if key.strip() and value.strip()
         }
     )
+    # 拉流解码：ffmpeg 优先，失败自动回退 OpenCV
+    rtsp_use_ffmpeg: bool = _env_bool("RTSP_USE_FFMPEG", True)
+    rtsp_hwaccel: str = _env_choice("RTSP_HWACCEL", "auto", HWACCEL_CHOICES)
+    rtsp_transport: str = _env_choice("RTSP_TRANSPORT", "tcp", TRANSPORT_CHOICES)
+    rtsp_low_latency: bool = _env_bool("RTSP_LOW_LATENCY", True)
+    # JPEG 质量必须在 1~100：0 会让部分 OpenCV 构建编码失败，旧回调链路整段丢帧
+    rtsp_jpeg_quality: int = _env_int_range("RTSP_JPEG_QUALITY", 90, 1, 100)
+    stream_queue_size: int = _env_int("STREAM_QUEUE_SIZE", 1)
+    ffmpeg_binary: str = os.environ.get("FFMPEG_BINARY", "")
+    # 单帧读超时: 0=按 3 个帧间隔自动 (5~30s); 大于 0 时以配置为准
+    rtsp_read_timeout_ms: int = _env_int_range("RTSP_READ_TIMEOUT_MS", 0, 0, 60_000)
+    # ffmpeg 的 RTSP/TCP I/O 超时, 网络冻结时让 ffmpeg 自己退出, 与看门狗互为兜底
+    rtsp_io_timeout_ms: int = _env_int_range("RTSP_IO_TIMEOUT_MS", 5000, 0, 60_000)
+    # 尺寸探测缓存 / 硬解失败记忆, 避免每次重连多占一路摄像头或重复踩硬解
+    rtsp_probe_cache_seconds: float = max(0.0, _env_float("RTSP_PROBE_CACHE_SECONDS", 600.0))
+    rtsp_hwaccel_retry_seconds: float = max(0.0, _env_float("RTSP_HWACCEL_RETRY_SECONDS", 600.0))
+    # 卡流判定: 必须大于读超时, 实际阈值取 max(本值, 读超时+1s)
+    rtsp_stall_seconds: float = max(0.0, _env_float("RTSP_STALL_SECONDS", 10.0))
+    # 并发拉流上限: 0=不限制; 1080p 软解约 0.5~1.5 核/路, 按机器 CPU 留 20~30% 余量
+    rtsp_max_streams: int = _env_int_range("RTSP_MAX_STREAMS", 8, 0, 128)
+    # 已知分辨率时直接写死, 可完全省掉额外一路 RTSP 探测会话 (0=自动探测)
+    rtsp_width: int = _env_int_range("RTSP_WIDTH", 0, 0, 7680)
+    rtsp_height: int = _env_int_range("RTSP_HEIGHT", 0, 0, 4320)
+    # 自动探测时把过大的源（如 4K）等比压到最长边上限, 避免每帧搬运 20MB+
+    rtsp_max_dim: int = _env_int_range("RTSP_MAX_DIM", 1280, 0, 7680)
 
     # 认证与授权 (fastapi-users + Casbin; 默认关闭, 开启后强制登录与数据范围)
-    auth_enabled: bool = os.environ.get("AUTH_ENABLED", "0") in {"1", "true", "True"}
+    auth_enabled: bool = _env_bool("AUTH_ENABLED", False)
     jwt_secret: str = os.environ.get("JWT_SECRET", "huitong-dev-secret-change-me-in-prod")
     jwt_lifetime_seconds: int = _env_int("JWT_LIFETIME_SECONDS", 12 * 3600)
     auth_db_path: Path = field(
