@@ -157,6 +157,12 @@ class Settings:
     )
     model_conf_threshold: float = _env_float("MODEL_CONF", 0.35)
     model_iou_threshold: float = _env_float("MODEL_IOU", 0.45)
+    # ONNX Runtime 线程预算: 多个模型各自持有一个 session, 默认按 CPU/模型数均分,
+    # 避免每个 session 都开满线程导致端侧严重超卖
+    ort_intra_op_threads: int = _env_int_range("ORT_INTRA_OP_THREADS", 0, 0, 64)
+    ort_inter_op_threads: int = _env_int_range("ORT_INTER_OP_THREADS", 1, 0, 16)
+    # 上传/安卓相机帧的最长边上限: 0=不缩放; 4K 手机图先缩到 1280 再做推理/颜色分类
+    ingest_max_dim: int = _env_int_range("INGEST_MAX_DIM", 1280, 0, 8192)
     samples_dir: Path = field(default_factory=lambda: BASE_DIR / "samples")
 
     # 推送: Apprise 支持企业微信/钉钉/邮件/短信等上百种通道
@@ -204,6 +210,8 @@ class Settings:
     # 已知分辨率时直接写死, 可完全省掉额外一路 RTSP 探测会话 (0=自动探测)
     rtsp_width: int = _env_int_range("RTSP_WIDTH", 0, 0, 7680)
     rtsp_height: int = _env_int_range("RTSP_HEIGHT", 0, 0, 4320)
+    # 自动探测时把过大的源（如 4K）等比压到最长边上限, 避免每帧搬运 20MB+
+    rtsp_max_dim: int = _env_int_range("RTSP_MAX_DIM", 1280, 0, 7680)
 
     # 认证与授权 (fastapi-users + Casbin; 默认关闭, 开启后强制登录与数据范围)
     auth_enabled: bool = os.environ.get("AUTH_ENABLED", "0") in {"1", "true", "True"}

@@ -66,6 +66,8 @@ class StreamStats:
     queue_depth: int = 0
     queue_wait_ms: float = 0.0
     queue_wait_max_ms: float = 0.0
+    frame_width: int = 0
+    frame_height: int = 0
     _times: list[float] = field(default_factory=list)
     _infer_times: list[float] = field(default_factory=list)
     _queue_waits: list[float] = field(default_factory=list)
@@ -98,6 +100,8 @@ class StreamStats:
             "queue_depth": self.queue_depth,
             "queue_wait_ms": self.queue_wait_ms,
             "queue_wait_max_ms": self.queue_wait_max_ms,
+            "frame_width": self.frame_width,
+            "frame_height": self.frame_height,
             "last_error": mask_text_credentials(self.last_error),
             "last_frame_at": self.last_frame_at.isoformat(timespec="seconds") if self.last_frame_at else None,
             "last_frame_age_seconds": round(age, 2) if age is not None else None,
@@ -155,6 +159,7 @@ def _open_capture(url: str, loop: bool, target_fps: float) -> Any:
                 binary=getattr(settings, "ffmpeg_binary", None) or None,
                 width=getattr(settings, "rtsp_width", 0),
                 height=getattr(settings, "rtsp_height", 0),
+                max_dim=getattr(settings, "rtsp_max_dim", 1280),
                 read_timeout=getattr(settings, "rtsp_read_timeout_ms", 0) / 1000 or None,
                 io_timeout_ms=getattr(settings, "rtsp_io_timeout_ms", 5000),
                 open_timeout_ms=getattr(settings, "rtsp_open_timeout_ms", 5000),
@@ -334,6 +339,8 @@ class StreamWorker:
                 height=int(height),
             )
             self.stats.captured_frames += 1
+            self.stats.frame_width = int(width)
+            self.stats.frame_height = int(height)
             self._publish(sample, run_id, q)
             self._record_rate(self.stats._times, "reader")
 
