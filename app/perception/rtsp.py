@@ -154,6 +154,7 @@ class StreamWorker:
         self._thread: threading.Thread | None = None
         self._processor: threading.Thread | None = None
         self._capture: Any | None = None
+        self._run_id = 0
         self._queue: queue.Queue = queue.Queue(maxsize=max(1, int(getattr(settings, "stream_queue_size", 1))))
 
     # ------------------------------------------------------------------ #
@@ -161,52 +162,70 @@ class StreamWorker:
         if self._thread and self._thread.is_alive():
             return
         self._stop.clear()
+        self._run_id += 1
+        run_id = self._run_id
+        # 每次启动用新队列，避免上一次运行残留的帧或卡死的处理线程串到本轮
+        self._queue = queue.Queue(maxsize=max(1, int(getattr(settings, "stream_queue_size", 1))))
         self.stats = StreamStats(state="connecting", started_at=datetime.now())
         self._processor = threading.Thread(
             target=self._process_loop,
+            args=(run_id, self._queue),
             name=f"infer-{self.config.station_id}",
             daemon=True,
         )
         self._processor.start()
-        self._thread = threading.Thread(target=self._run, name=f"rtsp-{self.config.station_id}", daemon=True)
+        self._thread = threading.Thread(
+            target=self._run,
+            args=(run_id, self._queue),
+            name=f"rtsp-{self.config.station_id}",
+            daemon=True,
+        )
         self._thread.start()
 
     def stop(self) -> None:
         self._stop.set()
         # 主动关闭解码管道，唤醒可能阻塞在 read() 上的拉流线程
-        if self._capture is not None:
-            self._capture.release()
-            self._capture = None
+        capture = self._capture
+        self._capture = None
+        if capture is not None:
+            try:
+                capture.release()
+            except Exception:  # noqa: BLE001 - 停止流程不能因释放失败中断
+                pass
         if self._thread:
             self._thread.join(timeout=3)
-        try:
-            self._queue.put_nowait(None)
-        except queue.Full:
+        # 处理线程靠 200ms 超时轮询退出，不依赖可能被丢帧吞掉的哨兵
+        if self._processor:
+            self._processor.join(timeout=3)
+        self._drain_queue()
+        self.stats.queue_depth = 0
+        self.stats.state = "stopped"
+        stuck = [t.name for t in (self._thread, self._processor) if t and t.is_alive()]
+        if stuck:
+            self.stats.last_error = f"停止超时，线程仍在退出：{', '.join(stuck)}"
+
+    def _drain_queue(self) -> None:
+        while True:
             try:
                 self._queue.get_nowait()
             except queue.Empty:
-                pass
-            try:
-                self._queue.put_nowait(None)
-            except queue.Full:
-                pass
-        if self._processor:
-            self._processor.join(timeout=3)
-        self.stats.state = "stopped"
-        self.stats.queue_depth = 0
+                return
 
     @property
     def running(self) -> bool:
         return bool(self._thread and self._thread.is_alive() and not self._stop.is_set())
 
     # ------------------------------------------------------------------ #
-    def _run(self) -> None:
+    def _run(self, run_id: int, q: queue.Queue) -> None:
         interval = 1.0 / max(self.config.target_fps, 0.1)
         backoff = max(settings.rtsp_reconnect_seconds, 0.05)
         capture: Any | None = None
         next_at = time.monotonic()
 
-        while not self._stop.is_set():
+        def active() -> bool:
+            return not self._stop.is_set() and self._run_id == run_id
+
+        while active():
             if capture is None:
                 self.stats.state = "connecting"
                 try:
@@ -216,27 +235,55 @@ class StreamWorker:
                     self.stats.last_error = None
                     self.stats.decode_backend = getattr(capture, "backend", "cv2")
                 except Exception as exc:  # noqa: BLE001 - 拉流失败要能自愈
-                    self.stats.reconnects += 1
-                    self.stats.state = "reconnecting"
-                    self.stats.last_error = f"{type(exc).__name__}: {exc}"
+                    self._note_failure(f"建立拉流失败：{type(exc).__name__}: {exc}", None, run_id)
+                    if not active():
+                        break
                     self._stop.wait(backoff)
                     backoff = min(backoff * 2, 30.0)
                     continue
 
-            frame = capture.read()
-            if frame is None:
-                capture.release()
+                # 建连期间可能已被 stop()，不要再读一帧拖慢停止
+                if not active():
+                    try:
+                        capture.release()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    capture = None
+                    self._capture = None
+                    break
+
+            try:
+                frame = capture.read()
+            except Exception as exc:  # noqa: BLE001 - 解码/管道异常不能让线程静默死亡
+                self._note_failure(f"读取帧异常：{type(exc).__name__}: {exc}", capture, run_id)
                 capture = None
-                self._capture = None
-                self.stats.reconnects += 1
-                self.stats.state = "reconnecting"
-                self.stats.last_error = "读帧失败（网络中断或流结束）"
+                if not active():
+                    break
+                self._stop.wait(backoff)
+                backoff = min(backoff * 2, 30.0)
+                continue
+
+            if frame is None:
+                self._note_failure("读帧失败（网络中断、解码错误或流结束）", capture, run_id)
+                capture = None
+                if not active():
+                    break
+                self._stop.wait(backoff)
+                backoff = min(backoff * 2, 30.0)
+                continue
+
+            try:
+                height, width = frame.shape[:2]
+            except Exception as exc:  # noqa: BLE001 - 非图像帧同样按断流处理
+                self._note_failure(f"帧格式异常：{type(exc).__name__}: {exc}", capture, run_id)
+                capture = None
+                if not active():
+                    break
                 self._stop.wait(backoff)
                 backoff = min(backoff * 2, 30.0)
                 continue
 
             backoff = max(settings.rtsp_reconnect_seconds, 0.05)
-            height, width = frame.shape[:2]
             sample = FrameSample(
                 station_id=self.config.station_id,
                 ts=datetime.now(),
@@ -246,7 +293,7 @@ class StreamWorker:
                 height=int(height),
             )
             self.stats.captured_frames += 1
-            self._publish(sample)
+            self._publish(sample, run_id, q)
             self._record_rate(self.stats._times, "reader")
 
             next_at += interval
@@ -257,30 +304,57 @@ class StreamWorker:
                 next_at = time.monotonic()
 
         if capture is not None:
-            capture.release()
-            self._capture = None
+            try:
+                capture.release()
+            except Exception:  # noqa: BLE001
+                pass
+        self._capture = None
 
-    def _publish(self, sample: FrameSample) -> None:
+    def _note_failure(self, message: str, capture: Any | None, run_id: int) -> None:
+        """记录失败原因（含 ffmpeg stderr）、释放管道并进入重连状态。"""
+        detail = message
+        if capture is not None:
+            tail = getattr(capture, "last_error", None) or getattr(capture, "stderr_tail", "") or ""
+            if tail:
+                detail = f"{message}；{tail}"
+            try:
+                capture.release()
+            except Exception:  # noqa: BLE001
+                pass
+        self._capture = None
+        if self._stop.is_set() or self._run_id != run_id:
+            return
+        self.stats.last_error = detail
+        self.stats.reconnects += 1
+        self.stats.state = "reconnecting"
+
+    def _publish(self, sample: FrameSample, run_id: int, q: queue.Queue) -> None:
         """容量 1 的“最新帧”队列：处理不过来就丢旧帧，绝不阻塞拉流。"""
+        if self._stop.is_set() or self._run_id != run_id:
+            return
         try:
-            self._queue.put_nowait(sample)
+            q.put_nowait(sample)
         except queue.Full:
             try:
-                self._queue.get_nowait()
+                q.get_nowait()
             except queue.Empty:
                 pass
             self.stats.dropped_frames += 1
             try:
-                self._queue.put_nowait(sample)
+                q.put_nowait(sample)
             except queue.Full:
                 pass
-        self.stats.queue_depth = self._queue.qsize()
+        self.stats.queue_depth = q.qsize()
 
-    def _process_loop(self) -> None:
-        while True:
-            sample = self._queue.get()
+    def _process_loop(self, run_id: int, q: queue.Queue) -> None:
+        # 超时轮询 + 停止事件：即使哨兵/帧被并发丢弃，也不会永久阻塞在 get()
+        while not self._stop.is_set() and self._run_id == run_id:
+            try:
+                sample = q.get(timeout=0.2)
+            except queue.Empty:
+                continue
             if sample is None:
-                break
+                continue
             try:
                 if self.on_sample is not None:
                     self.on_sample(sample)
@@ -294,7 +368,8 @@ class StreamWorker:
             except Exception as exc:  # noqa: BLE001 - 单帧处理异常不能停流
                 self.stats.last_error = f"回调异常：{type(exc).__name__}: {exc}"
             finally:
-                self.stats.queue_depth = self._queue.qsize()
+                if self._run_id == run_id:
+                    self.stats.queue_depth = q.qsize()
 
     @staticmethod
     def _encode_jpeg(frame: Any) -> str | None:
