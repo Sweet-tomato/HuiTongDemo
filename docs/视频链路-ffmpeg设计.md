@@ -96,24 +96,32 @@ cv2.VideoCapture.read()          # 每帧都读
 - `find_ffmpeg()`：`FFMPEG_BINARY` > `imageio-ffmpeg` 自带二进制 > `PATH`；
 - `build_capture_cmd()`：构建拉流命令，按 url 自动区分直播/文件；`-vf` 同时带
   `fps=N` 和 `scale=W:H`，把输出强制到探测尺寸，保证 rawvideo 每帧字节数固定；
-- `probe_capture_size()`：用 OpenCV 做一次性尺寸探测（只在连接/重连时发生）；
-- `FFmpegProcess`：stderr 排空、`read_into` 预分配读帧、单帧读超时（超时即 kill 子进程
-  唤醒阻塞读），避免网络冻结时线程永久卡死；
+- `probe_capture_size()`：用 OpenCV 探测尺寸；按 URL 做 TTL 缓存，避免每次重连多占一路
+  摄像头会话；已知分辨率时用 `RTSP_WIDTH/RTSP_HEIGHT` 直接跳过探测；
+- `FFmpegProcess`：stderr 排空、`read_into` 预分配读帧、单帧读超时；每个进程只保留一个
+  看门狗线程（不再每帧创建 `Timer`），超时即 kill 子进程唤醒阻塞读；
 - `FFmpegCapture`：对外只暴露 `read()` / `release()`；首帧失败时保留 ffmpeg 原始 stderr
-  并回退软解一次，软解仍失败则把两段错误一起交给上层重连。
+  并回退软解一次；设备级硬解失败会记入进程级缓存（`RTSP_HWACCEL_RETRY_SECONDS`），
+  期内重连直接走软解，避免每次重连都白等一次硬解初始化。
 
 `RTSP_HWACCEL` 只接受固定枚举（`auto`/`cuda`/`qsv`/`d3d11va`/`vaapi`/`none` 等），
-非法值在启动时告警并回退 `auto`，不会把任意字符串拼进命令行。
+非法值在启动时告警并回退 `auto`，不会把任意字符串拼进命令行。枚举与校验统一放在
+`app/core/options.py`，配置层和媒体层共享，避免 core → media 的反向依赖。
 
-直播参数（`1280×720` 为例）：
+直播参数（`1280×720`、5s I/O 超时为例）：
 
 ```bash
 ffmpeg -hide_banner -loglevel error -nostdin \
-  -fflags nobuffer -flags low_delay -probesize 1000000 -analyzeduration 0 \
-  -rtsp_transport tcp -hwaccel auto \
-  -i rtsp://... -an -sn -dn \
+  -fflags nobuffer -flags low_delay -probesize 500000 -analyzeduration 0 \
+  -rtsp_transport tcp -timeout 5000000 -rw_timeout 5000000 -threads 1 \
+  -hwaccel auto -i rtsp://... -an -sn -dn \
   -vf fps=8,scale=1280:720 -pix_fmt bgr24 -f rawvideo pipe:1
 ```
+
+- `-timeout` / `-rw_timeout` 走 RTSP demuxer 与 I/O 层，网络冻结时让 ffmpeg 自己退出，
+  与 Python 侧读超时互为兜底；
+- `-probesize` 从 1MB 降到 500KB，减少首帧等待；
+- `-threads 1` 关闭多余解码帧线程，降低直播延迟；2~15 fps 抽帧场景足够。
 
 本地文件回放额外加 `-stream_loop -1 -re`，按原生帧率循环，方便无摄像头联调。
 
@@ -122,7 +130,9 @@ ffmpeg -hide_banner -loglevel error -nostdin \
 - `FrameSample`：原始帧 + 时间戳 + 尺寸；`image_b64` 仅兼容旧回调时生成；
 - `StreamWorker`：拉流线程 + 处理线程 + 最新帧队列；
 - `StreamManager`：把 `FrameSample` 包装成 `FramePacket(image=...)` 送入 `Pipeline.ingest_frame()`；
-- `status()` 额外返回 `transport`（ffmpeg/opencv）、`hwaccel`、`decode_backend`、`infer_fps`、`dropped_frames`。
+- `status()` 额外返回 `transport`（ffmpeg/opencv）、`hwaccel`、`fallback_reason`、`decode_backend`、
+  `infer_fps`、`dropped_frames`、`queue_wait_ms`、`last_frame_age_seconds`、`stalled`，
+  以及顶层 `max_streams` / `active_streams` / `stalled_count`。
 
 线程生命周期：
 
@@ -133,10 +143,21 @@ ffmpeg -hide_banner -loglevel error -nostdin \
   `last_error`（含 ffmpeg stderr）、累加 `reconnects` 并进入退避重连，线程不会静默死亡；
 - `stop()` 先置停止事件并释放管道；线程 3s 内未退出时在 `last_error` 中明确标注，不再谎报“已停止”。
 
-读帧超时：`FFmpegCapture` 按 `3 / target_fps`（下限 5s、上限 30s）等待一帧；超时后由
-`FFmpegProcess` kill 子进程并返回 `None`，上层走正常重连。
+读帧超时：`FFmpegCapture` 按 `RTSP_READ_TIMEOUT_MS` 或 `3 / target_fps`（下限 5s、上限 30s）
+等待一帧；超时后由 `FFmpegProcess` kill 子进程并返回 `None`，上层走正常重连。
+`RTSP_IO_TIMEOUT_MS` 同时下发给 ffmpeg 的 `-timeout` / `-rw_timeout`，两层互为兜底。
 
-### 4.3 原始帧直通
+### 4.3 观测与准入
+
+- `queue_wait_ms`：帧从解码完成（`sample.ts`）到真正进入处理线程的排队耗时，保留最近 60 帧的均值与峰值；
+- `last_frame_age_seconds`：`state=running` 时距最近一帧的秒数；
+- `stalled`：`running` 且 `age > max(RTSP_STALL_SECONDS, 读超时 + 1s)`，避免把慢启动误判成卡流；
+- `GET /metrics` 新增 `sensing` 汇总：`active_streams` / `max_streams` / `stalled_count` /
+  `dropped_frames` / `reconnects` / `avg_queue_wait_ms`；`GET /streams` 仍提供逐站点明细；
+- 准入：`RTSP_MAX_STREAMS` 限制存活拉流线程数（含重连中的线程），超限时 `start` 抛
+  `ValueError`，API 返回 400，避免多站点把 CPU/句柄打满。
+
+### 4.4 原始帧直通
 
 `FramePacket` 新增可选字段：
 
@@ -162,7 +183,15 @@ image: Any | None = None  # BGR ndarray，RTSP 直通
 | `RTSP_USE_FFMPEG` | 1 | 0 强制 OpenCV |
 | `RTSP_HWACCEL` | auto | auto/cuda/qsv/d3d11va/vaapi/none 等固定枚举；非法值告警并回退 auto |
 | `RTSP_TRANSPORT` | tcp | tcp/udp/udp_multicast |
-| `RTSP_LOW_LATENCY` | 1 | nobuffer + low_delay |
+| `RTSP_LOW_LATENCY` | 1 | nobuffer + low_delay + 单解码线程 |
+| `RTSP_IO_TIMEOUT_MS` | 5000 | ffmpeg `-timeout` / `-rw_timeout`，0=不设置 |
+| `RTSP_OPEN_TIMEOUT_MS` | 5000 | OpenCV 探测/回退时的打开超时，防死地址阻塞 |
+| `RTSP_READ_TIMEOUT_MS` | 0 | 单帧读超时；0=按帧率自动（5~30s） |
+| `RTSP_STALL_SECONDS` | 10 | 卡流阈值；实际取 max(本值, 读超时+1s) |
+| `RTSP_WIDTH` / `RTSP_HEIGHT` | 0 / 0 | 已知分辨率时写死，省掉额外探测会话 |
+| `RTSP_PROBE_CACHE_SECONDS` | 600 | 尺寸探测缓存；0=每次重连重新探测 |
+| `RTSP_HWACCEL_RETRY_SECONDS` | 600 | 硬解失败记忆；期内重连直接走软解 |
+| `RTSP_MAX_STREAMS` | 8 | 并发拉流上限；0=不限制 |
 | `RTSP_JPEG_QUALITY` | 90 | 1~100；越界自动夹到边界，仅兼容旧 `on_frame` 回调 |
 | `STREAM_QUEUE_SIZE` | 1 | 最新帧队列容量 |
 | `FFMPEG_BINARY` | 空 | 自定义 ffmpeg 路径 |
@@ -249,12 +278,13 @@ image: Any | None = None  # BGR ndarray，RTSP 直通
 
 | 项 | 说明 | 计划 |
 |---|---|---|
-| RTSP 尺寸探测多一次连接 | 目前用 OpenCV 打开一次拿分辨率 | 后续用 `ffprobe` 或解析 ffmpeg stderr |
+| RTSP 尺寸探测多一次连接 | 已按 URL TTL 缓存；已知分辨率可用 `RTSP_WIDTH/HEIGHT` 完全跳过 | 后续用 ffprobe/ffmpeg stderr 解析，替代 OpenCV 探测 |
 | 分辨率中途变化 | 已用 `scale=W:H` 强制输出到探测尺寸；画面会被缩放而非错位 | 需要自适应时改为带帧头的容器（如 `nut`/`mjpeg`） |
-| 硬件解码兼容性 | 首帧失败时保留原始 stderr 并回退软解一次；每次重连仍会先试硬解 | 记录失败设备，跨重连记忆并跳过硬解 |
-| 多站点串行 | `Pipeline` 全局锁 | 改共享推理池 / 每站点独立队列 |
+| 硬件解码兼容性 | 首帧失败保留原始 stderr 并回退软解；设备级失败在进程内记忆 10 分钟 | 按 codec/profile 细分失败原因，避免误拉黑 |
+| 多站点资源 | 推理并发由模型会话决定，缺少显式 CPU/显存配额 | 增加每路资源采样与调度，按实测动态调 `RTSP_MAX_STREAMS` |
 | 浏览器预览未接 | 控制台仍展示最近检测结果 | 可加 WebRTC/HLS 预览 |
-| 延迟统计 | 目前只统计队列深度与帧率 | 增加 `capture_ts → case_ts` 的端到端耗时 |
+| 延迟统计 | 已有队列等待、帧龄与卡流标记 | 增加 `capture_ts → case_ts` 的端到端耗时 |
+| 真实 RTSP 回归 | CI 只用本地文件 + 假进程覆盖逻辑分支 | 加 mediamtx nightly / 管道半途 SIGSTOP 故障注入 |
 
 ---
 
