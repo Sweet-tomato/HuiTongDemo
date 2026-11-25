@@ -649,6 +649,16 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 | `RTSP_OPEN_TIMEOUT_MS` | `5000` | RTSP/视频源打开超时（毫秒，FFmpeg 后端），防止死地址阻塞拉流线程 |
 | `FRAME_SOURCE` / `RTSP_URLS` | `sim` / 空 | `rtsp` 按站点拉流，URL 格式见 §4.8 |
 | `RTSP_TARGET_FPS` / `RTSP_RECONNECT_SECONDS` | `2.0` / `3.0` | 拉流目标帧率 / 初始重连间隔（秒） |
+| `RTSP_IO_TIMEOUT_MS` | `5000` | RTSP/TCP I/O 超时（毫秒），网络冻结时让 ffmpeg 自行退出 |
+| `RTSP_READ_TIMEOUT_MS` | `0` | 单帧读超时（毫秒）；`0` = 按 `3/帧率` 自动，范围 5~30s |
+| `RTSP_STALL_SECONDS` | `10` | 卡流判定阈值；实际取 `max(本值, 读超时+1s)` |
+| `RTSP_USE_FFMPEG` | `1` | `1` = ffmpeg 低延迟解码，`0` = OpenCV |
+| `RTSP_HWACCEL` | `auto` | `auto/cuda/qsv/d3d11va/vaapi/none` 等固定枚举；非法值告警并回退 `auto` |
+| `RTSP_HWACCEL_RETRY_SECONDS` | `600` | 硬解失败记忆时长；期内重连直接走软解 |
+| `RTSP_TRANSPORT` | `tcp` | `tcp/udp/udp_multicast` |
+| `RTSP_WIDTH` / `RTSP_HEIGHT` | `0` / `0` | 已知分辨率可写死，省掉额外一路 RTSP 探测会话 |
+| `RTSP_PROBE_CACHE_SECONDS` | `600` | 尺寸探测缓存时长；`0` = 每次重连重新探测 |
+| `RTSP_MAX_STREAMS` | `8` | 并发拉流上限；`0` = 不限制 |
 | `FILL_OVERFLOW_FLOOR` / `FILL_LITTER_VALUE` | `0.90` / `0.80` | 桶框重叠溢出的负荷下限 / 桶旁落地垃圾的负荷估值 |
 | `FILL_EMA_ALPHA` / `FILL_MIN_CONFIDENCE` | `0.5` / `0.5` | 视觉估计平滑系数 / 融合模式写入阈值 |
 | `FILL_SOURCE` | `sim` | `vision` 用检测结果估算负荷，`fusion` 在达到 `FILL_MIN_CONFIDENCE` 时融合视觉估算 |
