@@ -23,6 +23,7 @@ MODULE_TO_PACKAGE = {
     "fastapi": "fastapi",
     "fastapi_users": "fastapi-users",
     "httpx": "httpx",
+    "imageio_ffmpeg": "imageio-ffmpeg",
     "numpy": "numpy",
     "onnxruntime": "onnxruntime",
     "openai": "openai",
