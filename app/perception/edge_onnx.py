@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import base64
 import logging
+import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +47,17 @@ def _normalize(name: str) -> str:
     return re.sub(r"[^a-z]", "", name.replace("\\ufeff", "").lower())
 
 
+def resolve_ort_threads(cpu_count: int, model_count: int, override: int = 0) -> int:
+    """给每个 ONNX session 分配 intra-op 线程数.
+
+    端侧常见 4~8 核, 同时跑 2~3 个模型; 若每个 session 都默认吃满所有核,
+    并发帧会互相抢线程, 墙钟反而变慢. 默认按 CPU/模型数均分, 上限 4.
+    """
+    if override > 0:
+        return override
+    return max(1, min(4, max(1, cpu_count) // max(1, model_count)))
+
+
 class OnnxDetector:
     """多模型集成: 垃圾检测模型 + 烟火模型, 桶体再补颜色分类."""
 
@@ -58,13 +71,23 @@ class OnnxDetector:
         self.models: list[dict[str, Any]] = []
         self.errors: list[str] = []
         self.backend_name = "app.yolo_backend.YoloOnnxBackend"
+        self.intra_op_threads = resolve_ort_threads(
+            os.cpu_count() or 2,
+            len(settings.model_files),
+            settings.ort_intra_op_threads,
+        )
+        self._pool: ThreadPoolExecutor | None = None
         for filename in settings.model_files:
             path = self.model_dir / filename
             if not path.exists():
                 self.errors.append(f"{filename}: 文件不存在")
                 continue
             try:
-                backend = YoloOnnxBackend(path)
+                backend = YoloOnnxBackend(
+                    path,
+                    intra_op_threads=self.intra_op_threads,
+                    inter_op_threads=settings.ort_inter_op_threads,
+                )
                 names = backend.names
                 class_map = {
                     cid: _NAME_TO_KEY.get(_normalize(name)) for cid, name in names.items()
@@ -79,6 +102,12 @@ class OnnxDetector:
             except Exception as exc:  # noqa: BLE001
                 logger.warning("加载检测模型 %s 失败: %s", path, exc, exc_info=True)
                 self.errors.append(f"{filename}: {type(exc).__name__}: {exc}")
+        if len(self.models) > 1:
+            # 每帧复用一个池: 避免 10fps 下每秒创建/销毁多线程池;
+            # 池大小=模型数, 同一 session 不会被两帧同时压满
+            self._pool = ThreadPoolExecutor(
+                max_workers=len(self.models), thread_name_prefix="onnx-model"
+            )
 
     @property
     def loaded(self) -> bool:
@@ -96,6 +125,8 @@ class OnnxDetector:
             "errors": self.errors,
             "conf_threshold": self.conf,
             "iou_threshold": self.iou,
+            "ort_intra_threads": self.intra_op_threads,
+            "model_pool_workers": len(self.models) if self._pool else 0,
         }
 
     def detect(self, frame: FramePacket) -> list[Detection]:
@@ -123,13 +154,10 @@ class OnnxDetector:
                 logger.warning("模型 %s 推理异常: %s", model["file"], exc, exc_info=True)
                 return []
 
-        if len(self.models) > 1:
-            # 各 session.run 相互独立且线程安全, 并行可省 ~1.4x 推理墙钟;
-            # 每次临时建池的线程开销相对推理可忽略
-            from concurrent.futures import ThreadPoolExecutor
-
-            with ThreadPoolExecutor(max_workers=len(self.models)) as pool:
-                per_model = list(pool.map(run_model, self.models))
+        if self._pool is not None:
+            # 复用池: 各 session.run 相互独立且线程安全, 模型间并行缩短墙钟;
+            # 池大小固定为模型数, 避免多站点并发时线程数无限膨胀
+            per_model = list(self._pool.map(run_model, self.models))
         else:
             per_model = [run_model(model) for model in self.models]
 

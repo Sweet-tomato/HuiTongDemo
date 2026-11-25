@@ -132,6 +132,7 @@ def test_stream_manager_start_stop_status(api, video):
         assert row["frames"] >= 1
         assert row["last_frame_age_seconds"] is not None
         assert "queue_wait_ms" in row and "stalled" in row
+        assert (row["frame_width"], row["frame_height"]) == (160, 120)
         assert status["active_streams"] >= 1
     finally:
         stopped = manager.stop("ST-A")
@@ -175,6 +176,7 @@ def test_capture_cmd_live_flags():
     assert "-timeout" in cmd and "5000000" in cmd
     assert "-rw_timeout" in cmd
     assert cmd[cmd.index("-threads") + 1] == "1"
+    assert cmd[cmd.index("-sws_flags") + 1] == "fast_bilinear"
 
 
 def test_capture_cmd_rejects_unknown_hwaccel():
@@ -575,3 +577,19 @@ def test_stream_max_streams_guard(api, video, monkeypatch):
 
     metrics = api.get("/api/v1/metrics").json()
     assert "sensing" in metrics
+
+
+def test_capture_caps_oversized_source(monkeypatch):
+    from app.media import ffmpeg as media
+
+    monkeypatch.setattr(media, "find_ffmpeg", lambda *args, **kwargs: "/fake/ffmpeg")
+    monkeypatch.setattr(media, "FFmpegProcess", _FakeProc)
+    monkeypatch.setattr(
+        media, "probe_capture_size", lambda *args, **kwargs: (3840, 2160)
+    )
+
+    cap = media.FFmpegCapture("rtsp://demo/live", max_dim=1280, hwaccel="none")
+    try:
+        assert (cap.width, cap.height) == (1280, 720)
+    finally:
+        cap.release()

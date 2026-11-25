@@ -39,6 +39,26 @@ from app.reasoning.review import build_reviewer
 from app.reasoning.rules import EventRuleEngine
 from app.core.utils import as_dict, current_phase, mask_url_credentials, new_frame_id, now, p95, ts
 
+
+def limit_image_size(image: Any, max_dim: int) -> Any:
+    """把上传帧的最长边压到 max_dim 内.
+
+    手机相机常见 3~4K, 先缩到 1280 再做 letterbox/颜色分类, 可显著减少内存带宽
+    与预处理耗时; RTSP 帧已在 ffmpeg 侧 scale, 不重复处理.
+    """
+    if image is None or max_dim <= 0:
+        return image
+    height, width = image.shape[:2]
+    longest = max(height, width)
+    if longest <= max_dim:
+        return image
+    import cv2
+
+    scale = max_dim / longest
+    target = (max(1, int(width * scale)), max(1, int(height * scale)))
+    return cv2.resize(image, target, interpolation=cv2.INTER_AREA)
+
+
 class Pipeline:
     def __init__(self, store: Store) -> None:
         self.store = store
@@ -116,6 +136,13 @@ class Pipeline:
         # 帧未显式指定时段时按钟点回填 (RTSP/上传帧 phase 默认为空);
         frame.phase = frame.phase or current_phase()
         station.phase = frame.phase
+
+        # 手机/上传帧可能 3~4K; RTSP 帧已在 ffmpeg 侧 scale, 不重复缩放
+        if frame.source == "upload" and getattr(frame, "image", None) is not None:
+            limited = limit_image_size(frame.image, settings.ingest_max_dim)
+            if limited is not frame.image:
+                frame.image = limited
+                frame.height, frame.width = limited.shape[:2]
 
         # 不上站点锁, 同站并发帧的跟踪/统计不保序属可接受代价.
         # 全局锁只守规则引擎去抖与工单/台账写入 (µs 级),

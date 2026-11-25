@@ -31,11 +31,18 @@ def main() -> None:
     parser.add_argument("--duration", type=float, default=5.0, help="采样时长（秒）")
     parser.add_argument("--cv2", action="store_true", help="强制使用 OpenCV 拉流（对照组）")
     parser.add_argument("--hwaccel", default=settings.rtsp_hwaccel, help="auto/cuda/qsv/vaapi/none")
+    parser.add_argument(
+        "--max-dim",
+        type=int,
+        default=settings.rtsp_max_dim,
+        help="自动探测时输出最长边上限（默认沿用 RTSP_MAX_DIM，0=不缩放）",
+    )
     args = parser.parse_args()
 
     settings.rtsp_use_ffmpeg = not args.cv2
     settings.rtsp_hwaccel = args.hwaccel
     settings.rtsp_target_fps = args.fps
+    settings.rtsp_max_dim = args.max_dim
 
     try:
         print(f"ffmpeg: {find_ffmpeg(settings.ffmpeg_binary or None)}")
