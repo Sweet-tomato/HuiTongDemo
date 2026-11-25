@@ -97,7 +97,8 @@ cv2.VideoCapture.read()          # 每帧都读
 - `build_capture_cmd()`：构建拉流命令，按 url 自动区分直播/文件；`-vf` 同时带
   `fps=N` 和 `scale=W:H`，把输出强制到探测尺寸，保证 rawvideo 每帧字节数固定；
 - `probe_capture_size()`：用 OpenCV 探测尺寸；按 URL 做 TTL 缓存，避免每次重连多占一路
-  摄像头会话；已知分辨率时用 `RTSP_WIDTH/RTSP_HEIGHT` 直接跳过探测；
+  摄像头会话；已知分辨率时用 `RTSP_WIDTH/RTSP_HEIGHT` 直接跳过探测；自动探测到 4K 时
+  等比压到 `RTSP_MAX_DIM`（默认 1280），避免每帧搬运 20MB+；
 - `FFmpegProcess`：stderr 排空、`read_into` 预分配读帧、单帧读超时；每个进程只保留一个
   看门狗线程（不再每帧创建 `Timer`），超时即 kill 子进程唤醒阻塞读；
 - `FFmpegCapture`：对外只暴露 `read()` / `release()`；首帧失败时保留 ffmpeg 原始 stderr
@@ -189,11 +190,15 @@ image: Any | None = None  # BGR ndarray，RTSP 直通
 | `RTSP_READ_TIMEOUT_MS` | 0 | 单帧读超时；0=按帧率自动（5~30s） |
 | `RTSP_STALL_SECONDS` | 10 | 卡流阈值；实际取 max(本值, 读超时+1s) |
 | `RTSP_WIDTH` / `RTSP_HEIGHT` | 0 / 0 | 已知分辨率时写死，省掉额外探测会话 |
+| `RTSP_MAX_DIM` | 1280 | 自动探测时把 4K 源等比压到最长边上限；0=不压 |
 | `RTSP_PROBE_CACHE_SECONDS` | 600 | 尺寸探测缓存；0=每次重连重新探测 |
 | `RTSP_HWACCEL_RETRY_SECONDS` | 600 | 硬解失败记忆；期内重连直接走软解 |
 | `RTSP_MAX_STREAMS` | 8 | 并发拉流上限；0=不限制 |
 | `RTSP_JPEG_QUALITY` | 90 | 1~100；越界自动夹到边界，仅兼容旧 `on_frame` 回调 |
 | `STREAM_QUEUE_SIZE` | 1 | 最新帧队列容量 |
+| `ORT_INTRA_OP_THREADS` | 0 | 每个 ONNX session 的 intra-op 线程；0=按 CPU/模型数均分 |
+| `ORT_INTER_OP_THREADS` | 1 | ONNX session inter-op 线程 |
+| `INGEST_MAX_DIM` | 1280 | 上传/安卓相机帧最长边上限；0=不缩放 |
 | `FFMPEG_BINARY` | 空 | 自定义 ffmpeg 路径 |
 
 接口变化：`GET /api/v1/streams` 的站点行新增上述统计字段，原有字段保持兼容。
@@ -250,18 +255,38 @@ image: Any | None = None  # BGR ndarray，RTSP 直通
 
 ### 7.2 模型侧
 
-当前 `edge_onnx.py` 复用 Ecoscout 的 ONNX 后端，已有 CUDA 自动选择。继续提升单路帧率的顺序：
+当前 `app/perception/yolo_backend.py` 使用自包含 `YoloOnnxBackend`（onnxruntime CPU）：
+
+- 每个 session 的 `intra_op_num_threads` 由 `ORT_INTRA_OP_THREADS` 控制，默认按
+  `CPU 核数 / 模型数` 均分（上限 4），避免 3 个模型各自开满线程；
+- 多模型推理共用 `OnnxDetector` 内的一个 `ThreadPoolExecutor`（大小=模型数），
+  不再每帧创建线程池，也避免多站点并发时线程数膨胀；
+- 同尺寸模型共享一份 letterbox blob，预处理每帧只做一次。
+
+继续提升单路帧率的顺序：
 
 1. 换 `onnxruntime-gpu` / `onnxruntime-directml` / OpenVINO，确认 `providers` 生效；
 2. INT8 量化（现场 300–500 帧校准）；
 3. 合并垃圾/烟火模型，或对火焰/烟雾做级联（每 3 帧一次）；
 4. 导出时融合 NMS，减少后处理。
 
-### 7.3 线程预算
+### 7.3 线程与内存预算
 
-- 每站点 1 个拉流线程 + 1 个处理线程；
-- `Pipeline.ingest_frame` 内部有全局锁，多站点会串行；当前 demo 规模可接受，后续可换成共享推理线程池；
-- 端侧建议给 ffmpeg 留 1–2 核，`onnxruntime` 的 `intra_op` 设为物理核的 60% 左右。
+- 每站点 1 个 ffmpeg 进程 + 拉流线程 + 处理线程；推理在各站点处理线程并发，
+  `Pipeline` 的全局锁只守规则/工单/台账写入；
+- 模型并行由共享池限制在“模型数”个任务，不会随站点数线性膨胀；
+- ffmpeg 侧 `-threads 1` + `-sws_flags fast_bilinear` 降低解码帧线程和缩放开销；
+- 端侧建议给 ffmpeg 留 1–2 核，`onnxruntime` 的 intra-op 按实际压测调，
+  4 核机器建议 1，8 核机器 2；
+- 采集侧优先接摄像头**子码流**（640/720p、15fps），比在主码流上抽 2fps 省一整轮解码。
+
+### 7.4 安卓相机接入
+
+- 安卓端每 2s 一帧时，直接走 `POST /stations/{id}/frames`（multipart）最省：
+  服务端把 JPEG 一次解码成 BGR ndarray，不再 base64 编码后由检测器二次解码；
+- `INGEST_MAX_DIM`（默认 1280）会先把 3~4K 手机图缩到 1280 再做 letterbox/颜色分类；
+- 若安卓端已装 RTSP 服务（如 IP Webcam），可直接把地址填进 `RTSP_URLS`，
+  服务端会走同一套 ffmpeg 低延迟链路。
 
 ---
 
