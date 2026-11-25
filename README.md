@@ -33,7 +33,7 @@
 | --- | --- | --- | --- |
 | 感知层 | 站点注册、取帧（模拟器 / 上传 / RTSP / 本地视频 / Android 送帧） | `StationSimulator`（默认每 2s 一轮）/ `StreamManager`（按站点拉流） | `app/simulation/sim.py`、`app/perception/rtsp.py`、`app/api/api.py` |
 | 边缘层 | 本地 YOLOv8 推理、低时延、断网缓存与补传 | `HybridDetector`（`OnnxDetector` 真模型 + `SimulatedDetector` 数字孪生）+ `EdgeNode`（帧率/时延/backlog） | `app/perception/edge_onnx.py`、`app/perception/edge.py` |
-| 智能层 | 规则引擎去抖 + 事件状态机；VLM 二次研判、聚合、误报抑制、等级评定、工单文案 | `EventRuleEngine` + `Reviewer`（`MockVlmReviewer` / `LlmReviewer` / `AgentReviewer`） | `app/reasoning/rules.py`、`app/reasoning/review.py`、`app/core/taxonomy.py` |
+| 智能层 | 规则引擎去抖 + 事件状态机；VLM 二次研判、聚合、误报抑制、等级评定、工单文案 | `EventRuleEngine` + `Reviewer`（`MockVlmReviewer` / `LlmReviewer` / `AgentReviewer`） | `app/reasoning/rules.py`、`app/reasoning/review.py`、`app/reasoning/agent.py`、`app/core/taxonomy.py` |
 | 应用层 | 分级推送（站内 + Apprise 外部通道）、接单、拍照回传、复检自动核销、超时升级 | `DispatchService`（`InAppChannel`/`AppriseChannel`）+ `ReDetectVerifier` | `app/analytics/ops.py`、`app/pipeline.py` |
 | 调度层 | 满溢时序预测 + 清运顺序与路线优化 | `EmaForecaster`（EMA + 最小二乘）+ `OrtoolsRoutePlanner`（CVRPTW） | `app/analytics/forecast.py` |
 | 编排 | 一帧从检测到工单闭环的流水线、总览与指标 | `Pipeline` / `AppContext` | `app/pipeline.py`、`app/context.py`、`app/main.py` |
@@ -42,34 +42,77 @@
 
 ### 1.1 目录
 
+后端按职责分为七个功能包，启动入口仍是 `app.main:app`。查一条请求时，从 `app/api/api.py` 进入 `app/pipeline.py`，再按目录树定位具体实现。[分包提交 `f40d71e`](https://github.com/Sweet-tomato/HuiTongDemo/commit/f40d71e0d29a211503b62ac4dae84d02941e12a3)
+
 ```text
 HuiTongDemo/
 ├─ app/
-│  ├─ core/           # config.py（配置）、contracts.py（Protocol）、taxonomy.py（分类与路由）、utils.py
-│  ├─ api/            # api.py（REST 路由）、schemas.py（请求/响应模型）、auth.py（JWT + Casbin）
-│  ├─ storage/db.py   # SQLite 业务表、迁移与种子站点
-│  ├─ simulation/sim.py   # APScheduler 站点模拟器 + 6 个一键剧本
-│  ├─ perception/     # RTSP 取帧、ONNX / HTTP 检测、跟踪、桶色与视觉负荷估算
-│  ├─ reasoning/      # 去抖规则、分级冷却、研判智能体与 VLM 核验
-│  ├─ analytics/      # ops.py（推送/复检）、forecast.py（预测/排线）、digest.py（日报）
-│  ├─ pipeline.py     # 编排层（检测→事件→研判→推送→处置→核销→升级）
-│  ├─ security/       # Casbin model.conf / policy.csv
-│  ├─ main.py         # FastAPI 入口 + 控制台 / 静态资源托管
-│  ├─ context.py      # 装配流水线、拉流器、模拟器及后台调度器
-│  ├─ static/echarts.min.js     # Apache ECharts 5.6.0（本地内置，离线可用）
-│  └─ templates/console.html    # 单页控制台（7 个 Tab，2.5s 轮询）
+│  ├─ main.py                      # FastAPI 入口、控制台与静态资源
+│  ├─ context.py                   # 装配存储、流水线、模拟器、拉流器和调度器
+│  ├─ pipeline.py                  # 送帧 → 检测 → 工单 → 复检核销
+│  ├─ core/
+│  │  ├─ config.py                 # Settings 与环境变量
+│  │  ├─ contracts.py              # 五层接口契约与数据结构
+│  │  ├─ taxonomy.py               # 事件、等级与角色路由
+│  │  └─ utils.py                  # 时间、ID、距离等公共函数
+│  ├─ storage/db.py                # SQLite 业务表、迁移与种子站点
+│  ├─ perception/
+│  │  ├─ rtsp.py                   # RTSP / 本地视频取帧
+│  │  ├─ edge.py                   # 数字孪生、边缘节点与断网缓存
+│  │  ├─ edge_onnx.py              # 检测模式选择与本地模型集成
+│  │  ├─ yolo_backend.py           # ONNX 推理、YOLO 解码与 NMS
+│  │  ├─ edge_http.py              # 调用 Ecoscout 的检测接口
+│  │  ├─ bin_color.py              # 桶体裁剪与颜色分类
+│  │  ├─ tracker.py                # IoU 跟踪
+│  │  └─ fill_estimate.py          # 根据检测框估算满溢度
+│  ├─ reasoning/
+│  │  ├─ rules.py                  # 连续帧去抖与事件状态机
+│  │  ├─ cooldown.py               # 分级冷却策略
+│  │  ├─ review.py                 # 规则研判与 LLM 研判
+│  │  ├─ agent.py                  # 研判智能体与 VLM 核验
+│  │  └─ agent_provider.py         # 本地规则与 OpenAI 兼容服务适配
+│  ├─ analytics/
+│  │  ├─ ops.py                    # 分级推送与处置照片复检
+│  │  ├─ forecast.py               # 满溢预测与路线规划
+│  │  └─ digest.py                 # 运营日报
+│  ├─ api/
+│  │  ├─ api.py                    # HTTP 路由
+│  │  ├─ schemas.py                # 请求与响应模型
+│  │  └─ auth.py                   # JWT 认证与 Casbin 授权
+│  ├─ simulation/sim.py            # 站点模拟器与六个演示剧本
+│  ├─ security/                    # Casbin 的 model.conf 与 policy.csv
+│  ├─ static/echarts.min.js        # 本地 ECharts
+│  └─ templates/console.html       # 单页控制台，7 个 Tab，2.5s 轮询
 ├─ mobile/
-│  ├─ android/        # Camera2 监控节点、INT8 模型、端侧检测器与聚类
-│  └─ server_edge_detections.patch  # 服务端接收端侧检测框的草案，尚未应用
-├─ samples/           # 自备 JPG/JPEG/PNG 样张，仓库仅含占位文件
-├─ tests/             # 工单主链路、视觉负荷、RTSP、认证及运营/管理接口测试
-├─ tools/             # 依赖覆盖检查、业务接口校验与导出、ONNX 导出
-├─ docs/              # 正式业务接口（Markdown + JSON）、架构说明、设计决策
-├─ Dockerfile         # Python 3.11 镜像，数据卷 /data
-├─ data/              # SQLite 库与上传目录（.gitignore）
+│  ├─ android/app/src/main/
+│  │  ├─ assets/garbage_v5_int8.onnx    # 随 Android 工程分发的端侧权重
+│  │  └─ java/com/example/garbage/mobile/
+│  │     ├─ MainActivity.java      # 监控节点入口
+│  │     ├─ CameraCapture.java     # Camera2 取帧
+│  │     ├─ FrameLoop.java         # 定时送出最新画面
+│  │     ├─ HuitongClient.java     # 后端 HTTP 客户端
+│  │     ├─ YoloDetector.java      # 端侧 ONNX 检测
+│  │     └─ BoxCluster.java        # 检测框聚类
+│  ├─ tests/verify_core.py         # 端侧算法的 Python 对照脚本
+│  └─ server_edge_detections.patch # 服务端接收端侧框的补丁草案
+├─ samples/                        # 自备样张，仓库仅含占位文件
+├─ tests/                          # pytest：工单、RTSP、视觉估算、权限与运营接口
+├─ tools/
+│  ├─ check_requirements.py        # 检查依赖覆盖
+│  ├─ check_business_doc.py        # 校验正式业务接口文档
+│  ├─ export_business_openapi.py   # 导出正式业务规范
+│  ├─ export_onnx.py               # 导出检测模型
+│  └─ fix_cn_punct.py              # 中文标点整理工具
+├─ docs/                           # 正式业务接口、架构说明、设计决策（见文档地图）
+├─ .github/workflows/ci.yml        # 静态检查、单元测试与文档校验
+├─ .env.example                    # 环境变量示例
+├─ Dockerfile                      # Python 3.11 镜像
 ├─ requirements.txt
-└─ start.ps1 / start.bat
+├─ start.ps1
+└─ start.bat
 ```
+
+首次启动会生成 `data/`，用于 SQLite 和直传照片；本地推理所需的服务端权重另放在 `model/`（§2.3）。
 
 ---
 
@@ -224,8 +267,8 @@ $env:ECOSCOUT_API_TIMEOUT="2.5"
 | **VLM 图文核销**：`provider.verify_disposal()`（VLM 看图判处置） | 同上（`llm_vlm_model` 看图模型） | `AgentVlmVerifier` + `ChainedVerifier`（复检检测 + VLM 双通过才核销） | `VLM_VERIFY=1` |
 | **分级冷却表**：垃圾 15min / 烟火 90s | `app/reasoning/cooldown.py` 内置 `_GRADED_TABLE` | `CooldownPolicy`（规则引擎按事件类型取冷却） | `COOLDOWN_MODE=graded\|builtin`、`COOLDOWN_SCALE` |
 | **IoU 跟踪**：`TrackEngine` 分配 `track_id` | `app/perception/tracker.py` 内置贪心 IoU 匹配（同类降序匹配 + 寿命过期） | `IoUTracker`（挂在 `EdgeNode`，检测结果带 `track_id`） | `TRACKER_ENABLED` |
-| **检测后处理规则**：火焰优先、溢出/落地垃圾关联最近桶体 | 借鉴 Ecoscout `detection_service.py` 的思路 | `Pipeline._enrich_detections`（同帧有火时抑制垃圾类；事件挂 `related_bin_type`） | 内置 |
-| **统计口径**：24 小时分布 + 按类统计 | 借鉴 Ecoscout `record_service.py` | `Store.report_summary()` / `GET /reports/summary` | 内置 |
+| **检测后处理规则**：火焰优先、溢出/落地垃圾关联最近桶体 | `app/pipeline.py` 的帧内后处理 | `Pipeline._enrich_detections`（同帧有火时抑制垃圾类；事件挂 `related_bin_type`） | 内置 |
+| **统计口径**：24 小时分布 + 按类统计 | `app/storage/db.py` 的业务统计 | `Store.report_summary()` / `GET /reports/summary` | 内置 |
 
 `GET /reviewer` 会同时返回 `reviewer` / `verifier` / `tracker` / `cooldown` 四段自述，答辩时可据此说明"现在到底用的是真模型还是规则兜底"。
 
@@ -409,7 +452,7 @@ python -m uvicorn app.main:app --port 8020
 
 | # | 步骤 | 触发 / 接口 | 落到哪个模块 | 产物 |
 | --- | --- | --- | --- | --- |
-| 1 | 取帧 | 模拟 tick（默认 2s）、RTSP 抽帧；或 `POST /stations/{id}/frames`、`POST /detections`、🆕 `POST /stations/{id}/samples/{name}` | `StationSimulator.tick` / `StreamManager` / `api.ingest_multipart` / `api.detect_json` → `FramePacket` | 一帧 + 站点上下文（负荷率、昼夜 phase、`source=camera/upload`） |
+| 1 | 取帧 | 模拟 tick（默认 2s）、RTSP 抽帧；或 `POST /stations/{id}/frames`、`POST /detections`、🆕 `POST /stations/{id}/samples/{name}` | `StationSimulator.tick` / `StreamManager` / `api.ingest_frame` / `api.detect_json` → `FramePacket` | 一帧 + 站点上下文（负荷率、昼夜 phase、`source=camera/upload`） |
 | 2 | 边缘推理 | `Pipeline.ingest_frame` → `EdgeNode.infer` → `HybridDetector.detect` | `app/perception/edge.py`、`app/perception/edge_onnx.py` | `EdgeResult`：`detections[]`、`infer_ms`、`model`、`cached` |
 | 3 | 帧落库 | `Store.add_frame` | `app/storage/db.py` → `edge_frames` | 逐帧检测记录（控制台"实时事件流"） |
 | 4 | 规则判定 | `EventRuleEngine.feed(ctx, detections)` | `app/reasoning/rules.py` | `RuleDecision`：`open` / `sustain` / `close`（含 hits、平均置信度、持续秒数） |
@@ -456,8 +499,8 @@ python -m uvicorn app.main:app --port 8020
 | 自动关闭 | 连续 `EDGE_CLOSE_MISSES=4` 帧无目标 → `close` | `rules._step` |
 | 冷却期 | 默认分级冷却：垃圾 45s、烟火 4.5s；冷却内重新立案需 `N+2` 帧。`builtin` 模式统一使用 `EDGE_COOLDOWN_SECONDS` | `rules._step` / `CooldownPolicy` |
 | 持续期内 | 只更新 `hit_frames` / `avg_confidence`（保留最近 30 个置信度），不重复建单 | `pipeline._apply_decision` |
-| 升级阈值 | `ESCALATION_SECONDS=180s`（文档 30 分钟，演示压缩） | `config.py` |
-| 聚合窗口 | `AGGREGATE_WINDOW_SECONDS=300s` | `config.py`（`recent_same_type` 的统计窗口，用于研判提级；合并闸门是"仍有未闭环工单"） |
+| 升级阈值 | `ESCALATION_SECONDS=180s`（文档 30 分钟，演示压缩） | `app/core/config.py` |
+| 聚合窗口 | `AGGREGATE_WINDOW_SECONDS=300s` | `app/core/config.py`（`recent_same_type` 的统计窗口，用于研判提级；合并闸门是"仍有未闭环工单"） |
 
 > 状态机按 **（站点, 事件类型）** 维护：`candidate → active → closed`；核销通过时应用层回调 `engine.resolve()` 主动关闭并进入冷却，避免同一事件立刻重复立案。
 
@@ -564,7 +607,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 | `ESCALATION_SECONDS` | `180.0` | 推送后未处置的升级阈值（文档 30 分钟，演示压缩；`1800` 即还原） |
 | `AGGREGATE_WINDOW_SECONDS` | `300.0` | 研判用的"近期同类告警"统计窗口（`recent_same_type`）；同站点同类事件仍有未闭环工单时合并，不受此窗口限制 |
 | `SUPPRESS_MIN_CONFIDENCE` | `0.55` | 研判/复检的最低置信度阈值（满溢抑制、残留判定） |
-| `SUPPRESS_FIRE_MIN_HITS` | `2` | 高危类误报抑制的命中帧上限：`hit_frames ≤ 该值` 且置信度 <0.75 且持续 <3s → 抑制（`review.py`） |
+| `SUPPRESS_FIRE_MIN_HITS` | `2` | 高危类误报抑制的命中帧上限：`hit_frames ≤ 该值` 且置信度 <0.75 且持续 <3s → 抑制（`app/reasoning/review.py`） |
 | `FILL_FORECAST_THRESHOLD` | `0.85` | 满溢阈值（预测与 `dispatch/predictions` 的 `threshold`） |
 | `FORECAST_EMA_ALPHA` | `0.4` | EMA 平滑系数 |
 | `FORECAST_WINDOW` | `30` | 最小二乘使用的采样窗口长度 |
@@ -670,14 +713,14 @@ python -m pytest tests -q     # 全量收集 91 个用例，按本机资源跳�
 
 | 阶段 | 内容 | 状态 | 落点 |
 | --- | --- | --- | --- |
-| P0 | 接口契约 + 数据模型 + 存储骨架 | ✅ | `contracts.py` / `schemas.py` / `db.py` |
-| P1 | 最小闭环：一帧 → 检测 → 工单 → 列表 | ✅ | `pipeline.py` |
-| P2 | 规则引擎：去抖、状态机、聚合、冷却 | ✅ | `rules.py` |
-| P3 | VLM 研判：误报抑制、等级、工单文案 | ✅ | `review.py` |
-| P4 | 分级推送 + 处置回传 + 自动核销 + 超时升级 | ✅ | `ops.py` / `pipeline.py` |
-| P5 | 满溢预测 + 清运路线 | ✅ | `forecast.py`（OR-Tools） |
-| P6 | 控制台、指标对照、断网补传、一键剧本 | ✅ | `console.html` / `sim.py` |
-| P7 | **直接复用开源件与真模型**：Ecoscout ONNX + 解码、OR-Tools、APScheduler、Apprise、ECharts、openai SDK；新增 `/detector`、`/samples`、`/samples/{name}`、`/stations/{id}/samples/{name}`、`/dispatch/series` | ✅ | `edge_onnx.py`、`forecast.py`、`sim.py`、`ops.py`、`review.py`、`console.html` |
+| P0 | 接口契约 + 数据模型 + 存储骨架 | ✅ | `app/core/contracts.py` / `app/api/schemas.py` / `app/storage/db.py` |
+| P1 | 最小闭环：一帧 → 检测 → 工单 → 列表 | ✅ | `app/pipeline.py` |
+| P2 | 规则引擎：去抖、状态机、聚合、冷却 | ✅ | `app/reasoning/rules.py` |
+| P3 | VLM 研判：误报抑制、等级、工单文案 | ✅ | `app/reasoning/review.py` |
+| P4 | 分级推送 + 处置回传 + 自动核销 + 超时升级 | ✅ | `app/analytics/ops.py` / `app/pipeline.py` |
+| P5 | 满溢预测 + 清运路线 | ✅ | `app/analytics/forecast.py`（OR-Tools） |
+| P6 | 控制台、指标对照、断网补传、一键剧本 | ✅ | `app/templates/console.html` / `app/simulation/sim.py` |
+| P7 | **开源件与真模型**：本地 YOLOv8 ONNX 推理与解码，Ecoscout HTTP 检测可选；调度、通知和图表的组件见 §3 | ✅ | `app/perception/edge_onnx.py`、`app/perception/yolo_backend.py`、`app/perception/edge_http.py` |
 | 后续落地 | RTSP / 本地视频拉流、视觉负荷估算、VLM 图文核验 | 已实现 | `app/perception/rtsp.py`、`app/perception/fill_estimate.py`、`app/reasoning/agent.py` |
 | 移动端 | Camera2 定时送帧；端侧 INT8 检测与聚类模块 | 送帧已接入，端侧框待联调 | `mobile/android/`、`mobile/server_edge_detections.patch` |
 
