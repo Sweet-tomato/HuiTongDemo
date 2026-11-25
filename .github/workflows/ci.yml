@@ -47,3 +47,52 @@ jobs:
         run: python -m pytest -q tests
       - name: 文档一致性校验（离线，无需启动 8020）
         run: python tools/check_business_doc.py
+
+  # 通知层：任一检查失败或成功都推送到企业微信群机器人
+  # 需在仓库 Settings → Secrets → Actions 配置 WECHAT_WEBHOOK_URL
+  # （企业微信群 → 设置 → 群机器人 → 添加 → 复制 Webhook 地址）
+  notify:
+    name: 企业微信通知
+    needs: [static-check, test]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: 发送 CI 结果
+        env:
+          WEBHOOK_URL: ${{ secrets.WECHAT_WEBHOOK_URL }}
+          STATIC_RESULT: ${{ needs.static-check.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+          BRANCH: ${{ github.ref_name }}
+          COMMIT_SHA: ${{ github.sha }}
+          ACTOR: ${{ github.actor }}
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+
+          url = os.environ.get("WEBHOOK_URL", "")
+          if not url:
+              print("::notice::未配置 WECHAT_WEBHOOK_URL，跳过推送")
+              raise SystemExit(0)
+          static = os.environ["STATIC_RESULT"]
+          test = os.environ["TEST_RESULT"]
+          ok = static == "success" and test == "success"
+          icon = "✅" if ok else "❌"
+          title = "CI 通过" if ok else "CI 失败"
+          sha = os.environ["COMMIT_SHA"][:7]
+          content = (
+              f"{icon} **{title}**\n"
+              f"> 分支：`{os.environ['BRANCH']}`\n"
+              f"> 提交：`{sha}` by {os.environ['ACTOR']}\n"
+              f"> 触发：{os.environ['EVENT_NAME']}\n"
+              f"> 静态检查：{static} | 测试：{test}\n"
+              f"> [查看运行详情]({os.environ['RUN_URL']})"
+          )
+          payload = {"msgtype": "markdown", "markdown": {"content": content}}
+          req = urllib.request.Request(
+              url, data=json.dumps(payload).encode(),
+              headers={"Content-Type": "application/json"})
+          with urllib.request.urlopen(req, timeout=10) as resp:
+              print(resp.read().decode())
+          PY
