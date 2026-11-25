@@ -102,11 +102,15 @@ class OnnxDetector:
             except Exception as exc:  # noqa: BLE001
                 logger.warning("加载检测模型 %s 失败: %s", path, exc, exc_info=True)
                 self.errors.append(f"{filename}: {type(exc).__name__}: {exc}")
+        # 池大小按"模型数 × 并发站点容量"计算: 原先仅用模型数做上限, 多路 RTSP
+        # 站点并发时推理会被串行化; 站点数取配置, 为 0(不限)时按 4 路估算, 上限 32
+        streams = int(getattr(settings, "rtsp_max_streams", 0) or 0)
+        capacity = max(1, min(streams or 4, 16))
+        self.pool_workers = max(1, min(32, len(self.models) * capacity))
         if len(self.models) > 1:
-            # 每帧复用一个池: 避免 10fps 下每秒创建/销毁多线程池;
-            # 池大小=模型数, 同一 session 不会被两帧同时压满
+            # 每帧复用一个池: 避免 10fps 下每秒创建/销毁多线程池
             self._pool = ThreadPoolExecutor(
-                max_workers=len(self.models), thread_name_prefix="onnx-model"
+                max_workers=self.pool_workers, thread_name_prefix="onnx-model"
             )
 
     @property
@@ -126,7 +130,7 @@ class OnnxDetector:
             "conf_threshold": self.conf,
             "iou_threshold": self.iou,
             "ort_intra_threads": self.intra_op_threads,
-            "model_pool_workers": len(self.models) if self._pool else 0,
+            "model_pool_workers": self.pool_workers if self._pool else 0,
         }
 
     def detect(self, frame: FramePacket) -> list[Detection]:
@@ -156,7 +160,7 @@ class OnnxDetector:
 
         if self._pool is not None:
             # 复用池: 各 session.run 相互独立且线程安全, 模型间并行缩短墙钟;
-            # 池大小固定为模型数, 避免多站点并发时线程数无限膨胀
+            # 池大小按模型数与并发站点容量计算, 上限 32 防止线程无限膨胀
             per_model = list(self._pool.map(run_model, self.models))
         else:
             per_model = [run_model(model) for model in self.models]
