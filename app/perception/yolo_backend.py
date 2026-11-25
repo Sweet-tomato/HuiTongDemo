@@ -39,14 +39,34 @@ class YoloOnnxBackend:
     避免为读元数据再开第二个 InferenceSession.
     """
 
-    def __init__(self, model_path: str | Path) -> None:
+    def __init__(
+        self,
+        model_path: str | Path,
+        *,
+        intra_op_threads: int = 0,
+        inter_op_threads: int = 1,
+    ) -> None:
         self.path = Path(model_path)
         self.loaded = False
+        self.intra_op_threads = intra_op_threads
+        self.inter_op_threads = inter_op_threads
         self.names: dict[int, str] = {}
         try:
             import onnxruntime as ort
 
-            self.session = ort.InferenceSession(str(self.path), providers=["CPUExecutionProvider"])
+            options = ort.SessionOptions()
+            if intra_op_threads > 0:
+                options.intra_op_num_threads = intra_op_threads
+            if inter_op_threads > 0:
+                options.inter_op_num_threads = inter_op_threads
+            # 单模型内部按顺序执行, 模型间并行由 OnnxDetector 的共享线程池负责
+            options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+            options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+            self.session = ort.InferenceSession(
+                str(self.path),
+                sess_options=options,
+                providers=["CPUExecutionProvider"],
+            )
             inp = self.session.get_inputs()[0]
             self.input_name = inp.name
             # 动态维度 (字符串/None) 记 None, 推理时按实图尺寸定边长;

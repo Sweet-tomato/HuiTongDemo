@@ -181,6 +181,9 @@ def build_capture_cmd(spec: CaptureSpec) -> list[str]:
     if spec.width > 0 and spec.height > 0:
         filters.append(f"scale={spec.width}:{spec.height}")
     if filters:
+        if live and spec.low_latency:
+            # 检测场景对缩放插值不敏感, 快速双线性比默认 bicubic 省 CPU
+            cmd += ["-sws_flags", "fast_bilinear"]
         cmd += ["-vf", ",".join(filters)]
     cmd += ["-pix_fmt", "bgr24", "-f", "rawvideo", "pipe:1"]
     return cmd
@@ -373,6 +376,7 @@ class FFmpegCapture:
         loop: bool = True,
         width: int = 0,
         height: int = 0,
+        max_dim: int = 1280,
         hwaccel: str = "auto",
         transport: str = "tcp",
         low_latency: bool = True,
@@ -387,6 +391,11 @@ class FFmpegCapture:
             width, height = probe_capture_size(
                 url, ttl=probe_ttl, open_timeout_ms=open_timeout_ms
             )
+            # 4K 源的 bgr24 单帧约 24MB; 端侧模型输入通常 640, 先等比压到上限
+            if max_dim > 0 and max(width, height) > max_dim:
+                scale = max_dim / max(width, height)
+                width = max(2, int(round(width * scale)))
+                height = max(2, int(round(height * scale)))
         self.width = int(width)
         self.height = int(height)
         self.frame_bytes = self.width * self.height * 3
