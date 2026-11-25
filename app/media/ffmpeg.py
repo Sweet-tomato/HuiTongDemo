@@ -13,45 +13,77 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from collections import deque
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
+
+from ..core.options import NO_HWACCEL, validate_hwaccel
 
 _WINDOWS = sys.platform == "win32"
 _LIVE_PREFIXES = ("rtsp://", "rtsps://", "http://", "https://", "udp://", "rtmp://")
 
-# ffmpeg 的 -hwaccel 只接受固定枚举；任意字符串会让每次连接都失败
-HWACCEL_CHOICES = frozenset(
-    {
-        "auto",
-        "none",
-        "cpu",
-        "off",
+# 进程级缓存: 避免每次重连都额外开一路摄像头/重复踩硬件解码的坑
+_PROBE_CACHE_TTL = 600.0
+_HWACCEL_RETRY_TTL = 600.0
+_size_cache: dict[str, tuple[float, tuple[int, int]]] = {}
+_hwaccel_failures: dict[tuple[str, str], float] = {}
+_cache_lock = threading.Lock()
+
+
+def clear_caches() -> None:
+    """清空尺寸探测与硬解失败缓存 (测试/配置热更新用)."""
+    with _cache_lock:
+        _size_cache.clear()
+        _hwaccel_failures.clear()
+
+
+def _looks_like_hwaccel_failure(text: str) -> bool:
+    """判断 stderr 是否指向设备级硬解不可用, 避免把编码/分辨率问题误记成硬解失败."""
+    lowered = (text or "").lower()
+    # 这些是编码档次/分辨率级失败, 换一路流可能就恢复, 不应长期拉黑硬解
+    per_stream = (
+        "unsupported profile",
+        "hw surface",
+        "decode_slice_header",
+        "invalid data",
+        "error while decoding",
+    )
+    if any(word in lowered for word in per_stream):
+        return False
+    keywords = (
+        "no capable devices",
+        "cannot load",
+        "failed to initialise",
+        "failed to initialize",
+        "hwaccel",
         "cuda",
-        "cuvid",
-        "qsv",
         "vaapi",
-        "d3d11va",
-        "dxva2",
+        "qsv",
+        "d3d11",
+        "dxva",
         "videotoolbox",
-        "vulkan",
-        "opencl",
-        "drm",
-    }
-)
-_NO_HWACCEL = frozenset({"none", "cpu", "off"})
+        "device not found",
+        "no device",
+    )
+    return any(word in lowered for word in keywords)
 
 
-def validate_hwaccel(value: str) -> str:
-    """校验硬件解码器名称，返回规范化的小写值。"""
-    normalized = (value or "").strip().lower()
-    if normalized and normalized not in HWACCEL_CHOICES:
-        choices = ", ".join(sorted(HWACCEL_CHOICES))
-        raise ValueError(f"不支持的硬件解码器 {value!r}，可选：{choices}")
-    return normalized
+def _hwaccel_recently_failed(binary: str | None, hwaccel: str) -> bool:
+    with _cache_lock:
+        expiry = _hwaccel_failures.get((binary or "", hwaccel), 0.0)
+    return expiry > time.monotonic()
+
+
+def _remember_hwaccel_failure(binary: str | None, hwaccel: str, ttl: float) -> None:
+    if ttl <= 0:
+        return
+    with _cache_lock:
+        _hwaccel_failures[(binary or "", hwaccel)] = time.monotonic() + ttl
 
 
 def popen_kwargs() -> dict:
@@ -101,6 +133,7 @@ class CaptureSpec:
     transport: str = "tcp"
     low_latency: bool = True
     binary: str | None = None
+    io_timeout_ms: int = 5000
 
 
 def build_capture_cmd(spec: CaptureSpec) -> list[str]:
@@ -116,19 +149,27 @@ def build_capture_cmd(spec: CaptureSpec) -> list[str]:
                 "nobuffer",
                 "-flags",
                 "low_delay",
+                # 1MB 探测会把首帧拖慢；500KB 对主流 H.264 足够
                 "-probesize",
-                "1000000",
+                "500000",
                 "-analyzeduration",
                 "0",
             ]
         if spec.url.lower().startswith(("rtsp://", "rtsps://")):
             cmd += ["-rtsp_transport", spec.transport]
+            if spec.io_timeout_ms > 0:
+                # RTSP demuxer 与 I/O 都按微秒计; 网络冻结时让 ffmpeg 自己退出
+                timeout_us = str(int(spec.io_timeout_ms) * 1000)
+                cmd += ["-timeout", timeout_us, "-rw_timeout", timeout_us]
+        if spec.low_latency:
+            # 解码帧线程会增加延迟; 2~15fps 抽帧场景单线程足够
+            cmd += ["-threads", "1"]
     else:
         # 本地文件模拟直播：循环 + 按原生帧率读取，避免 CPU 空转
         if spec.loop:
             cmd += ["-stream_loop", "-1", "-re"]
 
-    if hwaccel and hwaccel not in _NO_HWACCEL:
+    if hwaccel and hwaccel not in NO_HWACCEL:
         cmd += ["-hwaccel", hwaccel]
 
     cmd += ["-i", spec.url, "-an", "-sn", "-dn"]
@@ -145,15 +186,33 @@ def build_capture_cmd(spec: CaptureSpec) -> list[str]:
     return cmd
 
 
-def probe_capture_size(url: str) -> tuple[int, int]:
-    """用 OpenCV 做一次性尺寸探测（不参与正式解码）。
+def probe_capture_size(
+    url: str, *, ttl: float = _PROBE_CACHE_TTL, open_timeout_ms: int = 5000
+) -> tuple[int, int]:
+    """探测视频尺寸, 进程内按 URL 缓存, 避免每次重连都多占一路摄像头会话.
 
-    实时流多一次连接，但只在建立连接/重连时发生；比起猜错分辨率导致帧错位，
-    这次探测是值得的。探测失败会抛出异常，交给上层重连。
+    探测失败不写缓存, 交给上层重连; 分辨率确实变化时可清空缓存或等 TTL 过期.
     """
+    if ttl > 0:
+        with _cache_lock:
+            hit = _size_cache.get(url)
+        if hit is not None and hit[0] > time.monotonic():
+            return hit[1]
+
     import cv2
 
-    cap = cv2.VideoCapture(url)
+    if (
+        is_live_url(url)
+        and open_timeout_ms > 0
+        and hasattr(cv2, "CAP_PROP_OPEN_TIMEOUT_MSEC")
+    ):
+        cap = cv2.VideoCapture(
+            url,
+            cv2.CAP_FFMPEG,
+            [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, int(open_timeout_ms)],
+        )
+    else:
+        cap = cv2.VideoCapture(url)
     if not cap.isOpened():
         raise RuntimeError(f"无法打开视频源：{url}")
     try:
@@ -163,7 +222,61 @@ def probe_capture_size(url: str) -> tuple[int, int]:
         cap.release()
     if width <= 0 or height <= 0:
         raise RuntimeError(f"无法解析视频尺寸：{url}")
+
+    if ttl > 0:
+        with _cache_lock:
+            _size_cache[url] = (time.monotonic() + ttl, (width, height))
     return width, height
+
+
+class _ReadWatchdog:
+    """单线程读超时看门狗: 每个 ffmpeg 进程一个, 避免每帧创建 Timer 线程."""
+
+    def __init__(self, on_timeout: "Callable[[], None]") -> None:
+        self._on_timeout = on_timeout
+        self._cond = threading.Condition()
+        self._deadline: float | None = None
+        self._closed = False
+        self._thread = threading.Thread(
+            target=self._loop, name="ffmpeg-watchdog", daemon=True
+        )
+        self._thread.start()
+
+    def arm(self, timeout: float) -> None:
+        with self._cond:
+            if self._closed:
+                return
+            self._deadline = time.monotonic() + timeout
+            self._cond.notify()
+
+    def disarm(self) -> None:
+        with self._cond:
+            self._deadline = None
+            self._cond.notify()
+
+    def close(self) -> None:
+        with self._cond:
+            self._closed = True
+            self._deadline = None
+            self._cond.notify()
+        self._thread.join(timeout=1)
+
+    def _loop(self) -> None:
+        fired = False
+        with self._cond:
+            while not self._closed:
+                if self._deadline is None:
+                    self._cond.wait()
+                    continue
+                remaining = self._deadline - time.monotonic()
+                if remaining > 0:
+                    self._cond.wait(remaining)
+                    continue
+                self._deadline = None
+                fired = True
+                break
+        if fired and not self._closed:
+            self._on_timeout()
 
 
 class FFmpegProcess:
@@ -183,6 +296,7 @@ class FFmpegProcess:
         self._stderr: deque[str] = deque(maxlen=40)
         self._drain = threading.Thread(target=self._drain_stderr, daemon=True)
         self._drain.start()
+        self._watchdog = _ReadWatchdog(self._abort_on_timeout)
 
     def _drain_stderr(self) -> None:
         assert self.proc.stderr is not None
@@ -203,11 +317,8 @@ class FFmpegProcess:
     def read_into(self, buffer: memoryview, *, timeout: float | None = None) -> int:
         assert self.proc.stdout is not None
         stream = self.proc.stdout
-        watchdog: threading.Timer | None = None
         if timeout and timeout > 0:
-            watchdog = threading.Timer(timeout, self._abort_on_timeout)
-            watchdog.daemon = True
-            watchdog.start()
+            self._watchdog.arm(timeout)
         try:
             total = 0
             while total < len(buffer):
@@ -224,8 +335,8 @@ class FFmpegProcess:
                 total += read
             return total
         finally:
-            if watchdog is not None:
-                watchdog.cancel()
+            if timeout and timeout > 0:
+                self._watchdog.disarm()
 
     def poll(self) -> int | None:
         return self.proc.poll()
@@ -234,6 +345,7 @@ class FFmpegProcess:
         return "\n".join(self._stderr)
 
     def terminate(self) -> None:
+        self._watchdog.close()
         if self.proc.poll() is None:
             self.proc.kill()
         try:
@@ -265,25 +377,42 @@ class FFmpegCapture:
         transport: str = "tcp",
         low_latency: bool = True,
         binary: str | None = None,
+        read_timeout: float | None = None,
+        io_timeout_ms: int = 5000,
+        open_timeout_ms: int = 5000,
+        probe_ttl: float = _PROBE_CACHE_TTL,
+        hwaccel_retry_ttl: float = _HWACCEL_RETRY_TTL,
     ) -> None:
         if width <= 0 or height <= 0:
-            width, height = probe_capture_size(url)
+            width, height = probe_capture_size(
+                url, ttl=probe_ttl, open_timeout_ms=open_timeout_ms
+            )
         self.width = int(width)
         self.height = int(height)
         self.frame_bytes = self.width * self.height * 3
         self.last_error: str | None = None
+        self.fallback_reason: str | None = None
         self._fallback_done = False
         self._closed = False
+        self._read_timeout_override = read_timeout if read_timeout and read_timeout > 0 else 0.0
+        self._hwaccel_retry_ttl = hwaccel_retry_ttl
+
+        requested = validate_hwaccel(hwaccel)
+        if requested not in NO_HWACCEL and _hwaccel_recently_failed(binary, requested):
+            requested = "none"
+            self.fallback_reason = "该机器最近硬解失败，本次直接使用软解"
+
         self._spec = CaptureSpec(
             url=url,
             width=self.width,
             height=self.height,
             target_fps=target_fps,
             loop=loop,
-            hwaccel=validate_hwaccel(hwaccel),
+            hwaccel=requested,
             transport=transport,
             low_latency=low_latency,
             binary=binary,
+            io_timeout_ms=io_timeout_ms,
         )
         self._proc: FFmpegProcess | None = None
         self._frames = 0
@@ -294,7 +423,9 @@ class FFmpegCapture:
         self._proc = FFmpegProcess(build_capture_cmd(self._spec))
 
     def _read_timeout(self) -> float:
-        """单帧最长等待时间：3 个帧间隔，且不少于 5s，避免慢启动误判。"""
+        """单帧最长等待时间: 配置优先; 否则 3 个帧间隔, 5s~30s."""
+        if self._read_timeout_override:
+            return self._read_timeout_override
         interval = 3.0 / max(self._spec.target_fps, 0.1)
         return min(30.0, max(5.0, interval))
 
@@ -312,6 +443,11 @@ class FFmpegCapture:
 
     def _switch_to_software(self) -> None:
         assert self._proc is not None
+        if _looks_like_hwaccel_failure(self.stderr_tail):
+            _remember_hwaccel_failure(
+                self._spec.binary, self.hwaccel, self._hwaccel_retry_ttl
+            )
+        self.fallback_reason = "首帧硬解失败，已回退软解"
         self._proc.terminate()
         self.hwaccel = "none"
         self._spec = replace(self._spec, hwaccel="none")
@@ -328,7 +464,7 @@ class FFmpegCapture:
 
         self.last_error = self._failure_detail(read)
         # 首帧失败且启用了硬件解码：保留原始错误后回退软解一次
-        if self._frames == 0 and not self._fallback_done and self.hwaccel not in _NO_HWACCEL:
+        if self._frames == 0 and not self._fallback_done and self.hwaccel not in NO_HWACCEL:
             self._fallback_done = True
             self._switch_to_software()
             frame = np.empty((self.height, self.width, 3), dtype=np.uint8)
@@ -340,6 +476,10 @@ class FFmpegCapture:
         # 半帧数据之后继续读只会错位，标记关闭，交给上层重连
         self._closed = True
         return None
+
+    @property
+    def read_timeout(self) -> float:
+        return self._read_timeout()
 
     @property
     def stderr_tail(self) -> str:
