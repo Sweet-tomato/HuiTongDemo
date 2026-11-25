@@ -504,6 +504,8 @@ python -m uvicorn app.main:app --port 8020
 
 > 状态机按 **（站点, 事件类型）** 维护：`candidate → active → closed`；核销通过时应用层回调 `engine.resolve()` 主动关闭并进入冷却，避免同一事件立刻重复立案。
 
+[![事件与工单状态机：连续命中触发立案，事件关闭后工单仍待处置，照片复检通过后核销。](docs/images/state-machine.svg)](docs/images/state-machine.svg)
+
 ### 6.3 VLM 研判规则
 
 **默认 `MockVlmReviewer`（`vlm-mock-1.0`，规则化、可复现、约 +90ms 模拟时延）**
