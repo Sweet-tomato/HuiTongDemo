@@ -23,7 +23,7 @@ from datetime import datetime
 from typing import Any, Callable
 
 from ..core.config import settings
-from ..core.utils import mask_url_credentials
+from ..core.utils import mask_text_credentials, mask_url_credentials
 from ..media.ffmpeg import FFmpegCapture, find_ffmpeg, is_live_url
 
 @dataclass(slots=True)
@@ -60,11 +60,30 @@ class StreamStats:
     reader_fps: float = 0.0
     infer_fps: float = 0.0
     decode_backend: str = ""
+    hwaccel: str = ""
+    fallback_reason: str | None = None
+    read_timeout_seconds: float = 0.0
     queue_depth: int = 0
+    queue_wait_ms: float = 0.0
+    queue_wait_max_ms: float = 0.0
     _times: list[float] = field(default_factory=list)
     _infer_times: list[float] = field(default_factory=list)
+    _queue_waits: list[float] = field(default_factory=list)
+
+    def record_queue_wait(self, wait_ms: float) -> None:
+        self._queue_waits.append(max(0.0, wait_ms))
+        if len(self._queue_waits) > 60:
+            del self._queue_waits[:-60]
+        self.queue_wait_ms = round(sum(self._queue_waits) / len(self._queue_waits), 1)
+        self.queue_wait_max_ms = round(max(self._queue_waits), 1)
 
     def to_dict(self) -> dict[str, Any]:
+        reference = self.last_frame_at or self.started_at
+        age = (datetime.now() - reference).total_seconds() if reference else None
+        threshold = max(
+            float(getattr(settings, "rtsp_stall_seconds", 10.0)),
+            self.read_timeout_seconds + 1.0,
+        )
         return {
             "state": self.state,
             "frames": self.frames,
@@ -74,9 +93,15 @@ class StreamStats:
             "reader_fps": self.reader_fps,
             "infer_fps": self.infer_fps,
             "decode_backend": self.decode_backend,
+            "hwaccel": self.hwaccel,
+            "fallback_reason": mask_text_credentials(self.fallback_reason),
             "queue_depth": self.queue_depth,
-            "last_error": self.last_error,
+            "queue_wait_ms": self.queue_wait_ms,
+            "queue_wait_max_ms": self.queue_wait_max_ms,
+            "last_error": mask_text_credentials(self.last_error),
             "last_frame_at": self.last_frame_at.isoformat(timespec="seconds") if self.last_frame_at else None,
+            "last_frame_age_seconds": round(age, 2) if age is not None else None,
+            "stalled": bool(self.state == "running" and age is not None and age > threshold),
             "started_at": self.started_at.isoformat(timespec="seconds") if self.started_at else None,
         }
 
@@ -115,7 +140,8 @@ class _Capture:
 
 
 def _open_capture(url: str, loop: bool, target_fps: float) -> Any:
-    """优先 ffmpeg；不可用时静默回退 OpenCV。"""
+    """优先 ffmpeg；不可用时回退 OpenCV，并保留回退原因便于现场诊断。"""
+    fallback_reason: str | None = None
     if getattr(settings, "rtsp_use_ffmpeg", True):
         try:
             return FFmpegCapture(
@@ -127,10 +153,20 @@ def _open_capture(url: str, loop: bool, target_fps: float) -> Any:
                 transport=settings.rtsp_transport,
                 low_latency=settings.rtsp_low_latency,
                 binary=getattr(settings, "ffmpeg_binary", None) or None,
+                width=getattr(settings, "rtsp_width", 0),
+                height=getattr(settings, "rtsp_height", 0),
+                read_timeout=getattr(settings, "rtsp_read_timeout_ms", 0) / 1000 or None,
+                io_timeout_ms=getattr(settings, "rtsp_io_timeout_ms", 5000),
+                open_timeout_ms=getattr(settings, "rtsp_open_timeout_ms", 5000),
+                probe_ttl=getattr(settings, "rtsp_probe_cache_seconds", 600.0),
+                hwaccel_retry_ttl=getattr(settings, "rtsp_hwaccel_retry_seconds", 600.0),
             )
-        except Exception:
-            pass
-    return _Capture(url, loop)
+        except Exception as exc:  # noqa: BLE001 - 回退 OpenCV，但保留原因
+            fallback_reason = f"ffmpeg 初始化失败，已回退 OpenCV：{type(exc).__name__}: {exc}"
+    capture = _Capture(url, loop)
+    if fallback_reason:
+        capture.fallback_reason = mask_text_credentials(fallback_reason)
+    return capture
 
 
 class StreamWorker:
@@ -234,6 +270,11 @@ class StreamWorker:
                     self.stats.state = "running"
                     self.stats.last_error = None
                     self.stats.decode_backend = getattr(capture, "backend", "cv2")
+                    self.stats.hwaccel = getattr(capture, "hwaccel", "")
+                    self.stats.fallback_reason = getattr(capture, "fallback_reason", None)
+                    self.stats.read_timeout_seconds = float(
+                        getattr(capture, "read_timeout", 0.0) or 0.0
+                    )
                 except Exception as exc:  # noqa: BLE001 - 拉流失败要能自愈
                     self._note_failure(f"建立拉流失败：{type(exc).__name__}: {exc}", None, run_id)
                     if not active():
@@ -324,7 +365,7 @@ class StreamWorker:
         self._capture = None
         if self._stop.is_set() or self._run_id != run_id:
             return
-        self.stats.last_error = detail
+        self.stats.last_error = mask_text_credentials(detail)
         self.stats.reconnects += 1
         self.stats.state = "reconnecting"
 
@@ -355,6 +396,9 @@ class StreamWorker:
                 continue
             if sample is None:
                 continue
+            self.stats.record_queue_wait(
+                (datetime.now() - sample.ts).total_seconds() * 1000
+            )
             try:
                 if self.on_sample is not None:
                     self.on_sample(sample)
@@ -445,6 +489,13 @@ class StreamManager:
             worker = self.workers.get(station_id)
             if worker and worker.running:
                 return worker.stats.to_dict()
+            limit = int(getattr(settings, "rtsp_max_streams", 0) or 0)
+            if limit > 0:
+                active = sum(1 for w in self.workers.values() if w.running)
+                if active >= limit:
+                    raise ValueError(
+                        f"已达到最大并发拉流路数 {limit}，请先停止其他站点或调大 RTSP_MAX_STREAMS"
+                    )
             worker = StreamWorker(
                 StreamConfig(
                     station_id=station_id,
@@ -486,11 +537,15 @@ class StreamManager:
         transport = ",".join(sorted(backends)) if backends else (
             "ffmpeg" if self._ffmpeg_ready() and settings.rtsp_use_ffmpeg else "opencv"
         )
+        active = sum(1 for w in self.workers.values() if w.running)
         return {
             "source": settings.frame_source,
             "target_fps": settings.rtsp_target_fps,
             "transport": transport,
             "hwaccel": settings.rtsp_hwaccel,
+            "max_streams": int(getattr(settings, "rtsp_max_streams", 0) or 0),
+            "active_streams": active,
+            "stalled_count": sum(1 for row in workers.values() if row.get("stalled")),
             "stations": [
                 {
                     "station_id": s.id,
