@@ -5,7 +5,9 @@ from __future__ import annotations
 import base64
 import io
 import os
+import sys
 import time
+from datetime import datetime, timedelta
 
 import cv2
 import numpy as np
@@ -13,7 +15,16 @@ import pytest
 from PIL import Image
 
 from app.core.config import settings
-from app.perception.rtsp import StreamConfig, StreamManager, StreamWorker, _Capture
+from app.perception.rtsp import StreamConfig, StreamManager, StreamStats, StreamWorker, _Capture
+
+
+@pytest.fixture(autouse=True)
+def _clear_media_caches():
+    from app.media import ffmpeg
+
+    ffmpeg.clear_caches()
+    yield
+    ffmpeg.clear_caches()
 
 
 def wait_until(predicate, timeout: float = 5.0, interval: float = 0.02) -> bool:
@@ -119,6 +130,9 @@ def test_stream_manager_start_stop_status(api, video):
         row = next(s for s in status["stations"] if s["station_id"] == "ST-A")
         assert row["rtsp_url"] == video
         assert row["frames"] >= 1
+        assert row["last_frame_age_seconds"] is not None
+        assert "queue_wait_ms" in row and "stalled" in row
+        assert status["active_streams"] >= 1
     finally:
         stopped = manager.stop("ST-A")
     assert stopped["state"] == "stopped"
@@ -156,6 +170,11 @@ def test_capture_cmd_live_flags():
     assert "fps=8.000000" in joined
     # 强制输出尺寸，避免分辨率变化时 rawvideo 帧错位
     assert "scale=1280:720" in joined
+    # 网络冻结时让 ffmpeg 自己退出，并关闭多余的解码帧线程
+    assert "500000" in cmd
+    assert "-timeout" in cmd and "5000000" in cmd
+    assert "-rw_timeout" in cmd
+    assert cmd[cmd.index("-threads") + 1] == "1"
 
 
 def test_capture_cmd_rejects_unknown_hwaccel():
@@ -381,7 +400,8 @@ def test_worker_stop_is_bounded_with_slow_processor(monkeypatch):
 
 
 def test_settings_validate_stream_env(monkeypatch):
-    from app.core.config import HWACCEL_CHOICES, _env_choice, _env_int_range
+    from app.core.config import _env_choice, _env_int_range
+    from app.core.options import HWACCEL_CHOICES
 
     monkeypatch.setenv("RTSP_JPEG_QUALITY", "0")
     monkeypatch.setenv("RTSP_HWACCEL", "bogus")
@@ -392,3 +412,166 @@ def test_settings_validate_stream_env(monkeypatch):
         assert _env_choice("RTSP_HWACCEL", "auto", HWACCEL_CHOICES) == "auto"
     with pytest.warns(RuntimeWarning):
         assert _env_choice("RTSP_TRANSPORT", "tcp", frozenset({"tcp", "udp"})) == "tcp"
+
+
+# ---------------------------------------------------------------------------
+# 凭据脱敏、缓存、看门狗与观测
+# ---------------------------------------------------------------------------
+
+def test_mask_text_credentials():
+    from app.core.utils import mask_text_credentials
+
+    raw = "open rtsp://admin:secret@10.0.0.1:554/live failed; http://u:p@host/x"
+    masked = mask_text_credentials(raw)
+    assert "admin" not in masked and "secret" not in masked and "u:p" not in masked
+    assert masked.count("***@") == 2
+    assert mask_text_credentials("rtsp://host:554/live") == "rtsp://host:554/live"
+
+
+class _CredentialCapture:
+    backend = "bad"
+
+    def read(self):
+        raise RuntimeError("failed rtsp://admin:secret@10.0.0.1/live")
+
+    def release(self):
+        pass
+
+
+def test_worker_masks_credentials_in_last_error(monkeypatch):
+    monkeypatch.setattr(settings, "rtsp_reconnect_seconds", 0.05)
+    worker = StreamWorker(
+        StreamConfig(station_id="ST-C", url="rtsp://demo/live", target_fps=10),
+        on_sample=lambda sample: None,
+        capture_factory=lambda url, loop: _CredentialCapture(),
+    )
+    worker.start()
+    try:
+        assert wait_until(
+            lambda: worker.stats.last_error and "***@" in worker.stats.last_error
+        )
+        dumped = worker.stats.to_dict()["last_error"]
+        assert "admin" not in dumped and "secret" not in dumped
+    finally:
+        worker.stop()
+
+
+def test_probe_capture_size_is_cached(monkeypatch):
+    from app.media import ffmpeg
+
+    class FakeCap:
+        opens = 0
+
+        def __init__(self, *args, **kwargs):
+            FakeCap.opens += 1
+
+        def isOpened(self):
+            return True
+
+        def get(self, prop):
+            return 640 if prop == cv2.CAP_PROP_FRAME_WIDTH else 360
+
+        def release(self):
+            pass
+
+    monkeypatch.setattr(cv2, "VideoCapture", FakeCap)
+    assert ffmpeg.probe_capture_size("rtsp://demo/live") == (640, 360)
+    assert ffmpeg.probe_capture_size("rtsp://demo/live") == (640, 360)
+    assert FakeCap.opens == 1, "同一个 URL 应复用探测结果"
+
+    ffmpeg.clear_caches()
+    assert ffmpeg.probe_capture_size("rtsp://demo/live") == (640, 360)
+    assert FakeCap.opens == 2
+
+
+def test_hwaccel_failure_is_cached_between_captures(monkeypatch):
+    from app.media import ffmpeg as media
+
+    _FakeProc.commands = []
+    monkeypatch.setattr(media, "find_ffmpeg", lambda *args, **kwargs: "/fake/ffmpeg")
+    monkeypatch.setattr(media, "FFmpegProcess", _FakeProc)
+
+    first = media.FFmpegCapture(
+        "rtsp://demo/live", width=160, height=120, target_fps=10, hwaccel="auto"
+    )
+    try:
+        assert first.read() is not None
+        assert first.hwaccel == "none"
+        assert "回退" in (first.fallback_reason or "")
+    finally:
+        first.release()
+
+    second = media.FFmpegCapture(
+        "rtsp://demo/live", width=160, height=120, target_fps=10, hwaccel="auto"
+    )
+    try:
+        assert second.hwaccel == "none"
+        assert "最近硬解失败" in (second.fallback_reason or "")
+        assert "-hwaccel" not in _FakeProc.commands[-1], "第二次不应再试硬件解码"
+    finally:
+        second.release()
+
+
+def test_watchdog_kills_blocked_read():
+    from app.media.ffmpeg import FFmpegProcess
+
+    proc = FFmpegProcess([sys.executable, "-c", "import time; time.sleep(10)"])
+    started = time.monotonic()
+    try:
+        read = proc.read_into(memoryview(bytearray(32)), timeout=0.2)
+    finally:
+        proc.terminate()
+
+    assert read == 0
+    assert proc.timed_out is True
+    assert time.monotonic() - started < 3.0
+
+
+def test_stats_queue_wait_and_stall():
+    now = datetime.now()
+    stats = StreamStats(
+        state="running",
+        started_at=now - timedelta(seconds=40),
+        last_frame_at=now - timedelta(seconds=30),
+        read_timeout_seconds=5,
+    )
+    row = stats.to_dict()
+    assert row["stalled"] is True
+    assert row["last_frame_age_seconds"] >= 29
+
+    stats.record_queue_wait(12.34)
+    stats.record_queue_wait(7.66)
+    assert stats.to_dict()["queue_wait_ms"] == 10.0
+    assert stats.to_dict()["queue_wait_max_ms"] == 12.3
+
+
+def test_worker_records_queue_wait(video):
+    worker = StreamWorker(
+        StreamConfig(station_id="ST-Q", url=video, target_fps=10, loop=True),
+        on_sample=lambda sample: time.sleep(0.2),
+    )
+    worker.start()
+    try:
+        assert wait_until(lambda: worker.stats.frames >= 2)
+    finally:
+        worker.stop()
+
+    assert worker.stats.queue_wait_ms > 0
+    assert worker.stats.queue_wait_max_ms > 0
+
+
+def test_stream_max_streams_guard(api, video, monkeypatch):
+    ctx = api.app.state.ctx
+    monkeypatch.setattr(settings, "rtsp_max_streams", 1)
+    ctx.streams.start("ST-A", url=video)
+    try:
+        with pytest.raises(ValueError, match="最大并发拉流路数"):
+            ctx.streams.start("ST-B", url=video)
+        status = ctx.streams.status()
+        assert status["max_streams"] == 1
+        assert status["active_streams"] == 1
+    finally:
+        ctx.streams.stop("ST-A")
+
+    metrics = api.get("/api/v1/metrics").json()
+    assert "sensing" in metrics

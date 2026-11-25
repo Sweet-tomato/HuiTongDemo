@@ -3,8 +3,21 @@
 from __future__ import annotations
 
 import random
+import re
 import uuid
 from datetime import datetime
+
+_URL_CREDENTIALS = re.compile(r"(?P<scheme>[a-zA-Z][a-zA-Z0-9+.\-]*://)[^/\s@]+@")
+
+
+def mask_text_credentials(text: str | None) -> str | None:
+    """脱敏任意文本中的 URL 内嵌凭据 (异常/ffmpeg stderr 常回显完整 RTSP 地址).
+
+ `failed to open rtsp://admin:secret@10.0.0.1/live` -> `failed to open rtsp://***@10.0.0.1/live`
+ """
+    if not text or "://" not in text:
+        return text
+    return _URL_CREDENTIALS.sub(r"\g<scheme>***@", text)
 
 
 def now() -> datetime:

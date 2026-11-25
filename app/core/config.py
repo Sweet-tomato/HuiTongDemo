@@ -11,11 +11,9 @@ import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..media.ffmpeg import HWACCEL_CHOICES
+from .options import HWACCEL_CHOICES, TRANSPORT_CHOICES
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent  # 仓库根 (data/ model/ samples/)
-
-_TRANSPORT_CHOICES = frozenset({"tcp", "udp", "udp_multicast", "http", "https"})
 
 
 def _env_float(name: str, default: float) -> float:
@@ -186,12 +184,26 @@ class Settings:
     # 拉流解码：ffmpeg 优先，失败自动回退 OpenCV
     rtsp_use_ffmpeg: bool = os.environ.get("RTSP_USE_FFMPEG", "1") not in {"0", "false", "False"}
     rtsp_hwaccel: str = _env_choice("RTSP_HWACCEL", "auto", HWACCEL_CHOICES)
-    rtsp_transport: str = _env_choice("RTSP_TRANSPORT", "tcp", _TRANSPORT_CHOICES)
+    rtsp_transport: str = _env_choice("RTSP_TRANSPORT", "tcp", TRANSPORT_CHOICES)
     rtsp_low_latency: bool = os.environ.get("RTSP_LOW_LATENCY", "1") not in {"0", "false", "False"}
     # JPEG 质量必须在 1~100：0 会让部分 OpenCV 构建编码失败，旧回调链路整段丢帧
     rtsp_jpeg_quality: int = _env_int_range("RTSP_JPEG_QUALITY", 90, 1, 100)
     stream_queue_size: int = _env_int("STREAM_QUEUE_SIZE", 1)
     ffmpeg_binary: str = os.environ.get("FFMPEG_BINARY", "")
+    # 单帧读超时: 0=按 3 个帧间隔自动 (5~30s); 大于 0 时以配置为准
+    rtsp_read_timeout_ms: int = _env_int_range("RTSP_READ_TIMEOUT_MS", 0, 0, 60_000)
+    # ffmpeg 的 RTSP/TCP I/O 超时, 网络冻结时让 ffmpeg 自己退出, 与看门狗互为兜底
+    rtsp_io_timeout_ms: int = _env_int_range("RTSP_IO_TIMEOUT_MS", 5000, 0, 60_000)
+    # 尺寸探测缓存 / 硬解失败记忆, 避免每次重连多占一路摄像头或重复踩硬解
+    rtsp_probe_cache_seconds: float = max(0.0, _env_float("RTSP_PROBE_CACHE_SECONDS", 600.0))
+    rtsp_hwaccel_retry_seconds: float = max(0.0, _env_float("RTSP_HWACCEL_RETRY_SECONDS", 600.0))
+    # 卡流判定: 必须大于读超时, 实际阈值取 max(本值, 读超时+1s)
+    rtsp_stall_seconds: float = max(0.0, _env_float("RTSP_STALL_SECONDS", 10.0))
+    # 并发拉流上限: 0=不限制; 1080p 软解约 0.5~1.5 核/路, 按机器 CPU 留 20~30% 余量
+    rtsp_max_streams: int = _env_int_range("RTSP_MAX_STREAMS", 8, 0, 128)
+    # 已知分辨率时直接写死, 可完全省掉额外一路 RTSP 探测会话 (0=自动探测)
+    rtsp_width: int = _env_int_range("RTSP_WIDTH", 0, 0, 7680)
+    rtsp_height: int = _env_int_range("RTSP_HEIGHT", 0, 0, 4320)
 
     # 认证与授权 (fastapi-users + Casbin; 默认关闭, 开启后强制登录与数据范围)
     auth_enabled: bool = os.environ.get("AUTH_ENABLED", "0") in {"1", "true", "True"}
