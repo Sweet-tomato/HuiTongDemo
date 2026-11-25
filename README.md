@@ -640,6 +640,9 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 | `MODEL_FILES` | `Garbage/best.onnx,fire_smoke_p2.onnx` | 逗号分隔、按序集成的模型列表（支持子目录相对路径；缺文件只记 `errors`，不阻断启动） |
 | `MODEL_CONF` | `0.35` | 检测置信度阈值 |
 | `MODEL_IOU` | `0.45` | NMS 的 IOU 阈值 |
+| `ORT_INTRA_OP_THREADS` | `0` | 每个 ONNX session 的 intra-op 线程；`0` = 按 CPU/模型数自动均分（上限 4） |
+| `ORT_INTER_OP_THREADS` | `1` | ONNX session 的 inter-op 线程 |
+| `INGEST_MAX_DIM` | `1280` | 上传/安卓相机帧最长边上限；`0` = 不缩放 |
 | `APPRISE_URLS` | 空 | 逗号分隔的 Apprise URL；空则只有站内通道 |
 | `LLM_BASE_URL` | 空 | OpenAI 兼容接口地址 |
 | `LLM_API_KEY` | 空 | API Key |
@@ -657,6 +660,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 | `RTSP_HWACCEL_RETRY_SECONDS` | `600` | 硬解失败记忆时长；期内重连直接走软解 |
 | `RTSP_TRANSPORT` | `tcp` | `tcp/udp/udp_multicast` |
 | `RTSP_WIDTH` / `RTSP_HEIGHT` | `0` / `0` | 已知分辨率可写死，省掉额外一路 RTSP 探测会话 |
+| `RTSP_MAX_DIM` | `1280` | 自动探测时把 4K 源等比压到最长边上限；`0` = 不压 |
 | `RTSP_PROBE_CACHE_SECONDS` | `600` | 尺寸探测缓存时长；`0` = 每次重连重新探测 |
 | `RTSP_MAX_STREAMS` | `8` | 并发拉流上限；`0` = 不限制 |
 | `FILL_OVERFLOW_FLOOR` / `FILL_LITTER_VALUE` | `0.90` / `0.80` | 桶框重叠溢出的负荷下限 / 桶旁落地垃圾的负荷估值 |
