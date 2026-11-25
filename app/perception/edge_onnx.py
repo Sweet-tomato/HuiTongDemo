@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import base64
 import logging
+import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +47,17 @@ def _normalize(name: str) -> str:
     return re.sub(r"[^a-z]", "", name.replace("\\ufeff", "").lower())
 
 
+def resolve_ort_threads(cpu_count: int, model_count: int, override: int = 0) -> int:
+    """给每个 ONNX session 分配 intra-op 线程数.
+
+    端侧常见 4~8 核, 同时跑 2~3 个模型; 若每个 session 都默认吃满所有核,
+    并发帧会互相抢线程, 墙钟反而变慢. 默认按 CPU/模型数均分, 上限 4.
+    """
+    if override > 0:
+        return override
+    return max(1, min(4, max(1, cpu_count) // max(1, model_count)))
+
+
 class OnnxDetector:
     """多模型集成: 垃圾检测模型 + 烟火模型, 桶体再补颜色分类."""
 
@@ -58,13 +71,23 @@ class OnnxDetector:
         self.models: list[dict[str, Any]] = []
         self.errors: list[str] = []
         self.backend_name = "app.yolo_backend.YoloOnnxBackend"
+        self.intra_op_threads = resolve_ort_threads(
+            os.cpu_count() or 2,
+            len(settings.model_files),
+            settings.ort_intra_op_threads,
+        )
+        self._pool: ThreadPoolExecutor | None = None
         for filename in settings.model_files:
             path = self.model_dir / filename
             if not path.exists():
                 self.errors.append(f"{filename}: 文件不存在")
                 continue
             try:
-                backend = YoloOnnxBackend(path)
+                backend = YoloOnnxBackend(
+                    path,
+                    intra_op_threads=self.intra_op_threads,
+                    inter_op_threads=settings.ort_inter_op_threads,
+                )
                 names = backend.names
                 class_map = {
                     cid: _NAME_TO_KEY.get(_normalize(name)) for cid, name in names.items()
@@ -79,6 +102,16 @@ class OnnxDetector:
             except Exception as exc:  # noqa: BLE001
                 logger.warning("加载检测模型 %s 失败: %s", path, exc, exc_info=True)
                 self.errors.append(f"{filename}: {type(exc).__name__}: {exc}")
+        # 池大小按"模型数 × 并发站点容量"计算: 原先仅用模型数做上限, 多路 RTSP
+        # 站点并发时推理会被串行化; 站点数取配置, 为 0(不限)时按 4 路估算, 上限 32
+        streams = int(getattr(settings, "rtsp_max_streams", 0) or 0)
+        capacity = max(1, min(streams or 4, 16))
+        self.pool_workers = max(1, min(32, len(self.models) * capacity))
+        if len(self.models) > 1:
+            # 每帧复用一个池: 避免 10fps 下每秒创建/销毁多线程池
+            self._pool = ThreadPoolExecutor(
+                max_workers=self.pool_workers, thread_name_prefix="onnx-model"
+            )
 
     @property
     def loaded(self) -> bool:
@@ -96,10 +129,12 @@ class OnnxDetector:
             "errors": self.errors,
             "conf_threshold": self.conf,
             "iou_threshold": self.iou,
+            "ort_intra_threads": self.intra_op_threads,
+            "model_pool_workers": self.pool_workers if self._pool else 0,
         }
 
     def detect(self, frame: FramePacket) -> list[Detection]:
-        image = self._decode(frame.image_b64)
+        image = self._image(frame)
         if image is None:
             return []
         height, width = image.shape[:2]
@@ -123,13 +158,10 @@ class OnnxDetector:
                 logger.warning("模型 %s 推理异常: %s", model["file"], exc, exc_info=True)
                 return []
 
-        if len(self.models) > 1:
-            # 各 session.run 相互独立且线程安全, 并行可省 ~1.4x 推理墙钟;
-            # 每次临时建池的线程开销相对推理可忽略
-            from concurrent.futures import ThreadPoolExecutor
-
-            with ThreadPoolExecutor(max_workers=len(self.models)) as pool:
-                per_model = list(pool.map(run_model, self.models))
+        if self._pool is not None:
+            # 复用池: 各 session.run 相互独立且线程安全, 模型间并行缩短墙钟;
+            # 池大小按模型数与并发站点容量计算, 上限 32 防止线程无限膨胀
+            per_model = list(self._pool.map(run_model, self.models))
         else:
             per_model = [run_model(model) for model in self.models]
 
@@ -171,6 +203,14 @@ class OnnxDetector:
                 detection.bin_type_name = f"{info['bin_type_name']}（{info['label_name']}桶）"
             found.append(detection)
         return self._merge(found)
+
+    @staticmethod
+    def _image(frame: FramePacket) -> Any:
+        """优先使用感知层直通的原始帧，避免 JPEG/base64 往返损耗。"""
+        image = getattr(frame, "image", None)
+        if image is not None:
+            return image
+        return OnnxDetector._decode(frame.image_b64)
 
     @staticmethod
     def _decode(image_b64: str | None) -> Any:
@@ -221,7 +261,8 @@ class HybridDetector:
         self.name = f"hybrid({mode}+twin)"
 
     def detect(self, frame: FramePacket) -> list[Detection]:
-        if frame.forced_events or not frame.image_b64:
+        has_image = getattr(frame, "image", None) is not None or bool(frame.image_b64)
+        if frame.forced_events or not has_image:
             frame.meta["engine"] = "twin"
             return self.twin.detect(frame)
 
