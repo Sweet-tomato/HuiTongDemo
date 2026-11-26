@@ -30,11 +30,16 @@ class AgentReviewer:
 
     name = "agent"
 
-    def __init__(self, fallback: MockVlmReviewer | None = None) -> None:
+    def __init__(self, fallback: MockVlmReviewer | None = None, provider: Any = None) -> None:
         self.fallback = fallback or MockVlmReviewer()
         self.provider: Any = None
         self.provider_name = "unavailable"
         self.errors: list[str] = []
+        if provider is not None:
+            # gRPC 服务端复用已构造的 provider，避免重复初始化 OpenAI client
+            self.provider = provider
+            self.provider_name = getattr(provider, "name", type(provider).__name__)
+            return
         try:
             self.provider = get_judgment_provider()
             self.provider_name = getattr(self.provider, "name", type(self.provider).__name__)
@@ -152,10 +157,14 @@ class AgentVlmVerifier:
 
     name = "agent-vlm"
 
-    def __init__(self) -> None:
+    def __init__(self, provider: Any = None) -> None:
         self.provider: Any = None
         self.provider_name = "unavailable"
         self.errors: list[str] = []
+        if provider is not None:
+            self.provider = provider
+            self.provider_name = getattr(provider, "name", "")
+            return
         try:
             self.provider = get_judgment_provider()
             self.provider_name = getattr(self.provider, "name", "")
