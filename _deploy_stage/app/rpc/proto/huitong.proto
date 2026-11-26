@@ -1,0 +1,86 @@
+syntax = "proto3";
+
+package huitong.rpc.v1;
+
+// 通用 JSON 信封：项目各层 DTO 都是 dataclass/dict（见 app/core/contracts.py），
+// 用 JSON 承载可以避免为每个字段重复写 proto message，同时保留强类型的服务方法签名。
+message JsonRequest {
+  string payload = 1;  // UTF-8 JSON
+}
+
+message JsonResponse {
+  string payload = 1;  // UTF-8 JSON；错误时 payload 为 {}，由 grpc error details 说明
+}
+
+// 进程存活探测
+message Empty {}
+
+// ---- 热路径强类型 DTO（Infer 每帧调用，走真正的 protobuf 编码）----
+// 其余低频接口（Review/Flush/Status/Plan 等）仍走 JsonRequest 信封。
+
+message DetectionMsg {
+  string class_key = 1;
+  double confidence = 2;
+  repeated double bbox = 3;        // x1,y1,x2,y2
+  string model = 4;
+  double latency_ms = 5;
+  optional int32 track_id = 6;    // 未跟踪时不设置
+  optional string bin_color = 7;
+  optional string bin_type = 8;
+  optional string bin_type_name = 9;
+  optional string related_bin_type = 10;
+  optional string related_bin_type_name = 11;
+}
+
+message FramePacketMsg {
+  string station_id = 1;
+  string ts = 2;                  // ISO 8601
+  string frame_id = 3;
+  int32 width = 4;
+  int32 height = 5;
+  optional double fill_ratio = 6;
+  string phase = 7;
+  string source = 8;
+  bytes image = 9;                // 原始图片字节；客户端把 image_b64 解码后传输（省 ~33% 体积）
+  repeated string forced_events = 10;
+  string meta_json = 11;          // JSON object
+}
+
+message EdgeResultMsg {
+  string station_id = 1;
+  string frame_id = 2;
+  string ts = 3;                  // ISO 8601
+  repeated DetectionMsg detections = 4;
+  double infer_ms = 5;
+  string model = 6;
+  bool cached = 7;
+}
+
+message HealthReply {
+  bool ok = 1;
+  string service = 2;
+  string detail = 3;
+}
+
+// 2) 研判智能体：review（告警研判）与 verify_disposal（VLM 图文核销）
+service JudgmentService {
+  rpc Review(JsonRequest) returns (JsonResponse);
+  rpc VerifyDisposal(JsonRequest) returns (JsonResponse);
+  rpc Health(Empty) returns (HealthReply);
+}
+
+// 3) 边缘节点：推理、补传、在线状态、统计、重置
+service EdgeNodeService {
+  rpc Infer(FramePacketMsg) returns (EdgeResultMsg);
+  rpc Flush(JsonRequest) returns (JsonResponse);
+  rpc SetOnline(JsonRequest) returns (JsonResponse);
+  rpc Status(JsonRequest) returns (JsonResponse);
+  rpc Reset(Empty) returns (JsonResponse);
+  rpc Health(Empty) returns (HealthReply);
+}
+
+// 4) 清运路线规划：OR-Tools CVRPTW 求解
+service PlannerService {
+  rpc Plan(JsonRequest) returns (JsonResponse);
+  rpc Health(Empty) returns (HealthReply);
+}

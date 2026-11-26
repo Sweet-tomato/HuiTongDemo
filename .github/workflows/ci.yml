@@ -196,6 +196,7 @@ jobs:
       BIN_COLOR_ENABLED: "0"
       MODEL_ENABLED: "1"
       SIM_ENABLED: "0"
+      REQUIRE_MODELS: "1"
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4

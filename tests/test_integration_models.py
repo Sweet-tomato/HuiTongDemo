@@ -16,13 +16,15 @@ ROOT = Path(__file__).resolve().parent.parent
 GARBAGE = ROOT / "model" / "Garbage" / "best.onnx"
 FIRE = ROOT / "model" / "fire_smoke_p2.onnx"
 
-IN_CI = os.environ.get("CI", "").lower() == "true"
+# 只有显式声明 REQUIRE_MODELS=1 的 job(集成层)缺失模型才硬挂;
+# 单元层不下载模型, 通用 CI=true 会误伤
+REQUIRE_MODELS = os.environ.get("REQUIRE_MODELS", "") == "1"
 
 
 def _require_models() -> None:
     missing = [p for p in (GARBAGE, FIRE) if not p.exists()]
     if missing:
-        if IN_CI:
+        if REQUIRE_MODELS:
             pytest.fail(f"CI 环境模型缺失: {missing}——release models-v1 下载步骤坏了")
         pytest.skip(f"本地无模型文件, 跳过真实推理集成测试: {missing}")
 
