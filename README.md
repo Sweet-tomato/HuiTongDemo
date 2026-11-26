@@ -22,6 +22,8 @@
 | `docs/openapi.business.json` | 过滤后的机器可读规范（可生成前端 TS 类型），由 `tools/export_business_openapi.py` 导出 |
 | `docs/架构说明.md` | 五层数据流、模块职责、数据表、关键设计取舍 |
 | `docs/设计决策说明.md` | 主链路的实现约束、异常分支与测试背景 |
+| `docs/视频链路-ffmpeg设计.md` | 感知层 ffmpeg 拉流、解码侧抽帧、采集/推理解耦与端侧配置 |
+| `docs/视频链路-阶段报告.md` | 本阶段改动、实测数据、测试口径与后续计划 |
 
 ---
 
@@ -638,6 +640,9 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 | `MODEL_FILES` | `Garbage/best.onnx,fire_smoke_p2.onnx` | 逗号分隔、按序集成的模型列表（支持子目录相对路径；缺文件只记 `errors`，不阻断启动） |
 | `MODEL_CONF` | `0.35` | 检测置信度阈值 |
 | `MODEL_IOU` | `0.45` | NMS 的 IOU 阈值 |
+| `ORT_INTRA_OP_THREADS` | `0` | 每个 ONNX session 的 intra-op 线程；`0` = 按 CPU/模型数自动均分（上限 4） |
+| `ORT_INTER_OP_THREADS` | `1` | ONNX session 的 inter-op 线程 |
+| `INGEST_MAX_DIM` | `1280` | 上传/安卓相机帧最长边上限；`0` = 不缩放 |
 | `APPRISE_URLS` | 空 | 逗号分隔的 Apprise URL；空则只有站内通道 |
 | `LLM_BASE_URL` | 空 | OpenAI 兼容接口地址 |
 | `LLM_API_KEY` | 空 | API Key |
@@ -647,6 +652,17 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 | `RTSP_OPEN_TIMEOUT_MS` | `5000` | RTSP/视频源打开超时（毫秒，FFmpeg 后端），防止死地址阻塞拉流线程 |
 | `FRAME_SOURCE` / `RTSP_URLS` | `sim` / 空 | `rtsp` 按站点拉流，URL 格式见 §4.8 |
 | `RTSP_TARGET_FPS` / `RTSP_RECONNECT_SECONDS` | `2.0` / `3.0` | 拉流目标帧率 / 初始重连间隔（秒） |
+| `RTSP_IO_TIMEOUT_MS` | `5000` | RTSP/TCP I/O 超时（毫秒），网络冻结时让 ffmpeg 自行退出 |
+| `RTSP_READ_TIMEOUT_MS` | `0` | 单帧读超时（毫秒）；`0` = 按 `3/帧率` 自动，范围 5~30s |
+| `RTSP_STALL_SECONDS` | `10` | 卡流判定阈值；实际取 `max(本值, 读超时+1s)` |
+| `RTSP_USE_FFMPEG` | `1` | `1` = ffmpeg 低延迟解码，`0` = OpenCV |
+| `RTSP_HWACCEL` | `auto` | `auto/cuda/qsv/d3d11va/vaapi/none` 等固定枚举；非法值告警并回退 `auto` |
+| `RTSP_HWACCEL_RETRY_SECONDS` | `600` | 硬解失败记忆时长；期内重连直接走软解 |
+| `RTSP_TRANSPORT` | `tcp` | `tcp/udp/udp_multicast` |
+| `RTSP_WIDTH` / `RTSP_HEIGHT` | `0` / `0` | 已知分辨率可写死，省掉额外一路 RTSP 探测会话 |
+| `RTSP_MAX_DIM` | `1280` | 自动探测时把 4K 源等比压到最长边上限；`0` = 不压 |
+| `RTSP_PROBE_CACHE_SECONDS` | `600` | 尺寸探测缓存时长；`0` = 每次重连重新探测 |
+| `RTSP_MAX_STREAMS` | `8` | 并发拉流上限；`0` = 不限制 |
 | `FILL_OVERFLOW_FLOOR` / `FILL_LITTER_VALUE` | `0.90` / `0.80` | 桶框重叠溢出的负荷下限 / 桶旁落地垃圾的负荷估值 |
 | `FILL_EMA_ALPHA` / `FILL_MIN_CONFIDENCE` | `0.5` / `0.5` | 视觉估计平滑系数 / 融合模式写入阈值 |
 | `FILL_SOURCE` | `sim` | `vision` 用检测结果估算负荷，`fusion` 在达到 `FILL_MIN_CONFIDENCE` 时融合视觉估算 |

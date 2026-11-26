@@ -55,6 +55,24 @@ def ctx_of(request: Request):
     return request.app.state.ctx
 
 
+def _decode_image_bytes(raw: bytes):
+    """把上传的 JPEG/PNG 直接解码成 BGR ndarray, 避免 base64 编码再解码的往返."""
+    import cv2
+    import numpy as np
+
+    return cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_COLOR)
+
+
+def _decode_data_url(value: str | None):
+    if not value:
+        return None
+    try:
+        raw = base64.b64decode(value.split(",", 1)[-1])
+    except Exception:  # noqa: BLE001 - 畸形 base64 按无画面处理
+        return None
+    return _decode_image_bytes(raw)
+
+
 def _require_case_in_scope(request: Request, case_id: str, actor: Actor) -> dict:
     """越权时按 404 处理, 避免探测其他站点的工单是否存在."""
     case = ctx_of(request).store.get_case(case_id)
@@ -380,6 +398,7 @@ async def ingest_frame(
     require_station(actor, station_id)
     ctx = ctx_of(request)
     keys = tuple(k.strip() for k in forced_events.split(",") if k.strip())
+    image = None
     image_b64 = None
     if file is not None:
         raw = await file.read()
@@ -388,7 +407,13 @@ async def ingest_frame(
         if len(raw) > MAX_IMAGE_B64 * 3 // 4:
             raise HTTPException(status_code=413, detail="画面文件过大，请压缩后重传")
         if raw:
-            image_b64 = "data:image/jpeg;base64," + base64.b64encode(raw).decode()
+            if settings.detector_mode == "http":
+                # HTTP 检测器只接受 base64, 保留原字节编码, 避免解码后重新编码
+                image_b64 = "data:image/jpeg;base64," + base64.b64encode(raw).decode()
+            else:
+                image = await run_in_threadpool(_decode_image_bytes, raw)
+                if image is None:
+                    raise HTTPException(status_code=400, detail="无法解析画面文件，请上传 JPEG/PNG")
     frame = FramePacket(
         station_id=station_id,
         ts=now(),
@@ -396,6 +421,7 @@ async def ingest_frame(
         fill_ratio=fill_ratio,
         phase=phase or "",  # 空值交给 ingest 按钟点回填, 不写死 "day"
         source="upload",
+        image=image,
         image_b64=image_b64,
         forced_events=keys,
     )
@@ -403,10 +429,10 @@ async def ingest_frame(
         result = await run_in_threadpool(ctx.pipeline.ingest_frame, frame)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    result["image_received"] = bool(image_b64)
+    result["image_received"] = image is not None or bool(image_b64)
     result["note"] = (
         "已接收画面；边缘检测由可替换的 Detector 实现，demo 用站点负荷驱动的数字孪生检测器"
-        if image_b64
+        if result["image_received"]
         else result.get("note", "无画面，按站点实时状态推理")
     )
     return result
@@ -418,6 +444,14 @@ def detect_json(request: Request, payload: FrameIngestRequest, actor: Actor = De
     if payload.image_base64 and len(payload.image_base64) > MAX_IMAGE_B64:
         raise HTTPException(status_code=413, detail="图像过大，请压缩后重传")
     ctx = ctx_of(request)
+    image_b64 = payload.image_base64
+    image = None
+    if image_b64 and settings.detector_mode == "local":
+        # 本地推理直接保留 ndarray: 省掉 OnnxDetector 里的 base64/解码,
+        # 也让 pipeline 能把 4K 手机图先缩到 INGEST_MAX_DIM
+        image = _decode_data_url(image_b64)
+        if image is not None:
+            image_b64 = None
     frame = FramePacket(
         station_id=payload.station_id,
         ts=now(),
@@ -425,7 +459,8 @@ def detect_json(request: Request, payload: FrameIngestRequest, actor: Actor = De
         fill_ratio=payload.fill_ratio,
         phase=payload.phase or "",
         source="upload",
-        image_b64=payload.image_base64,
+        image=image,
+        image_b64=image_b64,
         forced_events=tuple(payload.forced_events),
         # 显式 is not None: `or` 会把合法的 0.0 置信度吞掉, 无法注入零置信误报场景
         meta={"forced_conf": payload.forced_confidence if payload.forced_confidence is not None else 0.86},
@@ -489,7 +524,7 @@ def stream_status(
     request: Request,
     actor: Actor = Depends(require_permission("/stations", "read")),
 ) -> dict:
-    """各站点实时拉流状态: state / frames / reader_fps / reconnects / last_error."""
+    """各站点实时拉流状态: state / frames / reader_fps / reconnects / queue_wait_ms / last_frame_age_seconds / stalled / last_error."""
     data = ctx_of(request).streams.status()
     data["stations"] = [s for s in data["stations"] if s["station_id"] in actor.station_ids]
     return data
@@ -866,7 +901,20 @@ def overview(request: Request, actor: Actor = Depends(require_permission("/dashb
 
 @router.get("/metrics", tags=["总览"])
 def metrics(request: Request, actor: Actor = Depends(require_permission("/dashboard", "read"))) -> dict:
-    return ctx_of(request).pipeline.metrics(station_ids=actor.station_ids)
+    ctx = ctx_of(request)
+    data = ctx.pipeline.metrics(station_ids=actor.station_ids)
+    sensing = ctx.streams.status()
+    rows = [s for s in sensing["stations"] if s["station_id"] in actor.station_ids]
+    waits = [float(s["queue_wait_ms"]) for s in rows if s.get("queue_wait_ms") is not None]
+    data["sensing"] = {
+        "active_streams": sum(1 for s in rows if s.get("state") == "running" and not s.get("stalled")),
+        "max_streams": sensing["max_streams"],
+        "stalled_count": sum(1 for s in rows if s.get("stalled")),
+        "dropped_frames": sum(int(s.get("dropped_frames", 0) or 0) for s in rows),
+        "reconnects": sum(int(s.get("reconnects", 0) or 0) for s in rows),
+        "avg_queue_wait_ms": round(sum(waits) / len(waits), 1) if waits else 0.0,
+    }
+    return data
 
 
 @router.post("/demo/scenario/{name}", response_model=ScenarioOut, tags=["演示"])
