@@ -143,6 +143,17 @@ class CaptureSpec:
     low_latency: bool = True
     binary: str | None = None
     io_timeout_ms: int = 5000
+    # 解码线程: 0=按源分辨率自动(<=1080p 用 1, 更大用 2)
+    decode_threads: int = 0
+    # 探测到的源最长边(缩放前), 仅用于决定解码线程数; 0=未知
+    source_max_dim: int = 0
+
+
+def resolve_decode_threads(spec: CaptureSpec) -> int:
+    """源越大, 单线程越容易读不动管道; 1080p 及以下保持单线程以压低延迟."""
+    if spec.decode_threads > 0:
+        return spec.decode_threads
+    return 1 if spec.source_max_dim <= 1920 else 2
 
 
 def build_capture_cmd(spec: CaptureSpec) -> list[str]:
@@ -154,8 +165,9 @@ def build_capture_cmd(spec: CaptureSpec) -> list[str]:
     if live:
         if spec.low_latency:
             cmd += [
+                # discardcorrupt: 坏包直接丢, 避免花屏沿参考帧扩散; nobuffer 关闭输入缓冲
                 "-fflags",
-                "nobuffer",
+                "nobuffer+discardcorrupt",
                 "-flags",
                 "low_delay",
                 # 1MB 探测会把首帧拖慢；500KB 对主流 H.264 足够
@@ -171,8 +183,12 @@ def build_capture_cmd(spec: CaptureSpec) -> list[str]:
                 timeout_us = str(int(spec.io_timeout_ms) * 1000)
                 cmd += ["-timeout", timeout_us, "-rw_timeout", timeout_us]
         if spec.low_latency:
-            # 解码帧线程会增加延迟; 2~15fps 抽帧场景单线程足够
-            cmd += ["-threads", "1"]
+            # 解码帧线程会增加延迟; 1080p 单线程足够, 4K 需要更多线程才读得动管道.
+            # 多线程时改用 slice 切片并行, 避免默认 frame threading 再多攒 N 帧延迟.
+            threads = resolve_decode_threads(spec)
+            cmd += ["-threads", str(threads)]
+            if threads > 1:
+                cmd += ["-thread_type", "slice"]
     else:
         # 本地文件模拟直播：循环 + 按原生帧率读取，避免 CPU 空转
         if spec.loop:
@@ -492,11 +508,15 @@ class FFmpegCapture:
         open_timeout_ms: int = 5000,
         probe_ttl: float = _PROBE_CACHE_TTL,
         hwaccel_retry_ttl: float = _HWACCEL_RETRY_TTL,
+        decode_threads: int = 0,
     ) -> None:
+        # 源分辨率(缩放前)决定解码压力, 必须在按 max_dim 压缩之前记下来
+        source_max_dim = max(width, height) if width > 0 and height > 0 else 0
         if width <= 0 or height <= 0:
             width, height = probe_capture_size(
                 url, ttl=probe_ttl, open_timeout_ms=open_timeout_ms
             )
+            source_max_dim = max(width, height)
             # 4K 源的 bgr24 单帧约 24MB; 端侧模型输入通常 640, 先等比压到上限
             if max_dim > 0 and max(width, height) > max_dim:
                 scale = max_dim / max(width, height)
@@ -528,6 +548,8 @@ class FFmpegCapture:
             low_latency=low_latency,
             binary=binary,
             io_timeout_ms=io_timeout_ms,
+            decode_threads=decode_threads,
+            source_max_dim=source_max_dim,
         )
         self._proc: FFmpegProcess | None = None
         self._frames = 0
