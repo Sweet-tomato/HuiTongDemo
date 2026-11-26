@@ -6,7 +6,7 @@ set -e
 cd /opt/huitong/src
 
 echo "== 构建(层缓存, 日常秒级) =="
-docker build -q -t huitong-demo:slim --build-arg INSTALL_TORCH=0 . | tail -1
+docker build -q -t huitong-demo:slim --build-arg INSTALL_TORCH=0 --build-arg PIP_INDEX=https://mirrors.aliyun.com/pypi/simple/ . | tail -1
 
 if docker ps --format '{{.Names}}' | grep -q '^huitong$'; then
   CUR=$(docker inspect huitong --format '{{.Image}}')

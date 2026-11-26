@@ -28,6 +28,9 @@ FROM ghcr.io/astral-sh/uv:python3.11-bookworm-slim
 ARG INSTALL_TORCH=1
 # torch 必须走 PyTorch 官方 CPU 源, 否则默认 PyPI 拉到的是 CUDA 版 (约 2GB+).
 ARG TORCH_INDEX=https://download.pytorch.org/whl/cpu
+# pip 镜像源参数化: 国内服务器构建传 --build-arg PIP_INDEX=https://mirrors.aliyun.com/pypi/simple/
+# (默认空=官方源, CI/境外零影响)
+ARG PIP_INDEX=""
 
 # ---- 环境变量 ------------------------------------------------------------------
 # PYTHONUNBUFFERED: 日志实时输出到 docker logs
@@ -66,10 +69,10 @@ COPY requirements.txt ./
 RUN grep -vE '^grpcio-tools([<>!=]|$)' requirements.txt > /tmp/requirements-runtime.txt \
     && if [ "${INSTALL_TORCH}" = "1" ]; then \
         uv pip install --system --index-url "${TORCH_INDEX}" torch torchvision \
-        && uv pip install --system -r /tmp/requirements-runtime.txt; \
+        && uv pip install --system ${PIP_INDEX:+--index-url "$PIP_INDEX"} -r /tmp/requirements-runtime.txt; \
     else \
         grep -vE '^(torch|torchvision)([<>!=]|$)' /tmp/requirements-runtime.txt > /tmp/requirements-slim.txt \
-        && uv pip install --system -r /tmp/requirements-slim.txt; \
+        && uv pip install --system ${PIP_INDEX:+--index-url "$PIP_INDEX"} -r /tmp/requirements-slim.txt; \
     fi
 
 # ---- 应用代码------------------------------------------------------------------
