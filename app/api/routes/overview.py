@@ -17,7 +17,20 @@ def overview(request: Request, actor: Actor = Depends(require_permission("/dashb
 
 @router.get("/metrics", tags=["总览"])
 def metrics(request: Request, actor: Actor = Depends(require_permission("/dashboard", "read"))) -> dict:
-    return ctx_of(request).pipeline.metrics(station_ids=actor.station_ids)
+    ctx = ctx_of(request)
+    data = ctx.pipeline.metrics(station_ids=actor.station_ids)
+    sensing = ctx.streams.status()
+    rows = [s for s in sensing["stations"] if s["station_id"] in actor.station_ids]
+    waits = [float(s["queue_wait_ms"]) for s in rows if s.get("queue_wait_ms") is not None]
+    data["sensing"] = {
+        "active_streams": sum(1 for s in rows if s.get("state") == "running" and not s.get("stalled")),
+        "max_streams": sensing["max_streams"],
+        "stalled_count": sum(1 for s in rows if s.get("stalled")),
+        "dropped_frames": sum(int(s.get("dropped_frames", 0) or 0) for s in rows),
+        "reconnects": sum(int(s.get("reconnects", 0) or 0) for s in rows),
+        "avg_queue_wait_ms": round(sum(waits) / len(waits), 1) if waits else 0.0,
+    }
+    return data
 
 
 @router.post("/demo/scenario/{name}", response_model=ScenarioOut, tags=["演示"])

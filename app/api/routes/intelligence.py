@@ -25,7 +25,7 @@ def stream_status(
     request: Request,
     actor: Actor = Depends(require_permission("/stations", "read")),
 ) -> dict:
-    """各站点实时拉流状态: state / frames / reader_fps / reconnects / last_error."""
+    """各站点实时拉流状态: state / frames / reader_fps / reconnects / queue_wait_ms / last_frame_age_seconds / stalled / last_error."""
     data = ctx_of(request).streams.status()
     data["stations"] = [s for s in data["stations"] if s["station_id"] in actor.station_ids]
     return data

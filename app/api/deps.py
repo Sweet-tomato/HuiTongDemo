@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import base64
 import re
 from pathlib import Path
 
@@ -21,6 +22,24 @@ _PHOTO_NAME = re.compile(r"[A-Za-z0-9._-]+")
 
 def ctx_of(request: Request):
     return request.app.state.ctx
+
+
+def _decode_image_bytes(raw: bytes):
+    """把上传的 JPEG/PNG 直接解码成 BGR ndarray, 避免 base64 编码再解码的往返."""
+    import cv2
+    import numpy as np
+
+    return cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_COLOR)
+
+
+def _decode_data_url(value: str | None):
+    if not value:
+        return None
+    try:
+        raw = base64.b64decode(value.split(",", 1)[-1])
+    except Exception:  # noqa: BLE001 - 畸形 base64 按无画面处理
+        return None
+    return _decode_image_bytes(raw)
 
 
 def _require_case_in_scope(request: Request, case_id: str, actor: Actor) -> dict:

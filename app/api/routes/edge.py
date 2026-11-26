@@ -9,7 +9,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 
 from app.api.auth import Actor, require_permission, require_station
-from app.api.deps import MAX_IMAGE_B64, _audit, ctx_of
+from app.api.deps import MAX_IMAGE_B64, _audit, _decode_data_url, _decode_image_bytes, ctx_of
 from app.api.schemas import FrameIngestRequest
 from app.core.config import settings
 from app.core.contracts import FramePacket
@@ -82,6 +82,7 @@ async def ingest_frame(
     require_station(actor, station_id)
     ctx = ctx_of(request)
     keys = tuple(k.strip() for k in forced_events.split(",") if k.strip())
+    image = None
     image_b64 = None
     if file is not None:
         raw = await file.read()
@@ -90,7 +91,13 @@ async def ingest_frame(
         if len(raw) > MAX_IMAGE_B64 * 3 // 4:
             raise HTTPException(status_code=413, detail="画面文件过大，请压缩后重传")
         if raw:
-            image_b64 = "data:image/jpeg;base64," + base64.b64encode(raw).decode()
+            if settings.detector_mode == "http":
+                # HTTP 检测器只接受 base64, 保留原字节编码, 避免解码后重新编码
+                image_b64 = "data:image/jpeg;base64," + base64.b64encode(raw).decode()
+            else:
+                image = await run_in_threadpool(_decode_image_bytes, raw)
+                if image is None:
+                    raise HTTPException(status_code=400, detail="无法解析画面文件，请上传 JPEG/PNG")
     frame = FramePacket(
         station_id=station_id,
         ts=now(),
@@ -98,6 +105,7 @@ async def ingest_frame(
         fill_ratio=fill_ratio,
         phase=phase or "",  # 空值交给 ingest 按钟点回填, 不写死 "day"
         source="upload",
+        image=image,
         image_b64=image_b64,
         forced_events=keys,
     )
@@ -105,10 +113,10 @@ async def ingest_frame(
         result = await run_in_threadpool(ctx.pipeline.ingest_frame, frame)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    result["image_received"] = bool(image_b64)
+    result["image_received"] = image is not None or bool(image_b64)
     result["note"] = (
         "已接收画面；边缘检测由可替换的 Detector 实现，demo 用站点负荷驱动的数字孪生检测器"
-        if image_b64
+        if result["image_received"]
         else result.get("note", "无画面，按站点实时状态推理")
     )
     return result
@@ -120,6 +128,14 @@ def detect_json(request: Request, payload: FrameIngestRequest, actor: Actor = De
     if payload.image_base64 and len(payload.image_base64) > MAX_IMAGE_B64:
         raise HTTPException(status_code=413, detail="图像过大，请压缩后重传")
     ctx = ctx_of(request)
+    image_b64 = payload.image_base64
+    image = None
+    if image_b64 and settings.detector_mode == "local":
+        # 本地推理直接保留 ndarray: 省掉 OnnxDetector 里的 base64/解码,
+        # 也让 pipeline 能把 4K 手机图先缩到 INGEST_MAX_DIM
+        image = _decode_data_url(image_b64)
+        if image is not None:
+            image_b64 = None
     frame = FramePacket(
         station_id=payload.station_id,
         ts=now(),
@@ -127,7 +143,8 @@ def detect_json(request: Request, payload: FrameIngestRequest, actor: Actor = De
         fill_ratio=payload.fill_ratio,
         phase=payload.phase or "",
         source="upload",
-        image_b64=payload.image_base64,
+        image=image,
+        image_b64=image_b64,
         forced_events=tuple(payload.forced_events),
         # 显式 is not None: `or` 会把合法的 0.0 置信度吞掉, 无法注入零置信误报场景
         meta={"forced_conf": payload.forced_confidence if payload.forced_confidence is not None else 0.86},
