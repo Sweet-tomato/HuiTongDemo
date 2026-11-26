@@ -177,8 +177,8 @@ class EdgeNodeServiceStub:
         """
         self.Infer = channel.unary_unary(
                 '/huitong.rpc.v1.EdgeNodeService/Infer',
-                request_serializer=huitong__pb2.JsonRequest.SerializeToString,
-                response_deserializer=huitong__pb2.JsonResponse.FromString,
+                request_serializer=huitong__pb2.FramePacketMsg.SerializeToString,
+                response_deserializer=huitong__pb2.EdgeResultMsg.FromString,
                 _registered_method=True)
         self.Flush = channel.unary_unary(
                 '/huitong.rpc.v1.EdgeNodeService/Flush',
@@ -252,8 +252,8 @@ def add_EdgeNodeServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
             'Infer': grpc.unary_unary_rpc_method_handler(
                     servicer.Infer,
-                    request_deserializer=huitong__pb2.JsonRequest.FromString,
-                    response_serializer=huitong__pb2.JsonResponse.SerializeToString,
+                    request_deserializer=huitong__pb2.FramePacketMsg.FromString,
+                    response_serializer=huitong__pb2.EdgeResultMsg.SerializeToString,
             ),
             'Flush': grpc.unary_unary_rpc_method_handler(
                     servicer.Flush,
@@ -307,8 +307,8 @@ class EdgeNodeService:
             request,
             target,
             '/huitong.rpc.v1.EdgeNodeService/Infer',
-            huitong__pb2.JsonRequest.SerializeToString,
-            huitong__pb2.JsonResponse.FromString,
+            huitong__pb2.FramePacketMsg.SerializeToString,
+            huitong__pb2.EdgeResultMsg.FromString,
             options,
             channel_credentials,
             insecure,

@@ -179,10 +179,17 @@ class GrpcEdgeNode(_BaseClient):
             return None
 
     def infer(self, frame: Any) -> Any:
-        from app.core.contracts import EdgeResult
-
-        result = self._call("Infer", frame, cls=EdgeResult)
-        return result if result is not None else self.local.infer(frame)
+        if not self.enabled:
+            return self.local.infer(frame)
+        self.calls += 1
+        try:
+            reply = self._get_stub().Infer(
+                codec.frame_to_msg(frame), timeout=settings.rpc_timeout
+            )
+            return codec.msg_to_result(reply)
+        except Exception as exc:  # noqa: BLE001
+            self._degrade(exc)
+            return self.local.infer(frame)
 
     def flush(self, station_id: str) -> list[Any]:
         from app.core.contracts import EdgeResult
