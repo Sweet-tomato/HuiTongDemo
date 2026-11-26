@@ -82,7 +82,14 @@ class _EchoJudgment(rpc_pb_grpc.JudgmentServiceServicer):
 
 @pytest.fixture
 def judgment_server():
-    server = grpc.server(futures.ThreadPoolExecutor(max_workers=2))
+    max_bytes = 32 * 1024 * 1024
+    server = grpc.server(
+        futures.ThreadPoolExecutor(max_workers=2),
+        options=(
+            ("grpc.max_send_message_length", max_bytes),
+            ("grpc.max_receive_message_length", max_bytes),
+        ),
+    )
     rpc_pb_grpc.add_JudgmentServiceServicer_to_server(_EchoJudgment(), server)
     port = server.add_insecure_port("127.0.0.1:0")
     server.start()
@@ -188,3 +195,55 @@ def test_judgment_service_calls_provider_once(monkeypatch):
     verdict = service.Review(codec.wrap(_request()), None)
     assert provider.review_calls == 1
     assert codec.unwrap(verdict)["model"] == "agent:counting"
+
+
+def test_channel_creation_is_thread_safe(monkeypatch, judgment_server):
+    """回归：模拟器线程与 API 线程同时首次调用，只能建一个 channel。"""
+    import threading
+
+    from app.rpc.clients import GrpcReviewer
+
+    monkeypatch.setattr(settings, "rpc_judgment_url", judgment_server)
+    client = GrpcReviewer(_LocalReviewer())
+    barrier = threading.Barrier(8)
+    channels = []
+
+    def worker():
+        barrier.wait()
+        client._get_stub()
+        channels.append(client._channel)
+
+    threads = [threading.Thread(target=worker) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert len(channels) == 8
+    assert all(c is channels[0] for c in channels)
+
+
+def test_large_payload_over_grpc_default_limit(monkeypatch, judgment_server):
+    """回归：处置照片 base64 可达 8MB，必须超过 gRPC 默认 4MB 限制。"""
+    from app.rpc.clients import GrpcVerifier
+
+    monkeypatch.setattr(settings, "rpc_judgment_url", judgment_server)
+    client = GrpcVerifier(_LocalVerifier())
+    request = C.VerifyRequest(
+        case_id="C-BIG", station_id="ST-A", event_type="overflow",
+        after_frame=C.FramePacket(station_id="ST-A", ts=datetime.now()),
+        photo_b64="x" * (5 * 1024 * 1024),  # 5MB，超过默认 4MB
+    )
+    outcome = client.verify(request)
+    assert outcome.passed
+    assert client.failures == 0
+
+
+class _LocalVerifier:
+    name = "local-verifier"
+
+    def verify(self, request):
+        raise AssertionError("不应降级到本地：大 payload 应走 RPC 成功")
+
+    def describe(self):
+        return {"engine": "local"}

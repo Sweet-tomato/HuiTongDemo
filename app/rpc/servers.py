@@ -140,7 +140,13 @@ class PlannerService(rpc_pb_grpc.PlannerServiceServicer):
 
 
 def serve(which: str = "all", port: int | None = None) -> None:
-    server = grpc.server(futures.ThreadPoolExecutor(max_workers=8))
+    # 与客户端对称：处置照片 base64 可达 8MB，gRPC 默认 4MB 上限需抬高
+    max_bytes = max(1, settings.rpc_max_message_mb) * 1024 * 1024
+    options = (
+        ("grpc.max_send_message_length", max_bytes),
+        ("grpc.max_receive_message_length", max_bytes),
+    )
+    server = grpc.server(futures.ThreadPoolExecutor(max_workers=8), options=options)
     if which in ("all", "judgment"):
         rpc_pb_grpc.add_JudgmentServiceServicer_to_server(JudgmentService(), server)
     if which in ("all", "edge"):

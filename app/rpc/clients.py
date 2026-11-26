@@ -8,6 +8,7 @@ Pipeline / DispatchService 侧无需 try/except，调用方式完全不变。
 from __future__ import annotations
 
 import logging
+import threading
 from typing import Any
 
 from app.core.config import settings
@@ -40,6 +41,7 @@ class _BaseClient:
         self._channel: Any = None
         self._address: str = ""
         self._stub_cache: Any = None
+        self._channel_lock = threading.Lock()
 
     @property
     def name(self) -> str:
@@ -54,24 +56,36 @@ class _BaseClient:
         return bool(_configured(self.service))
 
     def _get_stub(self) -> Any:
-        """懒建并复用 channel/stub；仅当配置地址变化时才重建（服务恢复后同一 channel 会自动重连）。"""
+        """懒建并复用 channel/stub；仅当配置地址变化时才重建（服务恢复后同一 channel 会自动重连）。
+
+        双重检查锁：模拟器线程与 API 线程池可能同时首次触发，避免建出两个 channel 泄漏一个。
+        """
         address = _configured(self.service)
         if not address:
             raise RuntimeError(f"RPC {self.service} 未配置地址")
-        if self._channel is None or self._address != address:
-            import grpc
-            from app.rpc.generated import huitong_pb2_grpc as rpc_pb_grpc
+        if self._channel is not None and self._address == address:
+            return self._stub_cache
+        with self._channel_lock:
+            # 拿到锁后再查一次，防止等锁期间已被别的线程建好
+            if self._channel is None or self._address != address:
+                import grpc
+                from app.rpc.generated import huitong_pb2_grpc as rpc_pb_grpc
 
-            if self._channel is not None:
-                self._channel.close()
-            self._channel = grpc.insecure_channel(address)
-            self._address = address
-            self._stub_cache = {
-                _JUDGMENT: rpc_pb_grpc.JudgmentServiceStub,
-                _EDGE: rpc_pb_grpc.EdgeNodeServiceStub,
-                _PLANNER: rpc_pb_grpc.PlannerServiceStub,
-            }[self.service](self._channel)
-        return self._stub_cache
+                if self._channel is not None:
+                    self._channel.close()
+                max_bytes = max(1, settings.rpc_max_message_mb) * 1024 * 1024
+                options = (
+                    ("grpc.max_send_message_length", max_bytes),
+                    ("grpc.max_receive_message_length", max_bytes),
+                )
+                self._channel = grpc.insecure_channel(address, options=options)
+                self._address = address
+                self._stub_cache = {
+                    _JUDGMENT: rpc_pb_grpc.JudgmentServiceStub,
+                    _EDGE: rpc_pb_grpc.EdgeNodeServiceStub,
+                    _PLANNER: rpc_pb_grpc.PlannerServiceStub,
+                }[self.service](self._channel)
+            return self._stub_cache
 
     def _degrade(self, exc: Exception) -> None:
         self.failures += 1

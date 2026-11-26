@@ -245,6 +245,8 @@ class Settings:
     rpc_edge_url: str = os.environ.get("RPC_EDGE_URL", "")           # 例 127.0.0.1:50202
     rpc_planner_url: str = os.environ.get("RPC_PLANNER_URL", "")     # 例 127.0.0.1:50203
     rpc_timeout: float = _env_float("RPC_TIMEOUT", 3.0)
+    # 单条 RPC 消息上限（MB）：处置照片 base64 可达 8MB，gRPC 默认 4MB 会直接拒收
+    rpc_max_message_mb: int = _env_int("RPC_MAX_MESSAGE_MB", 32)
     rpc_judgment_port: int = _env_int("RPC_JUDGMENT_PORT", 50201)
     rpc_edge_port: int = _env_int("RPC_EDGE_PORT", 50202)
     rpc_planner_port: int = _env_int("RPC_PLANNER_PORT", 50203)
