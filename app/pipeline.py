@@ -61,26 +61,6 @@ def limit_image_size(image: Any, max_dim: int) -> Any:
     return cv2.resize(image, target, interpolation=cv2.INTER_AREA)
 
 
-
-def limit_image_size(image: Any, max_dim: int) -> Any:
-    """把上传帧的最长边压到 max_dim 内.
-
-    手机相机常见 3~4K, 先缩到 1280 再做 letterbox/颜色分类, 可显著减少内存带宽
-    与预处理耗时; RTSP 帧已在 ffmpeg 侧 scale, 不重复处理.
-    """
-    if image is None or max_dim <= 0:
-        return image
-    height, width = image.shape[:2]
-    longest = max(height, width)
-    if longest <= max_dim:
-        return image
-    import cv2
-
-    scale = max_dim / longest
-    target = (max(1, int(width * scale)), max(1, int(height * scale)))
-    return cv2.resize(image, target, interpolation=cv2.INTER_AREA)
-
-
 class Pipeline:
     def __init__(self, store: Store) -> None:
         self.store = store
