@@ -96,9 +96,10 @@ cv2.VideoCapture.read()          # 每帧都读
 - `find_ffmpeg()`：`FFMPEG_BINARY` > `imageio-ffmpeg` 自带二进制 > `PATH`；
 - `build_capture_cmd()`：构建拉流命令，按 url 自动区分直播/文件；`-vf` 同时带
   `fps=N` 和 `scale=W:H`，把输出强制到探测尺寸，保证 rawvideo 每帧字节数固定；
-- `probe_capture_size()`：用 OpenCV 探测尺寸；按 URL 做 TTL 缓存，避免每次重连多占一路
-  摄像头会话；已知分辨率时用 `RTSP_WIDTH/RTSP_HEIGHT` 直接跳过探测；自动探测到 4K 时
-  等比压到 `RTSP_MAX_DIM`（默认 1280），避免每帧搬运 20MB+；
+- `probe_capture_size()`：先试 `ffprobe`（若可用）读宽高，失败再回退 OpenCV；按 URL 做
+  TTL 缓存，避免每次重连多占一路摄像头会话；已知分辨率时用 `RTSP_WIDTH/RTSP_HEIGHT` 直接
+  跳过探测；自动探测到 4K 时等比压到 `RTSP_MAX_DIM`（默认 1280），避免每帧搬运 20MB+；
+  `imageio-ffmpeg` 只分发 ffmpeg、不带 ffprobe，因此探测链必须允许静默降级；
 - `FFmpegProcess`：stderr 排空、`read_into` 预分配读帧、单帧读超时；每个进程只保留一个
   看门狗线程（不再每帧创建 `Timer`），超时即 kill 子进程唤醒阻塞读；
 - `FFmpegCapture`：对外只暴露 `read()` / `release()`；首帧失败时保留 ffmpeg 原始 stderr
@@ -192,6 +193,8 @@ image: Any | None = None  # BGR ndarray，RTSP 直通
 | `RTSP_WIDTH` / `RTSP_HEIGHT` | 0 / 0 | 已知分辨率时写死，省掉额外探测会话 |
 | `RTSP_MAX_DIM` | 1280 | 自动探测时把 4K 源等比压到最长边上限；0=不压 |
 | `RTSP_PROBE_CACHE_SECONDS` | 600 | 尺寸探测缓存；0=每次重连重新探测 |
+| `RTSP_PROBE_TIMEOUT_MS` | 3000 | ffprobe 探测超时；0=禁用 ffprobe，直接用 OpenCV |
+| `RTSP_RECONNECT_JITTER` | 0.25 | 重连抖动比例；0=确定性退避（仅测试用） |
 | `RTSP_HWACCEL_RETRY_SECONDS` | 600 | 硬解失败记忆；期内重连直接走软解 |
 | `RTSP_MAX_STREAMS` | 8 | 并发拉流上限；0=不限制 |
 | `RTSP_JPEG_QUALITY` | 90 | 1~100；越界自动夹到边界，仅兼容旧 `on_frame` 回调 |
@@ -303,7 +306,7 @@ image: Any | None = None  # BGR ndarray，RTSP 直通
 
 | 项 | 说明 | 计划 |
 |---|---|---|
-| RTSP 尺寸探测多一次连接 | 已按 URL TTL 缓存；已知分辨率可用 `RTSP_WIDTH/HEIGHT` 完全跳过 | 后续用 ffprobe/ffmpeg stderr 解析，替代 OpenCV 探测 |
+| RTSP 尺寸探测多一次连接 | 已改为 ffprobe 优先、OpenCV 兜底；仍按 URL TTL 缓存，已知分辨率可用 `RTSP_WIDTH/HEIGHT` 完全跳过 | 目标设备若装系统 ffmpeg，保持 `FFPROBE_BINARY` 指向同目录即可；未装则维持 OpenCV 探测 |
 | 分辨率中途变化 | 已用 `scale=W:H` 强制输出到探测尺寸；画面会被缩放而非错位 | 需要自适应时改为带帧头的容器（如 `nut`/`mjpeg`） |
 | 硬件解码兼容性 | 首帧失败保留原始 stderr 并回退软解；设备级失败在进程内记忆 10 分钟 | 按 codec/profile 细分失败原因，避免误拉黑 |
 | 多站点资源 | 推理已由共享 ONNX 线程池并发，池大小按 `RTSP_MAX_STREAMS` 设上限；缺少显式 CPU/显存配额 | 增加每路资源采样与调度，按实测动态调整并发上限 |

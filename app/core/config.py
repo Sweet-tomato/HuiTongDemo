@@ -192,6 +192,9 @@ class Settings:
     frame_source: str = os.environ.get("FRAME_SOURCE", "sim").lower()
     rtsp_target_fps: float = _env_float("RTSP_TARGET_FPS", 2.0)
     rtsp_reconnect_seconds: float = _env_float("RTSP_RECONNECT_SECONDS", 3.0)
+    # 重连抖动比例: 0=确定性退避(仅测试用), 0.25 表示实际等待落在基准值的 75%~125%
+    # 多路同时断网时若不加抖动, 所有 worker 会同步重连, 形成连接风暴
+    rtsp_reconnect_jitter: float = min(max(_env_float("RTSP_RECONNECT_JITTER", 0.25), 0.0), 1.0)
     # cv2.VideoCapture 打开超时 (FFmpeg 后端): 死地址不设超时会让拉流线程长时间阻塞
     rtsp_open_timeout_ms: int = _env_int("RTSP_OPEN_TIMEOUT_MS", 5000)
     # 时序表保留窗口 (edge_frames / fill_samples / audit_logs): 0 = 不清理
@@ -220,6 +223,8 @@ class Settings:
     rtsp_io_timeout_ms: int = _env_int_range("RTSP_IO_TIMEOUT_MS", 5000, 0, 60_000)
     # 尺寸探测缓存 / 硬解失败记忆, 避免每次重连多占一路摄像头或重复踩硬解
     rtsp_probe_cache_seconds: float = max(0.0, _env_float("RTSP_PROBE_CACHE_SECONDS", 600.0))
+    # ffprobe 探测超时: 0=禁用 ffprobe, 直接用 OpenCV 探测 (OpenCV 会多占一路 RTSP 会话)
+    rtsp_probe_timeout_ms: int = _env_int_range("RTSP_PROBE_TIMEOUT_MS", 3000, 0, 60_000)
     rtsp_hwaccel_retry_seconds: float = max(0.0, _env_float("RTSP_HWACCEL_RETRY_SECONDS", 600.0))
     # 卡流判定: 必须大于读超时, 实际阈值取 max(本值, 读超时+1s)
     rtsp_stall_seconds: float = max(0.0, _env_float("RTSP_STALL_SECONDS", 10.0))
