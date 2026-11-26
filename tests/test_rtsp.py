@@ -184,7 +184,7 @@ def test_capture_cmd_live_flags():
     )
     joined = " ".join(cmd)
     assert "-rtsp_transport" in cmd
-    assert "-fflags" in cmd and "nobuffer" in cmd
+    assert "-fflags" in cmd and "nobuffer" in cmd[cmd.index("-fflags") + 1]
     assert "fps=8.000000" in joined
     # 强制输出尺寸，避免分辨率变化时 rawvideo 帧错位
     assert "scale=1280:720" in joined
@@ -778,3 +778,56 @@ def test_probe_capture_size_uses_ffprobe_and_caches(monkeypatch, video):
 
     monkeypatch.setattr(media, "probe_size_ffprobe", boom)
     assert media.probe_capture_size(video, ttl=60) == (1024, 576)
+
+
+# --------------------------------------------------------------------------- #
+# 解码线程: 源越大越需要并行, 且多线程必须用 slice 避免帧延迟
+# --------------------------------------------------------------------------- #
+def test_capture_cmd_uses_single_slice_thread_for_1080p():
+    from app.media.ffmpeg import CaptureSpec, build_capture_cmd
+
+    cmd = build_capture_cmd(
+        CaptureSpec(
+            url="rtsp://demo/live",
+            width=1920,
+            height=1080,
+            source_max_dim=1920,
+            hwaccel="none",
+        )
+    )
+    assert cmd[cmd.index("-threads") + 1] == "1"
+    assert "-thread_type" not in cmd
+
+
+def test_capture_cmd_scales_decode_threads_for_4k_source():
+    from app.media.ffmpeg import CaptureSpec, build_capture_cmd
+
+    cmd = build_capture_cmd(
+        CaptureSpec(
+            url="rtsp://demo/live",
+            width=1280,
+            height=720,          # 输出被压到 720p
+            source_max_dim=3840,  # 但源是 4K, 解码压力按源算
+            hwaccel="none",
+        )
+    )
+    assert cmd[cmd.index("-threads") + 1] == "2"
+    assert cmd[cmd.index("-thread_type") + 1] == "slice"
+
+
+def test_capture_cmd_decode_threads_override_wins():
+    from app.media.ffmpeg import CaptureSpec, build_capture_cmd
+
+    cmd = build_capture_cmd(
+        CaptureSpec(url="rtsp://demo/live", width=1280, height=720, source_max_dim=3840,
+                    decode_threads=4, hwaccel="none")
+    )
+    assert cmd[cmd.index("-threads") + 1] == "4"
+
+
+def test_capture_cmd_discards_corrupt_packets():
+    from app.media.ffmpeg import CaptureSpec, build_capture_cmd
+
+    cmd = build_capture_cmd(CaptureSpec(url="rtsp://demo/live", width=640, height=360))
+    flags = cmd[cmd.index("-fflags") + 1]
+    assert "discardcorrupt" in flags and "nobuffer" in flags

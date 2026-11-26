@@ -188,6 +188,7 @@ def _open_capture(url: str, loop: bool, target_fps: float) -> Any:
                 open_timeout_ms=getattr(settings, "rtsp_open_timeout_ms", 5000),
                 probe_ttl=getattr(settings, "rtsp_probe_cache_seconds", 600.0),
                 hwaccel_retry_ttl=getattr(settings, "rtsp_hwaccel_retry_seconds", 600.0),
+                decode_threads=getattr(settings, "rtsp_decode_threads", 0),
             )
         except Exception as exc:  # noqa: BLE001 - 回退 OpenCV，但保留原因
             fallback_reason = f"ffmpeg 初始化失败，已回退 OpenCV：{type(exc).__name__}: {exc}"

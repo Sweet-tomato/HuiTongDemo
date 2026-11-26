@@ -19,6 +19,8 @@ from typing import Any
 import cv2
 import numpy as np
 
+from app.core.config import settings
+
 logger = logging.getLogger(__name__)
 
 
@@ -62,6 +64,13 @@ class YoloOnnxBackend:
             # 单模型内部按顺序执行, 模型间并行由 OnnxDetector 的共享线程池负责
             options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
             options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+            # 端侧与解码进程共存时, 自旋等待会持续烧核; 设 0 让空闲线程让出 CPU
+            if int(getattr(settings, "ort_allow_spinning", 1) or 0) == 0:
+                for key in ("session.intra_op.allow_spinning", "session.inter_op.allow_spinning"):
+                    try:
+                        options.add_session_config_entry(key, "0")
+                    except Exception:
+                        logger.debug("ORT 不支持配置 %s, 忽略", key)
             self.session = ort.InferenceSession(
                 str(self.path),
                 sess_options=options,
@@ -107,9 +116,11 @@ class YoloOnnxBackend:
 
         输入尺寸相同的多个模型可共享同一份 blob, 避免每模型重复预处理.
         """
-        blob, scale, pad_x, pad_y = _letterbox(image_bgr, self.input_size_for(image_bgr))
-        blob = cv2.cvtColor(blob, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
-        blob = np.transpose(blob, (2, 0, 1))[np.newaxis, ...]
+        size = self.input_size_for(image_bgr)
+        canvas, scale, pad_x, pad_y = _letterbox(image_bgr, size)
+        # 一次 C 调用完成 BGR→RGB、/255 与 HWC→CHW: 比 numpy 分离三步少两份全图临时数组,
+        # 且输出天然连续, 省掉 ORT 入参的隐式拷贝.
+        blob = cv2.dnn.blobFromImage(canvas, 1.0 / 255.0, (size, size), swapRB=True, crop=False)
         return blob, scale, pad_x, pad_y
 
     def predict(self, image_bgr: Any, conf: float, iou: float) -> list[Prediction]:

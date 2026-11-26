@@ -94,3 +94,40 @@ def test_detections_json_decodes_image_for_local_detector(api, monkeypatch):
     assert frame.image is not None
     assert frame.image.shape[:2] == (32, 64)
     assert frame.image_b64 is None
+
+
+def test_preprocess_matches_reference_formula():
+    """blobFromImage 快速路径必须与 cvtColor+astype/255+transpose 等价."""
+    import cv2
+    import numpy as np
+
+    from app.perception.yolo_backend import YoloOnnxBackend, _letterbox
+
+    backend = object.__new__(YoloOnnxBackend)
+    backend.imgsz = 640
+
+    rng = np.random.default_rng(20261126)
+    image = rng.integers(0, 256, (360, 540, 3), dtype=np.uint8)
+    blob, scale, pad_x, pad_y = backend.preprocess(image)
+
+    canvas, ref_scale, ref_pad_x, ref_pad_y = _letterbox(image, 640)
+    reference = cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+    reference = np.transpose(reference, (2, 0, 1))[np.newaxis, ...]
+
+    assert (scale, pad_x, pad_y) == (ref_scale, ref_pad_x, ref_pad_y)
+    assert blob.shape == (1, 3, 640, 640) and blob.dtype == np.float32
+    assert blob.flags["C_CONTIGUOUS"]
+    assert np.allclose(blob, reference, atol=1e-6)
+
+
+def test_preprocess_returns_contiguous_blob_for_dynamic_size():
+    """动态输入尺寸时也要输出连续 NCHW, 避免 ORT 再拷一次."""
+    import numpy as np
+
+    from app.perception.yolo_backend import YoloOnnxBackend
+
+    backend = object.__new__(YoloOnnxBackend)
+    backend.imgsz = None
+    blob, *_ = backend.preprocess(np.zeros((480, 640, 3), dtype=np.uint8))
+    assert blob.shape == (1, 3, 640, 640)
+    assert blob.flags["C_CONTIGUOUS"]

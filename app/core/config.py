@@ -179,6 +179,11 @@ class Settings:
     # 避免每个 session 都开满线程导致端侧严重超卖
     ort_intra_op_threads: int = _env_int_range("ORT_INTRA_OP_THREADS", 0, 0, 64)
     ort_inter_op_threads: int = _env_int_range("ORT_INTER_OP_THREADS", 1, 0, 16)
+    # ORT 线程自旋: 1=低延迟(默认), 0=空闲时让出 CPU, 与解码进程共存时更省电
+    ort_allow_spinning: int = _env_int_range("ORT_ALLOW_SPINNING", 1, 0, 1)
+    # OpenCV 线程数: 端侧与 ONNX 共享 CPU, 默认 1 避免 cv2 内部再开满核导致超订;
+    # 0=不干预, 沿用 OpenCV 默认(等于核数)
+    opencv_num_threads: int = _env_int_range("OPENCV_NUM_THREADS", 1, 0, 64)
     # 上传/安卓相机帧的最长边上限: 0=不缩放; 4K 手机图先缩到 1280 再做推理/颜色分类
     ingest_max_dim: int = _env_int_range("INGEST_MAX_DIM", 1280, 0, 8192)
     samples_dir: Path = field(default_factory=lambda: BASE_DIR / "samples")
@@ -230,6 +235,8 @@ class Settings:
     rtsp_stall_seconds: float = max(0.0, _env_float("RTSP_STALL_SECONDS", 10.0))
     # 并发拉流上限: 0=不限制; 1080p 软解约 0.5~1.5 核/路, 按机器 CPU 留 20~30% 余量
     rtsp_max_streams: int = _env_int_range("RTSP_MAX_STREAMS", 8, 0, 128)
+    # 解码线程: 0=按源分辨率自动(<=1080p 用 1, 更大用 2); 4K 软解单线程会读不动管道
+    rtsp_decode_threads: int = _env_int_range("RTSP_DECODE_THREADS", 0, 0, 16)
     # 已知分辨率时直接写死, 可完全省掉额外一路 RTSP 探测会话 (0=自动探测)
     rtsp_width: int = _env_int_range("RTSP_WIDTH", 0, 0, 7680)
     rtsp_height: int = _env_int_range("RTSP_HEIGHT", 0, 0, 4320)
