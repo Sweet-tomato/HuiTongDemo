@@ -185,3 +185,74 @@ jobs:
           with urllib.request.urlopen(req, timeout=10) as resp:
               print(resp.read().decode())
           PY
+
+  # 集成层: 真实 sqlite + 真 pipeline 的端到端业务链与前端契约;
+  # 真实 ONNX 模型推理(模型从 Release models-v1 下载, 不进 git)
+  integration-test:
+    name: 集成测试（业务链+真实模型）
+    if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    env:
+      BIN_COLOR_ENABLED: "0"
+      MODEL_ENABLED: "1"
+      SIM_ENABLED: "0"
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 安装依赖（精简, 无 torch）
+        run: |
+          grep -vE '^(torch|torchvision|grpcio-tools)([<>!=]|$)' requirements.txt > requirements-ci.txt || true
+          pip install -r requirements-ci.txt
+          pip install pytest
+      - name: 下载真实模型（Release models-v1）
+        run: |
+          mkdir -p model/Garbage
+          gh release download models-v1 --pattern best.onnx --dir model/Garbage --clobber
+          gh release download models-v1 --pattern fire_smoke_p2.onnx --dir model --clobber
+          ls -la model model/Garbage
+      - name: 集成测试
+        run: python -m pytest tests/test_integration_chain.py tests/test_integration_models.py -q
+
+  # 系统层: docker 构建 + 容器黑盒冒烟——部署能不能活, 只有这层说了算
+  system-test:
+    name: 系统测试（容器冒烟）
+    if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: 下载真实模型（容器挂载用）
+        run: |
+          mkdir -p model/Garbage
+          gh release download models-v1 --pattern best.onnx --dir model/Garbage --clobber
+          gh release download models-v1 --pattern fire_smoke_p2.onnx --dir model --clobber
+      - uses: docker/setup-buildx-action@v3
+      - name: 构建镜像（层缓存）
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: huitong-demo:ci
+          build-args: INSTALL_TORCH=0
+          cache-from: type=gha,scope=huitong-system
+          cache-to: type=gha,mode=max,scope=huitong-system
+      - name: 启动容器
+        run: |
+          echo "JWT_SECRET=$(openssl rand -hex 32)" > /tmp/ht.env
+          echo "AUTH_ENABLED=1" >> /tmp/ht.env
+          docker run -d --name huitong-ci -p 8020:8020 \
+            -v "$PWD/model:/app/model:ro" \
+            --env-file /tmp/ht.env huitong-demo:ci
+          for i in $(seq 1 40); do
+            curl -sf http://127.0.0.1:8020/api/v1/health >/dev/null && break
+            sleep 3
+          done
+          curl -sf http://127.0.0.1:8020/api/v1/health || (docker logs huitong-ci; exit 1)
+      - name: 黑盒冒烟
+        run: |
+          pip install pillow
+          python tools/smoke_system.py http://127.0.0.1:8020
