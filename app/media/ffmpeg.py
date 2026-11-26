@@ -22,6 +22,7 @@ from typing import Callable
 
 import numpy as np
 
+from ..core.config import settings
 from ..core.options import NO_HWACCEL, validate_hwaccel
 
 _WINDOWS = sys.platform == "win32"
@@ -197,18 +198,117 @@ def build_capture_cmd(spec: CaptureSpec) -> list[str]:
     return cmd
 
 
+@lru_cache(maxsize=8)
+def find_ffprobe(explicit: str | None = None) -> str | None:
+    """查找 ffprobe：显式配置 > FFPROBE_BINARY > ffmpeg 同目录 > PATH。
+
+    返回 None 表示不可用。imageio-ffmpeg 只分发 ffmpeg、不附带 ffprobe，
+    因此调用方必须允许降级到 OpenCV 探测。
+    """
+    candidates: list[str] = []
+    if explicit:
+        candidates.append(str(explicit))
+    env = os.environ.get("FFPROBE_BINARY")
+    if env:
+        candidates.append(env)
+    try:
+        sibling = Path(find_ffmpeg()).parent / ("ffprobe.exe" if _WINDOWS else "ffprobe")
+        candidates.append(str(sibling))
+    except Exception:
+        pass
+    system = shutil.which("ffprobe")
+    if system:
+        candidates.append(system)
+
+    for candidate in candidates:
+        path = Path(candidate)
+        if path.is_file():
+            return str(path)
+    return None
+
+
+def _parse_size_output(text: str) -> tuple[int, int] | None:
+    """解析 ffprobe 的尺寸输出，兼容 `1280x720` / `1280,720` 两种分隔符。"""
+    for line in reversed([row.strip() for row in text.splitlines() if row.strip()]):
+        for sep in ("x", ","):
+            parts = line.split(sep)
+            if len(parts) < 2:
+                continue
+            try:
+                width, height = int(parts[0]), int(parts[1])
+            except ValueError:
+                continue
+            if width > 0 and height > 0:
+                return width, height
+    return None
+
+
+def probe_size_ffprobe(
+    url: str, *, timeout_ms: int = 3000, binary: str | None = None
+) -> tuple[int, int] | None:
+    """用 ffprobe 读单路流的宽高；不可用/超时/解析失败一律返回 None。
+
+    只读容器与流信息、不解码，因此比 OpenCV 额外打开一路会话代价低；
+    拿不到结果时由 `probe_capture_size` 降级回 OpenCV。
+    """
+    if timeout_ms <= 0:
+        return None
+    probe = find_ffprobe(binary)
+    if probe is None:
+        return None
+
+    cmd = [
+        probe,
+        "-v", "error",
+        "-select_streams", "v:0",
+        "-show_entries", "stream=width,height",
+        "-of", "csv=p=0:s=x",
+    ]
+    if url.lower().startswith(("rtsp://", "rtsps://")):
+        cmd += ["-rtsp_transport", settings.rtsp_transport]
+    if is_live_url(url):
+        cmd += ["-rw_timeout", str(int(max(timeout_ms, 1)) * 1000)]
+    cmd.append(url)
+
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            timeout=max(0.2, timeout_ms / 1000.0),
+            check=False,
+            **popen_kwargs(),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    return _parse_size_output(proc.stdout.decode("utf-8", "replace"))
+
+
+def _remember_size(url: str, ttl: float, width: int, height: int) -> None:
+    if ttl > 0:
+        with _cache_lock:
+            _size_cache[url] = (time.monotonic() + ttl, (width, height))
+
+
 def probe_capture_size(
     url: str, *, ttl: float = _PROBE_CACHE_TTL, open_timeout_ms: int = 5000
 ) -> tuple[int, int]:
     """探测视频尺寸, 进程内按 URL 缓存, 避免每次重连都多占一路摄像头会话.
 
-    探测失败不写缓存, 交给上层重连; 分辨率确实变化时可清空缓存或等 TTL 过期.
+    顺序为 ffprobe（若可用）> OpenCV；探测失败不写缓存, 交给上层重连;
+    分辨率确实变化时可清空缓存或等 TTL 过期.
     """
     if ttl > 0:
         with _cache_lock:
             hit = _size_cache.get(url)
         if hit is not None and hit[0] > time.monotonic():
             return hit[1]
+
+    probed = probe_size_ffprobe(url, timeout_ms=settings.rtsp_probe_timeout_ms)
+    if probed is not None:
+        _remember_size(url, ttl, *probed)
+        return probed
 
     import cv2
 
@@ -234,9 +334,7 @@ def probe_capture_size(
     if width <= 0 or height <= 0:
         raise RuntimeError(f"无法解析视频尺寸：{url}")
 
-    if ttl > 0:
-        with _cache_lock:
-            _size_cache[url] = (time.monotonic() + ttl, (width, height))
+    _remember_size(url, ttl, width, height)
     return width, height
 
 
