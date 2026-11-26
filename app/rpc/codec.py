@@ -85,3 +85,117 @@ def wrap(value: Any) -> Any:
 
 def unwrap(reply: Any) -> Any:
     return decode(reply.payload)
+
+
+# ---- Infer 热路径：FramePacket/EdgeResult <-> 强类型 proto message ----
+# ts 用 ISO 8601 字符串；图片在线上传输的是原始字节（客户端解码 image_b64），
+# 服务端回填时重新编码成 base64 以匹配 FramePacket 契约。
+
+def _pb():
+    from app.rpc.generated import huitong_pb2 as pb
+    return pb
+
+
+def frame_to_msg(frame: Any) -> Any:
+    import base64
+    pb = _pb()
+    msg = pb.FramePacketMsg(
+        station_id=frame.station_id,
+        ts=frame.ts.isoformat() if hasattr(frame.ts, "isoformat") else str(frame.ts),
+        frame_id=frame.frame_id or "",
+        width=int(frame.width),
+        height=int(frame.height),
+        phase=frame.phase or "",
+        source=frame.source or "camera",
+        forced_events=list(frame.forced_events or ()),
+        meta_json=encode(frame.meta or {}),
+    )
+    if frame.fill_ratio is not None:
+        msg.fill_ratio = float(frame.fill_ratio)
+    if frame.image_b64:
+        msg.image = base64.b64decode(frame.image_b64)
+    return msg
+
+
+def msg_to_frame(msg: Any) -> Any:
+    import base64
+    from datetime import datetime
+    from app.core.contracts import FramePacket
+
+    return FramePacket(
+        station_id=msg.station_id,
+        ts=datetime.fromisoformat(msg.ts),
+        frame_id=msg.frame_id,
+        width=msg.width,
+        height=msg.height,
+        fill_ratio=msg.fill_ratio if msg.HasField("fill_ratio") else None,
+        phase=msg.phase,
+        source=msg.source,
+        image_b64=base64.b64encode(msg.image).decode("ascii") if msg.image else None,
+        forced_events=tuple(msg.forced_events),
+        meta=decode(msg.meta_json) or {},
+    )
+
+
+def detection_to_msg(det: Any) -> Any:
+    pb = _pb()
+    msg = pb.DetectionMsg(
+        class_key=det.class_key,
+        confidence=float(det.confidence),
+        bbox=[float(v) for v in (det.bbox or ())],
+        model=det.model or "",
+        latency_ms=float(det.latency_ms or 0.0),
+    )
+    if det.track_id is not None:
+        msg.track_id = int(det.track_id)
+    for name in ("bin_color", "bin_type", "bin_type_name", "related_bin_type", "related_bin_type_name"):
+        value = getattr(det, name, None)
+        if value is not None:
+            setattr(msg, name, str(value))
+    return msg
+
+
+def msg_to_detection(msg: Any) -> Any:
+    from app.core.contracts import Detection
+
+    kwargs = dict(
+        class_key=msg.class_key,
+        confidence=float(msg.confidence),
+        bbox=tuple(float(v) for v in msg.bbox) or (0.0, 0.0, 0.0, 0.0),
+        model=msg.model or "yolov8n-int8",
+        latency_ms=float(msg.latency_ms),
+    )
+    if msg.HasField("track_id"):
+        kwargs["track_id"] = int(msg.track_id)
+    for name in ("bin_color", "bin_type", "bin_type_name", "related_bin_type", "related_bin_type_name"):
+        if msg.HasField(name):
+            kwargs[name] = getattr(msg, name)
+    return Detection(**kwargs)
+
+
+def result_to_msg(result: Any) -> Any:
+    pb = _pb()
+    return pb.EdgeResultMsg(
+        station_id=result.station_id,
+        frame_id=result.frame_id or "",
+        ts=result.ts.isoformat() if hasattr(result.ts, "isoformat") else str(result.ts),
+        detections=[detection_to_msg(d) for d in (result.detections or [])],
+        infer_ms=float(result.infer_ms or 0.0),
+        model=result.model or "",
+        cached=bool(result.cached),
+    )
+
+
+def msg_to_result(msg: Any) -> Any:
+    from datetime import datetime
+    from app.core.contracts import EdgeResult
+
+    return EdgeResult(
+        station_id=msg.station_id,
+        frame_id=msg.frame_id,
+        ts=datetime.fromisoformat(msg.ts),
+        detections=[msg_to_detection(d) for d in msg.detections],
+        infer_ms=float(msg.infer_ms),
+        model=msg.model,
+        cached=bool(msg.cached),
+    )
