@@ -77,6 +77,7 @@ class FramePacket:
     phase: str = ""
     source: str = "camera"  # camera | upload | replay
     image_b64: str | None = None
+    image: Any | None = None  # 原始 BGR 帧（RTSP 直通，避免 base64 往返）
     forced_events: tuple[str, ...] = ()
     meta: dict[str, Any] = field(default_factory=dict)
 
