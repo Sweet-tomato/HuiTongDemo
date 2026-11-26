@@ -239,6 +239,16 @@ class Settings:
         default_factory=lambda: Path(os.environ.get("AUTH_DB") or BASE_DIR / "data" / "auth.db")
     )
 
+    # gRPC 可选层（狭义 RPC）：三个服务地址为空 → 用进程内实现；配了地址但不可用 → 自动降级
+    # 服务进程用 `python -m app.rpc.servers [judgment|edge|planner|all]` 启动
+    rpc_judgment_url: str = os.environ.get("RPC_JUDGMENT_URL", "")   # 例 127.0.0.1:50201
+    rpc_edge_url: str = os.environ.get("RPC_EDGE_URL", "")           # 例 127.0.0.1:50202
+    rpc_planner_url: str = os.environ.get("RPC_PLANNER_URL", "")     # 例 127.0.0.1:50203
+    rpc_timeout: float = _env_float("RPC_TIMEOUT", 3.0)
+    rpc_judgment_port: int = _env_int("RPC_JUDGMENT_PORT", 50201)
+    rpc_edge_port: int = _env_int("RPC_EDGE_PORT", 50202)
+    rpc_planner_port: int = _env_int("RPC_PLANNER_PORT", 50203)
+
     # VLM(可选真实大模型; 未配置时走规则化 Mock 研判)
     llm_base_url: str = os.environ.get("LLM_BASE_URL", "")
     llm_api_key: str = os.environ.get("LLM_API_KEY", "")
