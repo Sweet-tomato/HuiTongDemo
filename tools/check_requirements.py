@@ -22,6 +22,8 @@ MODULE_TO_PACKAGE = {
     "cv2": "opencv-python-headless",
     "fastapi": "fastapi",
     "fastapi_users": "fastapi-users",
+    "google": "protobuf",       # gRPC 生成的 huitong_pb2.py 会 import google.protobuf
+    "grpc": "grpcio",
     "httpx": "httpx",
     "numpy": "numpy",
     "onnxruntime": "onnxruntime",
