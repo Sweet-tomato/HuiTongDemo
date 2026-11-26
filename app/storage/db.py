@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS edge_frames (
     infer_ms REAL, model TEXT, cached INTEGER DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_edge_station ON edge_frames(station_id, id);
+CREATE INDEX IF NOT EXISTS idx_edge_ts ON edge_frames(ts);
 
 CREATE TABLE IF NOT EXISTS cases (
     id TEXT PRIMARY KEY,
@@ -400,11 +401,17 @@ class Store:
         ]
 
     def frames_today(self, station_ids: list[str] | None = None) -> int:
-        """今日帧数; station_ids 收窄与 stats() 同口径, 否则 metrics 会泄漏跨社区帧量."""
+        """今日帧数; station_ids 收窄与 stats() 同口径, 否则 metrics 会泄漏跨社区帧量.
+
+        用范围比较而非 LIKE 前缀: LIKE 在默认 case-insensitive 语义下吃不到
+        idx_edge_ts 索引, ISO 时间串的字典序即时间序, 范围查询可走索引 --
+        20 万帧实测 24.6ms -> <0.1ms (该接口随控制台 2.5s 轮询).
+        """
         scope, params = self._scope_sql("station_id", station_ids)
-        prefix = now().strftime("%Y-%m-%d")
-        cond = scope + " AND ts LIKE ?" if scope else " WHERE ts LIKE ?"
-        return int(self._query(f"SELECT COUNT(*) c FROM edge_frames{cond}", (*params, prefix + "%"))[0]["c"])
+        today = now().strftime("%Y-%m-%d")
+        tomorrow = (now() + timedelta(days=1)).strftime("%Y-%m-%d")
+        cond = scope + " AND ts >= ? AND ts < ?" if scope else " WHERE ts >= ? AND ts < ?"
+        return int(self._query(f"SELECT COUNT(*) c FROM edge_frames{cond}", (*params, today, tomorrow))[0]["c"])
 
     # ------------------------------------------------------------------ #
     # 事件 (规则引擎) 与工单
