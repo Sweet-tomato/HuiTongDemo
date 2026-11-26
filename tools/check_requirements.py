@@ -25,6 +25,7 @@ MODULE_TO_PACKAGE = {
     "google": "protobuf",       # gRPC 生成的 huitong_pb2.py 会 import google.protobuf
     "grpc": "grpcio",
     "httpx": "httpx",
+    "imageio_ffmpeg": "imageio-ffmpeg",
     "numpy": "numpy",
     "onnxruntime": "onnxruntime",
     "openai": "openai",
