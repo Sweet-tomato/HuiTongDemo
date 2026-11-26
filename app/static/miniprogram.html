@@ -861,8 +861,9 @@ textarea:focus{outline:none;border-color:#B9C9BB;box-shadow:0 0 0 3px rgba(31,74
     $("#tabbar1").style.display = "";
     var u = API.user || {};
     var rn = ROLE_NAME[u.role] || u.role || "—";
-    $("#meAv").textContent = (u.email || "U").slice(0,1).toUpperCase();
-    $("#meName").textContent = u.email || "—";
+    /* live 模式 /auth/me 返回 name 而非 email, demo 数据反之, 双兜底 */
+    $("#meAv").textContent = (u.name || u.email || "U").slice(0,1).toUpperCase();
+    $("#meName").textContent = u.name || u.email || "—";
     $("#meRole").textContent = rn + (u.community ? " · 社区 " + u.community : "");
     $("#meSub").textContent = (u.stations && u.stations.length) ? u.stations.join(" · ") : "未绑定站点";
     $("#meNote").textContent = API.mode === "live"
@@ -897,10 +898,17 @@ textarea:focus{outline:none;border-color:#B9C9BB;box-shadow:0 0 0 3px rgba(31,74
     { k:"rejected", t:"退回" }
   ];
 
+  /* escalated 是"等级标志"不是独立环节: 按 ack_at 归入 待接单(pushed)/已接单(acked),
+     否则已升级工单从所有状态桶里掉出, 只剩"全部"里能看见 */
+  function bucketOf(t){
+    if(t.status === "escalated"){ return t.ack_at ? "acked" : "pushed"; }
+    return t.status;
+  }
+
   function renderFilters(tasks){
     tasks = tasks || [];
     $("#filters").innerHTML = FILTERS.map(function(f){
-      var n = f.k === "all" ? tasks.length : tasks.filter(function(t){ return t.status === f.k; }).length;
+      var n = f.k === "all" ? tasks.length : tasks.filter(function(t){ return bucketOf(t) === f.k; }).length;
       return '<button data-f="'+f.k+'" aria-pressed="'+(S.status===f.k)+'">'+f.t+'<em class="num">'+n+'</em></button>';
     }).join("");
     $$("#filters button").forEach(function(b){
@@ -942,7 +950,7 @@ textarea:focus{outline:none;border-color:#B9C9BB;box-shadow:0 0 0 3px rgba(31,74
       var tasks = d.tasks || [];
       S.cache = tasks;
       renderFilters(tasks);
-      var arr = S.status === "all" ? tasks : tasks.filter(function(t){ return t.status === S.status; });
+      var arr = S.status === "all" ? tasks : tasks.filter(function(t){ return bucketOf(t) === S.status; });
       var box = $("#jobList");
       if(!arr.length){ box.innerHTML = '<div class="empty">该状态下没有工单</div>'; }
       else { box.innerHTML = arr.map(cardOf).join(""); }
@@ -1026,7 +1034,12 @@ textarea:focus{outline:none;border-color:#B9C9BB;box-shadow:0 0 0 3px rgba(31,74
       if(canEscalate(role)) html += '<button class="btn ghost" id="actEscalate">升级</button>';
       html += '<button class="btn primary" id="actHandle">处置回传</button>';
     } else if(c.status === "escalated"){
-      html += '<button class="btn primary" disabled>已升级，等待更高角色处置</button>';
+      /* 升级=扩面通知而非转移责任: 后端 role_chain[0] 恒为事件原角色, 工单仍归原角色处置.
+         ack_at 区分升级前是否已接单: 已接单继续处置, 未接单仍可接单 -- 否则工单死锁 */
+      if(canEscalate(role)) html += '<button class="btn ghost" id="actEscalate">升级</button>';
+      html += c.ack_at
+        ? '<button class="btn primary" id="actHandle">处置回传</button>'
+        : '<button class="btn primary" id="actAck">接单</button>';
     } else if(c.status === "verified"){
       html += '<button class="btn primary" disabled>已核销</button>';
     } else {
@@ -1051,7 +1064,7 @@ textarea:focus{outline:none;border-color:#B9C9BB;box-shadow:0 0 0 3px rgba(31,74
   $("#acConfirm").onclick = function(){
     var btn = this;
     btn.disabled = true;
-    call("POST", "/cases/" + S.cid + "/ack", { body:{ operator: (API.user && API.user.email) || "cleaner" } })
+    call("POST", "/cases/" + S.cid + "/ack", { body:{ operator: (API.user && (API.user.name || API.user.email)) || "cleaner" } })
       .then(function(){ toast("已接单"); back(); })
       .catch(function(e){ toast("接单失败：" + errText(e)); })
       .then(function(){ btn.disabled = false; });
@@ -1106,7 +1119,7 @@ textarea:focus{outline:none;border-color:#B9C9BB;box-shadow:0 0 0 3px rgba(31,74
       body:{
         photo_base64: S.photo,
         note: ($("#noteInput").value || "").slice(0, 200),
-        operator: (API.user && API.user.email) || "cleaner"
+        operator: (API.user && (API.user.name || API.user.email)) || "cleaner"
       }
     }).then(function(res){
       var passed = !!res.passed;
@@ -1158,6 +1171,21 @@ textarea:focus{outline:none;border-color:#B9C9BB;box-shadow:0 0 0 3px rgba(31,74
   };
 
   /* ============ 登录 / 环境 ============ */
+  /* 登录态持久化: mode/base/token 存 localStorage, 刷新免登;
+     换数据源或退出登录时按语义清除对应部分 */
+  function persistSave(){
+    try{
+      localStorage.setItem("huitong_mini", JSON.stringify({ mode:API.mode, base:API.base, token:API.token }));
+    }catch(e){ /* localStorage 不可用(隐私模式等)则免登功能静默退化 */ }
+  }
+  function persistClearToken(){
+    try{
+      var d = JSON.parse(localStorage.getItem("huitong_mini") || "null") || {};
+      d.token = null;
+      localStorage.setItem("huitong_mini", JSON.stringify(d));
+    }catch(e){}
+  }
+
   function login(){
     var u = ($("#loginUser").value || "").trim();
     var p = $("#loginPass").value || "";
@@ -1186,6 +1214,7 @@ textarea:focus{outline:none;border-color:#B9C9BB;box-shadow:0 0 0 3px rgba(31,74
           if(on) hitBtn = b;
         });
         S.logged = true;
+        persistSave();
         renderMe();
         show("list");
       })
@@ -1202,6 +1231,7 @@ textarea:focus{outline:none;border-color:#B9C9BB;box-shadow:0 0 0 3px rgba(31,74
 
   $("#signoutBtn").onclick = function(){
     S.logged = false; S.stack = []; API.token = null; API.user = null;
+    persistClearToken();
     renderMe(); show("me", { replace:true });
     toast("已退出");
   };
@@ -1231,6 +1261,7 @@ textarea:focus{outline:none;border-color:#B9C9BB;box-shadow:0 0 0 3px rgba(31,74
     S.logged = false; S.stack = []; API.token = null; API.user = null;
     if(mode === "live"){ probeBase(); }
     else { $("#envDot").className = "dot"; $("#envText").textContent = "本地演示，不发出请求"; }
+    persistSave();
     renderMe(); show("me", { replace:true });
     toast(mode === "live" ? "已切到联调接口" : "已切回演示数据");
   }
@@ -1311,6 +1342,31 @@ textarea:focus{outline:none;border-color:#B9C9BB;box-shadow:0 0 0 3px rgba(31,74
     $("#baseInput").value = location.origin + "/api/v1";
   }
   API.base = ($("#baseInput").value || $("#baseInput").placeholder || "").replace(/\/+$/, "");
+  /* 恢复上次的数据源/地址/令牌; token 先验后用, 失效即清 */
+  try{
+    var savedEnv = JSON.parse(localStorage.getItem("huitong_mini") || "null");
+    if(savedEnv){
+      if(savedEnv.base){ API.base = savedEnv.base; $("#baseInput").value = savedEnv.base; }
+      if(savedEnv.mode === "live" || savedEnv.mode === "demo"){
+        API.mode = savedEnv.mode;
+        $$("#envSeg button").forEach(function(b){ b.setAttribute("aria-pressed", b.dataset.env === API.mode ? "true" : "false"); });
+      }
+      if(savedEnv.token && API.mode === "live"){
+        API.token = savedEnv.token;
+        call("GET", "/auth/me").then(function(me){
+          API.user = me || {};
+          if(API.user.community == null && API.user.community_id != null){ API.user.community = API.user.community_id; }
+          if(!API.user.stations && API.user.station_ids){ API.user.stations = API.user.station_ids; }
+          if(!API.user.role){ API.user.role = "cleaner"; }
+          S.logged = true;
+          renderMe();
+        }).catch(function(){
+          API.token = null;
+          persistClearToken();
+        });
+      }
+    }
+  }catch(e){ /* 损坏的存档不阻断启动 */ }
   renderMe();
   show("me", { replace:true });
 })();
