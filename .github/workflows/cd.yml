@@ -10,7 +10,7 @@ on:
     inputs:
       ref:
         description: "部署的 git 引用(分支/tag/commit)"
-        default: release
+        default: main
         required: true
 
 jobs:
