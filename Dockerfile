@@ -34,10 +34,14 @@ ARG TORCH_INDEX=https://download.pytorch.org/whl/cpu
 # PYTHONDONTWRITEBYTECODE: 镜像内不写 __pycache__
 # UV_LINK_MODE=copy: 跨文件系统层拷贝 (uv 在 scratch/overlayfs 上的推荐做法)
 # UV_COMPILE_BYTECODE=1: 安装时预编译, 启动稍快
+# UV_NO_CACHE=1: 不把下载的 wheel 缓存进镜像层 -- 缓存与安装同层时缓存本身
+# 会永久留在镜像里 (torch/onnxruntime/opencv 等大 wheel 合计白白胖 300~400MB),
+# 容器运行时不会再用到它; 本地构建提速应改用 BuildKit cache mount.
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     UV_LINK_MODE=copy \
     UV_COMPILE_BYTECODE=1 \
+    UV_NO_CACHE=1 \
     TZ=Asia/Shanghai
 
 WORKDIR /app
@@ -53,14 +57,18 @@ RUN apt-get update \
 # 先只拷依赖清单, 最大化利用 Docker 层缓存: 改业务代码不会重装依赖.
 COPY requirements.txt ./
 
-# 1) INSTALL_TORCH=1 时先从 PyTorch CPU 源装 torch/torchvision,
+# 1) grpcio-tools 无条件剔除: 它只供本地 `python tools/gen_proto.py` 重新生成
+# stub 用, requirements.txt 里也注明"部署时不需要"; stub 已提交进仓库
+# (app/rpc/generated), 运行时 grpcio/protobuf 本体保留, RPC 拆进程部署不受影响.
+# 2) INSTALL_TORCH=1 时先从 PyTorch CPU 源装 torch/torchvision,
 # 之后装 requirements 时 torch 已满足版本约束会自动跳过;
-# 2) INSTALL_TORCH=0 时用与 CI 相同的方式剔除 torch 行再装其余依赖.
-RUN if [ "${INSTALL_TORCH}" = "1" ]; then \
+# 3) INSTALL_TORCH=0 时用与 CI 相同的方式剔除 torch 行再装其余依赖.
+RUN grep -vE '^grpcio-tools([<>!=]|$)' requirements.txt > /tmp/requirements-runtime.txt \
+    && if [ "${INSTALL_TORCH}" = "1" ]; then \
         uv pip install --system --index-url "${TORCH_INDEX}" torch torchvision \
-        && uv pip install --system -r requirements.txt; \
+        && uv pip install --system -r /tmp/requirements-runtime.txt; \
     else \
-        grep -vE '^(torch|torchvision)([<>!=]|$)' requirements.txt > /tmp/requirements-slim.txt \
+        grep -vE '^(torch|torchvision)([<>!=]|$)' /tmp/requirements-runtime.txt > /tmp/requirements-slim.txt \
         && uv pip install --system -r /tmp/requirements-slim.txt; \
     fi
 
@@ -86,6 +94,10 @@ ENV HUITONG_DB=/data/huitong.db \
     AUTH_DB=/data/auth.db \
     UPLOAD_DIR=/data/uploads
 
+# 8020: 控制台 + REST API (一体化单进程, 也是默认形态).
+# 若拆 RPC 多进程部署 (python -m app.rpc.servers [judgment|edge|planner|all]),
+# 各服务默认监听 50201/50202/50203 (RPC_*_PORT 可调), 按需 -p 发布;
+# 单体形态下这些端口不监听, 无需发布.
 EXPOSE 8020
 VOLUME ["/data"]
 
