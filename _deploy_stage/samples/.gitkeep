@@ -1,3 +1,0 @@
-# 示例画面目录：放 jpg / jpeg / png 文件，GET /api/v1/samples 会列出，
-# POST /api/v1/stations/{id}/samples/{name} 用它们跑一次真实 ONNX 推理。
-# Docker 构建时本目录随镜像打包；也可运行时 -v ./samples:/app/samples:ro 挂载替换。
