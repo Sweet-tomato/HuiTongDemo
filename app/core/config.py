@@ -179,6 +179,11 @@ class Settings:
     # 避免每个 session 都开满线程导致端侧严重超卖
     ort_intra_op_threads: int = _env_int_range("ORT_INTRA_OP_THREADS", 0, 0, 64)
     ort_inter_op_threads: int = _env_int_range("ORT_INTER_OP_THREADS", 1, 0, 16)
+    # ORT 线程自旋: 1=低延迟(默认), 0=空闲时让出 CPU, 与解码进程共存时更省电
+    ort_allow_spinning: int = _env_int_range("ORT_ALLOW_SPINNING", 1, 0, 1)
+    # OpenCV 线程数: 端侧与 ONNX 共享 CPU, 默认 1 避免 cv2 内部再开满核导致超订;
+    # 0=不干预, 沿用 OpenCV 默认(等于核数)
+    opencv_num_threads: int = _env_int_range("OPENCV_NUM_THREADS", 1, 0, 64)
     # 上传/安卓相机帧的最长边上限: 0=不缩放; 4K 手机图先缩到 1280 再做推理/颜色分类
     ingest_max_dim: int = _env_int_range("INGEST_MAX_DIM", 1280, 0, 8192)
     samples_dir: Path = field(default_factory=lambda: BASE_DIR / "samples")
@@ -192,6 +197,9 @@ class Settings:
     frame_source: str = os.environ.get("FRAME_SOURCE", "sim").lower()
     rtsp_target_fps: float = _env_float("RTSP_TARGET_FPS", 2.0)
     rtsp_reconnect_seconds: float = _env_float("RTSP_RECONNECT_SECONDS", 3.0)
+    # 重连抖动比例: 0=确定性退避(仅测试用), 0.25 表示实际等待落在基准值的 75%~125%
+    # 多路同时断网时若不加抖动, 所有 worker 会同步重连, 形成连接风暴
+    rtsp_reconnect_jitter: float = min(max(_env_float("RTSP_RECONNECT_JITTER", 0.25), 0.0), 1.0)
     # cv2.VideoCapture 打开超时 (FFmpeg 后端): 死地址不设超时会让拉流线程长时间阻塞
     rtsp_open_timeout_ms: int = _env_int("RTSP_OPEN_TIMEOUT_MS", 5000)
     # 时序表保留窗口 (edge_frames / fill_samples / audit_logs): 0 = 不清理
@@ -220,11 +228,15 @@ class Settings:
     rtsp_io_timeout_ms: int = _env_int_range("RTSP_IO_TIMEOUT_MS", 5000, 0, 60_000)
     # 尺寸探测缓存 / 硬解失败记忆, 避免每次重连多占一路摄像头或重复踩硬解
     rtsp_probe_cache_seconds: float = max(0.0, _env_float("RTSP_PROBE_CACHE_SECONDS", 600.0))
+    # ffprobe 探测超时: 0=禁用 ffprobe, 直接用 OpenCV 探测 (OpenCV 会多占一路 RTSP 会话)
+    rtsp_probe_timeout_ms: int = _env_int_range("RTSP_PROBE_TIMEOUT_MS", 3000, 0, 60_000)
     rtsp_hwaccel_retry_seconds: float = max(0.0, _env_float("RTSP_HWACCEL_RETRY_SECONDS", 600.0))
     # 卡流判定: 必须大于读超时, 实际阈值取 max(本值, 读超时+1s)
     rtsp_stall_seconds: float = max(0.0, _env_float("RTSP_STALL_SECONDS", 10.0))
     # 并发拉流上限: 0=不限制; 1080p 软解约 0.5~1.5 核/路, 按机器 CPU 留 20~30% 余量
     rtsp_max_streams: int = _env_int_range("RTSP_MAX_STREAMS", 8, 0, 128)
+    # 解码线程: 0=按源分辨率自动(<=1080p 用 1, 更大用 2); 4K 软解单线程会读不动管道
+    rtsp_decode_threads: int = _env_int_range("RTSP_DECODE_THREADS", 0, 0, 16)
     # 已知分辨率时直接写死, 可完全省掉额外一路 RTSP 探测会话 (0=自动探测)
     rtsp_width: int = _env_int_range("RTSP_WIDTH", 0, 0, 7680)
     rtsp_height: int = _env_int_range("RTSP_HEIGHT", 0, 0, 4320)
@@ -238,6 +250,18 @@ class Settings:
     auth_db_path: Path = field(
         default_factory=lambda: Path(os.environ.get("AUTH_DB") or BASE_DIR / "data" / "auth.db")
     )
+
+    # gRPC 可选层（狭义 RPC）：三个服务地址为空 → 用进程内实现；配了地址但不可用 → 自动降级
+    # 服务进程用 `python -m app.rpc.servers [judgment|edge|planner|all]` 启动
+    rpc_judgment_url: str = os.environ.get("RPC_JUDGMENT_URL", "")   # 例 127.0.0.1:50201
+    rpc_edge_url: str = os.environ.get("RPC_EDGE_URL", "")           # 例 127.0.0.1:50202
+    rpc_planner_url: str = os.environ.get("RPC_PLANNER_URL", "")     # 例 127.0.0.1:50203
+    rpc_timeout: float = _env_float("RPC_TIMEOUT", 3.0)
+    # 单条 RPC 消息上限（MB）：处置照片 base64 可达 8MB，gRPC 默认 4MB 会直接拒收
+    rpc_max_message_mb: int = _env_int("RPC_MAX_MESSAGE_MB", 32)
+    rpc_judgment_port: int = _env_int("RPC_JUDGMENT_PORT", 50201)
+    rpc_edge_port: int = _env_int("RPC_EDGE_PORT", 50202)
+    rpc_planner_port: int = _env_int("RPC_PLANNER_PORT", 50203)
 
     # VLM(可选真实大模型; 未配置时走规则化 Mock 研判)
     llm_base_url: str = os.environ.get("LLM_BASE_URL", "")

@@ -189,6 +189,10 @@ class OnnxDetector:
                 else:
                     found.append(detection)
 
+        # 先按置信度截断再分类: 与 _merge 的"桶体最多留 6 个"保持一致,
+        # 避免给注定被丢弃的桶再做一次前向 (多桶画面下省 20~40% 分类耗时)
+        bins.sort(key=lambda d: d.confidence, reverse=True)
+        bins = bins[:6]
         # 桶体颜色分类: 蓝色可回收 / 绿色厨余 / 红色有害 / 灰色其他.
         # 全部裁剪一次前向, 比每桶单独 forward 快 ~5-6 倍
         infos = (

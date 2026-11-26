@@ -16,7 +16,12 @@ import httpx
 
 DOC = Path(__file__).resolve().parent.parent / "docs" / "接口说明-正式版.md"
 SPEC = Path(__file__).resolve().parent.parent / "docs" / "openapi.business.json"
+README = Path(__file__).resolve().parent.parent / "README.md"
+TESTS = Path(__file__).resolve().parent.parent / "tests"
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8020"
+
+# README 两处声明用例总数: 概览表"收集 **N** 个用例" 与运行命令注释"全量收集 N 个用例"
+TEST_COUNT_PATTERN = re.compile(r"收集 \*\*(\d+)\*\* 个用例|全量收集 (\d+) 个用例")
 
 DEMO_PATHS = {
     "/api/v1/demo/reset",
@@ -44,6 +49,26 @@ def load_live_spec() -> dict:
         from app.main import app
 
         return app.openapi()
+
+
+def count_tests() -> int:
+    """按 `def test_` 计数: 当前用例全部是普通函数, 无 parametrize 展开, 与 collect 数一致."""
+    return sum(
+        1
+        for path in sorted(TESTS.glob("test_*.py"))
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.startswith("def test_")
+    )
+
+
+def check_readme_test_count() -> tuple[int, int]:
+    """README 声明的用例数必须等于 tests/ 下实际用例数, 防止新增测试后文档腐烂."""
+    matches = TEST_COUNT_PATTERN.findall(README.read_text(encoding="utf-8"))
+    declared = {int(first or second) for first, second in matches}
+    actual = count_tests()
+    assert declared, "README 里没有找到用例数声明（形如「收集 **N** 个用例」）"
+    assert declared == {actual}, f"README 用例数 {sorted(declared)} 与实际 {actual} 不一致，请同步更新"
+    return actual, len(matches)
 
 
 def main() -> None:
@@ -95,6 +120,10 @@ def main() -> None:
 
     print(f"PASS：文档 {len(documented)} 个操作 / {len(spec['paths'])} 个路径，与服务完全一致")
     print(f"     已剔除 {removed} 个演示路径、{len(DEMO_FIELDS)} 个演示字段；无残留")
+
+    # 4) README 用例数与 tests/ 实际数量一致
+    actual, places = check_readme_test_count()
+    print(f"PASS：README 声明的用例数 {actual} 与实际一致（{places} 处声明）")
 
 
 if __name__ == "__main__":

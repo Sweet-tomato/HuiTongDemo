@@ -184,7 +184,7 @@ def test_capture_cmd_live_flags():
     )
     joined = " ".join(cmd)
     assert "-rtsp_transport" in cmd
-    assert "-fflags" in cmd and "nobuffer" in cmd
+    assert "-fflags" in cmd and "nobuffer" in cmd[cmd.index("-fflags") + 1]
     assert "fps=8.000000" in joined
     # 强制输出尺寸，避免分辨率变化时 rawvideo 帧错位
     assert "scale=1280:720" in joined
@@ -629,3 +629,205 @@ def test_capture_caps_oversized_source(monkeypatch):
         assert (cap.width, cap.height) == (1280, 720)
     finally:
         cap.release()
+
+
+# --------------------------------------------------------------------------- #
+# 重连退避抖动: 多路流不能在同一时刻集体重连
+# --------------------------------------------------------------------------- #
+def test_next_backoff_without_jitter_is_deterministic():
+    import random
+
+    from app.perception.rtsp import next_backoff
+
+    assert next_backoff(1.0, base=1.0, jitter=0.0) == 2.0
+    assert next_backoff(20.0, base=1.0, jitter=0.0) == 30.0  # 上限封顶
+    assert next_backoff(1.0, base=1.0, jitter=0.0, rng=random.Random(1)) == 2.0
+
+
+def test_next_backoff_with_jitter_stays_in_band_and_spreads():
+    import random
+
+    from app.perception.rtsp import next_backoff
+
+    rng = random.Random(20261126)
+    values = [next_backoff(2.0, base=1.0, jitter=0.25, rng=rng) for _ in range(200)]
+    assert all(3.0 <= value <= 5.0 for value in values)  # 2.0*2=4.0, ±25%
+    assert len(set(values)) > 50, "抖动应产生足够分散的等待时间"
+    assert next_backoff(0.0, base=0.05, jitter=1.0) >= 0.05
+
+
+def test_worker_backoff_reads_jitter_setting(monkeypatch):
+    worker = StreamWorker(
+        StreamConfig(station_id="ST-A", url="rtsp://demo/live"),
+        on_sample=lambda sample: None,
+    )
+    try:
+        monkeypatch.setattr(settings, "rtsp_reconnect_seconds", 1.0)
+        monkeypatch.setattr(settings, "rtsp_reconnect_jitter", 0.0)
+        assert worker._next_backoff(1.0) == 2.0
+        monkeypatch.setattr(settings, "rtsp_reconnect_jitter", 0.5)
+        samples = {worker._next_backoff(1.0) for _ in range(50)}
+        assert all(1.0 <= value <= 3.0 for value in samples)
+        assert len(samples) > 10
+    finally:
+        worker.stop()
+
+
+# --------------------------------------------------------------------------- #
+# 停流后保留最后一次统计, 且不残留 worker
+# --------------------------------------------------------------------------- #
+def test_stop_retires_worker_but_keeps_last_stats(api, video):
+    ctx = api.app.state.ctx
+    ctx.streams.start("ST-A", url=video)
+    try:
+        assert wait_until(lambda: ctx.streams.workers["ST-A"].stats.frames >= 1)
+    finally:
+        stats = ctx.streams.stop("ST-A")
+
+    assert "ST-A" not in ctx.streams.workers, "停流后应移出 worker 字典"
+    assert stats["state"] == "stopped"
+    rows = {row["station_id"]: row for row in ctx.streams.status()["stations"]}
+    assert rows["ST-A"]["frames"] >= 1, "停流后仍应能看到最后一段运行数据"
+    again = ctx.streams.stop("ST-A")
+    assert again["state"] == "stopped" and again["frames"] == rows["ST-A"]["frames"]
+
+
+# --------------------------------------------------------------------------- #
+# ffprobe 尺寸探测: 可用则省掉一路 OpenCV 会话, 不可用则静默降级
+# --------------------------------------------------------------------------- #
+def test_parse_size_output_accepts_common_formats():
+    from app.media.ffmpeg import _parse_size_output
+
+    assert _parse_size_output("1280x720\n") == (1280, 720)
+    assert _parse_size_output("1920,1080\n") == (1920, 1080)
+    assert _parse_size_output("\n 640x480 \n") == (640, 480)
+    assert _parse_size_output("") is None
+    assert _parse_size_output("N/A\n") is None
+
+
+def test_probe_size_ffprobe_parses_success(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.media import ffmpeg as media
+
+    monkeypatch.setattr(media, "find_ffprobe", lambda *args, **kwargs: "/fake/ffprobe")
+    captured = {}
+
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        captured["timeout"] = kwargs.get("timeout")
+        return SimpleNamespace(returncode=0, stdout=b"1920x1080\n", stderr=b"")
+
+    monkeypatch.setattr(media.subprocess, "run", fake_run)
+    assert media.probe_size_ffprobe("rtsp://demo/live", timeout_ms=1500) == (1920, 1080)
+    assert "-rtsp_transport" in captured["cmd"]
+    assert "-rw_timeout" in captured["cmd"]
+    assert captured["timeout"] == 1.5
+
+
+def test_probe_size_ffprobe_degrades_without_binary(monkeypatch):
+    from app.media import ffmpeg as media
+
+    monkeypatch.setattr(media, "find_ffprobe", lambda *args, **kwargs: None)
+
+    def boom(*args, **kwargs):
+        raise AssertionError("没有 ffprobe 时不应启动子进程")
+
+    monkeypatch.setattr(media.subprocess, "run", boom)
+    assert media.probe_size_ffprobe("rtsp://demo/live") is None
+
+
+def test_probe_size_ffprobe_swallows_failures(monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+
+    from app.media import ffmpeg as media
+
+    monkeypatch.setattr(media, "find_ffprobe", lambda *args, **kwargs: "/fake/ffprobe")
+    monkeypatch.setattr(
+        media.subprocess,
+        "run",
+        lambda *a, **k: SimpleNamespace(returncode=1, stdout=b"", stderr=b"timeout"),
+    )
+    assert media.probe_size_ffprobe("rtsp://demo/live") is None
+
+    def timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired(cmd="ffprobe", timeout=1)
+
+    monkeypatch.setattr(media.subprocess, "run", timeout)
+    assert media.probe_size_ffprobe("rtsp://demo/live") is None
+
+
+def test_probe_capture_size_falls_back_to_opencv(monkeypatch, video):
+    from app.media import ffmpeg as media
+
+    monkeypatch.setattr(media, "probe_size_ffprobe", lambda *args, **kwargs: None)
+    media.clear_caches()
+    assert media.probe_capture_size(video, ttl=0) == (160, 120)
+
+
+def test_probe_capture_size_uses_ffprobe_and_caches(monkeypatch, video):
+    from app.media import ffmpeg as media
+
+    monkeypatch.setattr(media, "probe_size_ffprobe", lambda *args, **kwargs: (1024, 576))
+    media.clear_caches()
+    assert media.probe_capture_size(video, ttl=60) == (1024, 576)
+
+    def boom(*args, **kwargs):
+        raise AssertionError("命中缓存时不应再探测")
+
+    monkeypatch.setattr(media, "probe_size_ffprobe", boom)
+    assert media.probe_capture_size(video, ttl=60) == (1024, 576)
+
+
+# --------------------------------------------------------------------------- #
+# 解码线程: 源越大越需要并行, 且多线程必须用 slice 避免帧延迟
+# --------------------------------------------------------------------------- #
+def test_capture_cmd_uses_single_slice_thread_for_1080p():
+    from app.media.ffmpeg import CaptureSpec, build_capture_cmd
+
+    cmd = build_capture_cmd(
+        CaptureSpec(
+            url="rtsp://demo/live",
+            width=1920,
+            height=1080,
+            source_max_dim=1920,
+            hwaccel="none",
+        )
+    )
+    assert cmd[cmd.index("-threads") + 1] == "1"
+    assert "-thread_type" not in cmd
+
+
+def test_capture_cmd_scales_decode_threads_for_4k_source():
+    from app.media.ffmpeg import CaptureSpec, build_capture_cmd
+
+    cmd = build_capture_cmd(
+        CaptureSpec(
+            url="rtsp://demo/live",
+            width=1280,
+            height=720,          # 输出被压到 720p
+            source_max_dim=3840,  # 但源是 4K, 解码压力按源算
+            hwaccel="none",
+        )
+    )
+    assert cmd[cmd.index("-threads") + 1] == "2"
+    assert cmd[cmd.index("-thread_type") + 1] == "slice"
+
+
+def test_capture_cmd_decode_threads_override_wins():
+    from app.media.ffmpeg import CaptureSpec, build_capture_cmd
+
+    cmd = build_capture_cmd(
+        CaptureSpec(url="rtsp://demo/live", width=1280, height=720, source_max_dim=3840,
+                    decode_threads=4, hwaccel="none")
+    )
+    assert cmd[cmd.index("-threads") + 1] == "4"
+
+
+def test_capture_cmd_discards_corrupt_packets():
+    from app.media.ffmpeg import CaptureSpec, build_capture_cmd
+
+    cmd = build_capture_cmd(CaptureSpec(url="rtsp://demo/live", width=640, height=360))
+    flags = cmd[cmd.index("-fflags") + 1]
+    assert "discardcorrupt" in flags and "nobuffer" in flags

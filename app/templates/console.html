@@ -896,6 +896,7 @@ async function refreshMetrics(){
     {v:(m.edge.avg_fps||0)+" FPS",k:"边缘平均帧率"},
     {v:(m.edge.avg_infer_ms||0)+" ms",k:"平均推理时延"},
     {v:(m.ops.push_avg_ms||0)+" ms",k:"告警推送时延"},
+    {v:((m.latency||{}).frame_to_case_p95_ms||0)+" ms",k:"端到端开单时延 P95"},
     {v:m.ops.verify_rate===null?"—":pct(m.ops.verify_rate),k:"核销通过率"},
     {v:pct(m.intel.suppression_rate||0),k:"误报抑制率"},
     {v:m.edge.frames_today,k:"今日处理帧"},
