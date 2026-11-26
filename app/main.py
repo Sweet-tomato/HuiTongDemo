@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -53,6 +54,9 @@ def create_app() -> FastAPI:
         ),
         lifespan=lifespan,
     )
+    # 控制台 2.5s 轮询的 overview/metrics JSON 动辄几十 KB, gzip 后约剩 1/5~1/10;
+    # 公网中转部署下流量就是成本. 1KB 以下小响应不值得压缩
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
     settings.upload_dir.mkdir(parents=True, exist_ok=True)
     static_dir = BASE_DIR / "static"
     static_dir.mkdir(parents=True, exist_ok=True)
