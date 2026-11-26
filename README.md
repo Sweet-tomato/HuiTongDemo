@@ -232,6 +232,7 @@ docker run --rm -p 127.0.0.1:8020:8020 -v huitong-data:/data huitong-demo
 | 控制台图表库缺失 | 图表区留白，主流程不受影响（`refreshTrend` 内 try/catch） | `app/templates/console.html` |
 | 未装 torch / 缺颜色权重 | `BinColorService.loaded=False`，桶体仍输出检测框但没有 `bin_type`；`/detector.bin_color.errors` 说明原因 | `app/perception/bin_color.py` |
 | HTTP 模式下 Ecoscout 未启动/超时 | 该帧 `engine=twin(http-degraded)`，`/detector.http` 里累计 `errors` 与 `last_error`；主链路继续 | `app/perception/edge_http.py`、`app/perception/edge_onnx.py: HybridDetector.detect` |
+| gRPC 服务未启动/拒连/超时（配了 `RPC_*_URL`） | 三个 client 自动回退到对应进程内实现（研判/核销/边缘推理/路线规划），`describe()` 里记 `failures` 与 `last_error`；主链路继续 | `app/rpc/clients.py`、`/reviewer`、`/overview.solver` |
 
 ### 3.2 与 Ecoscout 的两种检测模式
 
@@ -259,7 +260,37 @@ $env:ECOSCOUT_API_TIMEOUT="2.5"
 两种模式都可提供桶体颜色（`local` 需要本机 ResNet18 权重，`http` 取决于 Ecoscout 返回的 `bin_color/bin_type_name`），供研判与工单引用。
 
 
-### 3.3 智能层实现（全部自包含）
+### 3.3 狭义 RPC（gRPC，可选）
+
+智能层研判、边缘节点、调度规划三处实现了 **gRPC 服务 + 客户端**，调用方以本地函数调用的方式完成跨进程调用（有 IDL、生成 Stub、强类型服务方法），不是普通 HTTP REST：
+
+| 服务 | RPC 方法（proto 契约 `app/rpc/proto/huitong.proto`） | 替代的本地调用 | 默认端口 |
+| --- | --- | --- | --- |
+| `JudgmentService` | `Review` / `VerifyDisposal` / `Health` | `AgentReviewer.review()` / `AgentVlmVerifier.verify()` | 50201 |
+| `EdgeNodeService` | `Infer` / `Flush` / `SetOnline` / `Status` / `Reset` / `Health` | `EdgeNode.infer()` 等五个方法 | 50202 |
+| `PlannerService` | `Plan` / `Health` | `OrtoolsRoutePlanner.plan()` | 50203 |
+
+**运行方式**（三个服务可在不同机器；`all` 为共用一进程一端口）：
+
+```powershell
+# 终端 1：起服务（默认 :50200，同时注册三个 service）
+python -m app.rpc.servers all
+# 或拆分部署：python -m app.rpc.servers judgment / edge / planner
+
+# 终端 2：把主 demo 指向服务
+$env:RPC_JUDGMENT_URL="127.0.0.1:50200"
+$env:RPC_EDGE_URL="127.0.0.1:50200"
+$env:RPC_PLANNER_URL="127.0.0.1:50200"
+python -m uvicorn app.main:app --port 8020
+```
+
+**双模式与降级**：地址为空 → 客户端直接透传原有进程内实现（零开销，默认答辩路径）；地址已配但服务拒连/超时 → 客户端记 `failures`/`last_error` 并自动用本地实现完成本次调用，主链路不中断。控制台 `/overview` 的 `reviewer` / `solver` 与 `/reviewer` 自述会显示 `rpc-*` 前缀，可据此确认当前走的是远程服务还是本地。
+
+**DT0 传递**：各层 DTO 仍是 `app/core/contracts.py` 的 dataclass，`app/rpc/codec.py` 用 `asdict()` + 类型注解复原，在 JSON 信封里保住 `datetime`、`tuple` 与嵌套 dataclass；Proto 侧统一用 `JsonRequest/JsonResponse` 信封，加字段时无需改 proto。Stub 由 `python tools/gen_proto.py` 生成（已提交到 `app/rpc/generated/`）。
+
+**验收**：`python tools/verify_rpc_e2e.py`（需先起服务）会验证三处均通过 gRPC 往返成功；`python -m pytest tests -q` 中的 `tests/test_rpc.py` 覆盖序列化往返、真实 RPC 与降级。
+
+### 3.4 智能层实现（全部自包含）
 
 早期版本按文件路径动态导入 Ecoscout 源码，现已全部收编为本仓库实现，不再要求 Ecoscout 目录：
 
