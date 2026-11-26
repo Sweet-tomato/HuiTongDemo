@@ -1,0 +1,26 @@
+# Casbin 策略：sub(角色) × dom(社区) × obj(资源) × act(动作)
+# 资源按"接口族"声明，数据行级范围由 user_stations 表配合 SQL 过滤实现
+p, admin, C-001, *, *
+p, property, C-001, /cases, read
+p, property, C-001, /cases, write
+p, property, C-001, /stations, read
+p, property, C-001, /stations, write
+p, property, C-001, /dashboard, read
+p, property, C-001, /dispatch, read
+p, property, C-001, /dispatch, write
+p, property, C-001, /detect, write
+p, property, C-001, /audit, read
+p, cleaner, C-001, /cases, read
+p, cleaner, C-001, /cases, write
+p, cleaner, C-001, /stations, read
+p, cleaner, C-001, /detect, write
+p, grid, C-001, /cases, read
+p, grid, C-001, /cases, write
+p, grid, C-001, /stations, read
+
+# 另一个社区（用于验证跨租户隔离）
+p, admin, C-002, *, *
+p, property, C-002, /cases, read
+p, property, C-002, /stations, read
+p, property, C-002, /dashboard, read
+p, property, C-002, /audit, read

@@ -1,0 +1,980 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230f8a6a'/%3E%3Ctext x='16' y='22' font-size='18' text-anchor='middle' fill='white'%3E慧%3C/text%3E%3C/svg%3E" />
+<title>慧瞳净界 · 社区垃圾站点智能识别与预警系统</title>
+<style>
+  :root{
+    --bg:#f5f7f6; --panel:#ffffff; --ink:#14201c; --muted:#6b7a74; --line:#e3e9e6;
+    --brand:#0f8a6a; --brand-2:#0b6a52; --accent:#3e63dd;
+    --p0:#e5484d; --p1:#f76b15; --p2:#f5a524; --ok:#12a594; --warn:#f5a524;
+    --shadow:0 1px 2px rgba(20,32,28,.06), 0 8px 24px rgba(20,32,28,.06);
+    --radius:14px;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:14px/1.55 "PingFang SC","Microsoft YaHei",system-ui,-apple-system,"Segoe UI",sans-serif;}
+  a{color:var(--brand-2)}
+  button{font:inherit;cursor:pointer;border:1px solid var(--line);background:#fff;color:var(--ink);
+    padding:6px 12px;border-radius:9px;transition:.15s}
+  button:hover{border-color:#c8d5cf;background:#fbfdfc}
+  button.primary{background:var(--brand);border-color:var(--brand);color:#fff}
+  button.primary:hover{background:var(--brand-2)}
+  button.ghost{background:transparent}
+  button.danger{border-color:#f3c0c1;color:#b3282d;background:#fff6f6}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  .wrap{max-width:1500px;margin:0 auto;padding:0 22px 60px}
+  header.top{position:sticky;top:0;z-index:30;background:rgba(245,247,246,.92);
+    backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+  .top-in{max-width:1500px;margin:0 auto;padding:14px 22px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+  .logo{width:38px;height:38px;border-radius:11px;background:linear-gradient(140deg,var(--brand),#37b58c);
+    display:grid;place-items:center;color:#fff;font-weight:700;font-size:17px;letter-spacing:-.5px}
+  .brand h1{font-size:17px;margin:0;letter-spacing:.2px}
+  .brand p{margin:1px 0 0;font-size:12px;color:var(--muted)}
+  .top-spacer{flex:1}
+  .pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);
+    background:#fff;border:1px solid var(--line);padding:4px 10px;border-radius:999px}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--ok)}
+  .dot.off{background:#b0b8b4}
+  nav.tabs{display:flex;gap:4px;overflow:auto;max-width:1500px;margin:0 auto;padding:0 22px 12px}
+  nav.tabs button{border:none;background:transparent;padding:8px 13px;border-radius:9px;color:var(--muted);white-space:nowrap}
+  nav.tabs button:hover{background:#eaefec}
+  nav.tabs button.active{background:#e5f3ef;color:var(--brand-2);font-weight:600}
+  section.view{display:none;padding-top:22px}
+  section.view.active{display:block}
+  .grid{display:grid;gap:16px}
+  .cards-8{grid-template-columns:repeat(auto-fill,minmax(310px,1fr))}
+  .cards-4{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+  .cards-kpi{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+  .card .hd{display:flex;align-items:center;gap:8px;padding:13px 16px;border-bottom:1px solid var(--line);font-weight:600;font-size:13px;flex-wrap:wrap;row-gap:4px}
+  .card .hd .sub{font-weight:400;color:var(--muted);font-size:12px}
+  .card .bd{padding:14px 16px}
+  .layer-strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+  .layer{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 14px;position:relative;overflow:hidden}
+  .layer:before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--brand)}
+  .layer h4{margin:0 0 2px;font-size:13px;display:flex;justify-content:space-between;align-items:center}
+  .layer .lnum{font-size:20px;font-weight:700;letter-spacing:-.4px}
+  .layer .lnote{font-size:11.5px;color:var(--muted)}
+  .layer .tag{font-size:10px;color:var(--brand-2);background:#e5f3ef;border-radius:6px;padding:1px 6px}
+  .kpi{display:flex;flex-direction:column;gap:2px}
+  .kpi .v{font-size:26px;font-weight:700;letter-spacing:-.6px}
+  .kpi .k{font-size:12px;color:var(--muted)}
+  .row{display:flex;align-items:center;gap:10px}
+  .between{justify-content:space-between}
+  .muted{color:var(--muted)}
+  .small{font-size:12px}
+  .mono{font-family:var(--mono);font-size:12px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th{text-align:left;font-weight:600;color:var(--muted);font-size:12px;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+  td{padding:9px 10px;border-bottom:1px solid #f0f4f2;vertical-align:middle}
+  tr.clickable:hover{background:#f8fbfa;cursor:pointer}
+  .badge{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;padding:2px 8px;border-radius:999px;
+    background:#eef2f0;color:#43524c;white-space:nowrap}
+  .badge.p0{background:#fdecec;color:#b3282d}
+  .badge.p1{background:#fff1e6;color:#a9480f}
+  .badge.p2{background:#fef6e3;color:#8a6410}
+  .badge.ok{background:#e4f6f1;color:#0b6a52}
+  .badge.blue{background:#ecf1fe;color:#2c4bbd}
+  .badge.gray{background:#f0f2f1;color:#6b7a74}
+  .badge.purple{background:#f4ecfd;color:#6b34a8}
+  .fill{height:6px;border-radius:4px;background:#edf2ef;overflow:hidden}
+  .fill>i{display:block;height:100%;background:linear-gradient(90deg,#35b98f,#0f8a6a);border-radius:4px;transition:width .4s}
+  .fill.hot>i{background:linear-gradient(90deg,#f5a524,#e5484d)}
+  .station{padding:14px 16px}
+  .station h4{margin:0;font-size:14.5px}
+  .station .meta{font-size:11.5px;color:var(--muted)}
+  .station .top{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+  .station .ok-row{display:flex;justify-content:space-between;margin-top:10px;font-size:12px;color:var(--muted)}
+  .station.warn{border-color:#f6d3ac}
+  .station.hot{border-color:#f3c0c1;background:#fffdfd}
+  .stream{max-height:330px;overflow:auto}
+  .ev{display:flex;gap:10px;padding:8px 0;border-bottom:1px dashed #eef2f0;font-size:12.5px;align-items:flex-start}
+  .ev:last-child{border-bottom:none}
+  .ev .t{font-family:var(--mono);color:var(--muted);font-size:11.5px;min-width:58px}
+  .drawer-mask{position:fixed;inset:0;background:rgba(14,25,21,.35);display:none;z-index:60}
+  .drawer-mask.on{display:block}
+  .drawer{position:fixed;top:0;right:0;bottom:0;width:min(720px,94vw);background:#fff;z-index:61;
+    box-shadow:-16px 0 40px rgba(14,25,21,.16);display:none;flex-direction:column}
+  .drawer.on{display:flex}
+  .drawer .dh{padding:16px 20px;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:flex-start}
+  .drawer .db{overflow:auto;padding:18px 20px;flex:1}
+  .drawer .df{padding:14px 20px;border-top:1px solid var(--line);display:flex;gap:10px;flex-wrap:wrap;background:#fbfdfc}
+  .timeline{list-style:none;margin:0;padding:0}
+  .timeline li{position:relative;padding:0 0 14px 20px;border-left:2px solid #e8efeb;margin-left:5px}
+  .timeline li:last-child{border-left-color:transparent;padding-bottom:0}
+  .timeline li:before{content:"";position:absolute;left:-5px;top:3px;width:8px;height:8px;border-radius:50%;background:var(--brand)}
+  .timeline .k{font-size:11px;color:var(--muted);font-family:var(--mono)}
+  .box{background:#f8fbfa;border:1px solid var(--line);border-radius:10px;padding:12px 14px;white-space:pre-wrap;font-size:12.5px}
+  .field{display:flex;flex-direction:column;gap:5px;margin-bottom:10px}
+  .field label{font-size:12px;color:var(--muted)}
+  .field input,.field select,.field textarea{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:#fff}
+  .field textarea{min-height:64px;resize:vertical}
+  .split{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  @media(max-width:820px){.split{grid-template-columns:1fr}}
+  .role-inbox{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}
+  .task{border:1px solid var(--line);border-radius:12px;padding:14px;background:#fff}
+  .task .t-hd{display:flex;justify-content:space-between;gap:8px;align-items:center}
+  .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#14201c;color:#fff;
+    padding:10px 16px;border-radius:10px;font-size:13px;opacity:0;pointer-events:none;transition:.25s;z-index:80;max-width:80vw}
+  .toast.on{opacity:1;transform:translateX(-50%) translateY(-6px)}
+  .route-map{width:100%;height:250px;background:#f5f9f7;border:1px solid var(--line);border-radius:12px}
+  .ep-group{border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-bottom:14px;background:#fff}
+  .ep-group h4{margin:0;padding:10px 14px;background:#f7faf9;font-size:12.5px;border-bottom:1px solid var(--line)}
+  .ep{padding:8px 14px;border-bottom:1px solid #f2f6f4;font-size:12.5px;display:flex;gap:10px;align-items:baseline}
+  .ep:last-child{border-bottom:none}
+  .ep .m{font-family:var(--mono);font-size:11px;padding:1px 6px;border-radius:5px;background:#e5f3ef;color:var(--brand-2)}
+  .ep .p{font-family:var(--mono);color:#334}
+  .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+  .sw{width:9px;height:9px;border-radius:3px;display:inline-block;margin-right:5px}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="top-in">
+    <div class="logo">慧</div>
+    <div class="brand">
+      <h1>慧瞳净界 · 社区垃圾站点智能识别与预警系统</h1>
+      <p>边缘感知 — 智能识别 — 研判 — 分级预警 — 闭环处置 ｜ 五层架构 Demo</p>
+    </div>
+    <div class="top-spacer"></div>
+    <span class="pill"><span class="dot" id="health-dot"></span><span id="health-text">连接中…</span></span>
+    <span class="pill" id="auth-user" style="display:none"></span>
+    <button class="ghost" id="logout-btn" style="display:none" onclick="doLogout()">退出</button>
+    <span class="pill">研判引擎 <b id="reviewer" class="mono">—</b></span>
+    <span class="pill">检测引擎 <b id="detector" class="mono">—</b></span>
+    <button class="ghost" onclick="resetDemo()">重置演示数据</button>
+    <a href="/docs" target="_blank" rel="noopener"><button class="ghost">API 文档</button></a>
+  </div>
+  <nav class="tabs" id="tabs">
+    <button class="active" data-tab="overview">总览</button>
+    <button data-tab="stations">站点感知</button>
+    <button data-tab="cases">事件研判</button>
+    <button data-tab="handle">工单处置</button>
+    <button data-tab="dispatch">清运调度</button>
+    <button data-tab="metrics">指标</button>
+    <button data-tab="api">接口</button>
+  </nav>
+</header>
+
+<div class="wrap">
+  <!-- 总览 -->
+  <section class="view active" id="view-overview">
+    <div class="grid" style="margin-bottom:16px">
+      <div class="layer-strip" id="layer-strip"></div>
+    </div>
+    <div class="grid" style="grid-template-columns:2fr 1fr;align-items:start" id="ov-main">
+      <div class="grid">
+        <div class="card">
+          <div class="hd">站点实时状态 <span class="sub" id="ov-station-sub"></span>
+            <div class="top-spacer"></div>
+            <button class="ghost" onclick="runScenario('closed_loop')">一键：满溢闭环</button>
+            <button class="ghost" onclick="runScenario('fire_alert')">烟火双通道</button>
+            <button class="ghost" onclick="runScenario('false_positive')">误报抑制</button>
+            <button class="ghost" onclick="runScenario('mixed_waste')">混投派单</button>
+            <button class="ghost" onclick="runScenario('unresolved')">回退整改</button>
+          </div>
+          <div class="bd"><div class="grid cards-8" id="ov-stations"></div></div>
+        </div>
+        <div class="card">
+          <div class="hd">站点负荷趋势 <span class="sub">最近 40 个采样 · ECharts</span></div>
+          <div class="bd"><div id="chart-trend" style="height:220px"></div></div>
+        </div>
+        <div class="card">
+          <div class="hd">最近工单 <span class="sub">研判 → 推送 → 处置</span></div>
+          <div class="bd" style="padding:0" id="ov-cases"></div>
+        </div>
+      </div>
+      <div class="grid">
+        <div class="card">
+          <div class="hd">指标快照</div>
+          <div class="bd"><div class="grid cards-4" id="ov-kpi" style="gap:14px"></div></div>
+        </div>
+        <div class="card">
+          <div class="hd">实时事件流 <span class="sub">边缘层逐帧检测</span></div>
+          <div class="bd"><div class="stream" id="ov-stream"></div></div>
+        </div>
+        <div class="card">
+          <div class="hd">推送台账</div>
+          <div class="bd"><div class="stream" id="ov-pushes"></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 站点感知 -->
+  <section class="view" id="view-stations">
+    <div class="grid" style="grid-template-columns:1fr 340px;align-items:start">
+      <div class="card">
+        <div class="hd">站点与边缘节点 <span class="sub">感知层 / 边缘层</span></div>
+        <div class="bd" style="padding:0"><table id="station-table"></table></div>
+      </div>
+      <div class="grid">
+        <div class="card">
+          <div class="hd">真实 ONNX 推理 <span class="sub" id="detector-badge"></span>
+            <div class="top-spacer"></div>
+            <a href="/api/v1/detector" target="_blank" rel="noopener" class="small muted">模型详情</a>
+          </div>
+          <div class="bd">
+            <div class="field"><label>站点</label><select id="sample-station"></select></div>
+            <div class="field"><label>示例画面（本地样张）</label><select id="sample-name"></select></div>
+            <button class="primary" onclick="detectSample()">用示例画面检测</button>
+            <p class="small muted" style="margin:10px 0 0">YOLOv8 ONNX 真实推理，输出为模型原始结果（未人工修正）。</p>
+          </div>
+        </div>
+        <div class="card">
+          <div class="hd">上传画面（感知层接入）</div>
+          <div class="bd">
+            <div class="field"><label>站点</label><select id="up-station"></select></div>
+            <div class="field"><label>画面文件（可选，jpg/png）</label><input type="file" id="up-file" accept="image/*" /></div>
+            <div class="field"><label>剧本注入（可选，模拟模型检出）</label>
+              <select id="up-event">
+                <option value="">不注入，按站点负荷推理</option>
+                <option value="overflow">满溢</option>
+                <option value="litter">落地垃圾</option>
+                <option value="mixed_waste">混投错投</option>
+                <option value="fire">火情</option>
+                <option value="smoke">烟雾</option>
+                <option value="dumping">人员违规投放</option>
+              </select>
+            </div>
+            <div class="field"><label>负荷率覆盖（0~1，可选）</label><input type="number" id="up-fill" step="0.05" min="0" max="1" placeholder="例如 0.92" /></div>
+            <button class="primary" onclick="uploadFrame()">提交画面</button>
+            <p class="small muted" style="margin:10px 0 0">边缘检测由可替换的 Detector 实现；demo 用站点负荷驱动的数字孪生检测器，整条链路行为与真机一致。</p>
+          </div>
+        </div>
+        <div class="card">
+          <div class="hd">最近一帧解析</div>
+          <div class="bd"><div id="last-frame" class="small muted">提交一帧后在这里查看检测框与规则引擎判定。</div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 事件研判 -->
+  <section class="view" id="view-cases">
+    <div class="card">
+      <div class="hd">事件与工单 <span class="sub">规则引擎状态机 + VLM 二次研判</span>
+        <div class="top-spacer"></div>
+        <select id="case-filter" onchange="refreshCases()" style="font:inherit;padding:5px 8px;border-radius:8px;border:1px solid var(--line)">
+          <option value="all">全部状态</option>
+          <option value="open">未闭环</option>
+          <option value="pushed">已推送</option>
+          <option value="acked">已接单</option>
+          <option value="verified">已核销</option>
+          <option value="rejected">回退整改</option>
+          <option value="suppressed">误报抑制</option>
+          <option value="escalated">已升级</option>
+        </select>
+      </div>
+      <div class="bd" style="padding:0"><table id="case-table"></table></div>
+    </div>
+  </section>
+
+  <!-- 工单处置 -->
+  <section class="view" id="view-handle">
+    <div class="card" style="margin-bottom:16px">
+      <div class="hd">角色待办（微信小程序视角）
+        <div class="top-spacer"></div>
+        <select id="role-select" onchange="refreshInbox()" style="font:inherit;padding:5px 8px;border-radius:8px;border:1px solid var(--line)">
+          <option value="cleaner">保洁员</option>
+          <option value="property">物业</option>
+          <option value="grid">社区网格员</option>
+        </select>
+      </div>
+      <div class="bd"><div class="role-inbox" id="inbox"></div></div>
+    </div>
+    <div class="card">
+      <div class="hd">闭环说明 <span class="sub">研发闭环：发现 → 预警 → 处置 → 反馈</span></div>
+      <div class="bd small muted">
+        处置回传照片会送进同一边缘检测器复检：不带目标事件即核销通过；仍检出则回退整改并再次提醒。
+        演示时可勾选“模拟未整改”，观察回退分支与升级链路。
+      </div>
+    </div>
+  </section>
+
+  <!-- 清运调度 -->
+  <section class="view" id="view-dispatch">
+    <div class="grid" style="grid-template-columns:1.15fr 1fr;align-items:start">
+      <div class="card">
+        <div class="hd">满溢趋势预测 <span class="sub" id="pred-method"></span>
+          <div class="top-spacer"></div>
+          <button class="primary" onclick="buildPlan()">生成清运路线</button>
+        </div>
+        <div class="bd" style="padding:0"><table id="pred-table"></table></div>
+      </div>
+      <div class="grid">
+        <div class="card">
+          <div class="hd">路线建议 <span class="sub" id="plan-sub"></span></div>
+          <div class="bd">
+            <svg class="route-map" id="route-map" viewBox="0 0 600 300"></svg>
+            <div id="plan-stops" style="margin-top:12px"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 指标 -->
+  <section class="view" id="view-metrics">
+    <div class="grid cards-kpi" id="metrics-cards" style="margin-bottom:16px"></div>
+    <div class="grid" style="grid-template-columns:1fr 1fr;align-items:start">
+      <div class="card">
+        <div class="hd">技术指标对照（申报表 ⇄ demo 实测）</div>
+        <div class="bd" style="padding:0"><table id="metrics-table"></table></div>
+      </div>
+      <div class="card">
+        <div class="hd">事件分布</div>
+        <div class="bd"><div id="chart-types" style="height:280px"></div></div>
+      </div>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <div class="hd">今日总结（VLM）<span class="sub" id="digest-meta"></span>
+        <div class="top-spacer"></div>
+        <button class="ghost" onclick="refreshDigest()">重新生成</button>
+      </div>
+      <div class="bd" id="digest-body"><div class="small muted">加载中…</div></div>
+    </div>
+  </section>
+
+  <!-- 接口 -->
+  <section class="view" id="view-api">
+    <div class="grid" style="grid-template-columns:1fr 1fr;align-items:start">
+      <div>
+        <div class="ep-group">
+          <h4>感知层 / 边缘层</h4>
+          <div class="ep"><span class="m">GET</span><span class="p">/api/v1/stations</span><span class="muted">站点列表（含实时负荷）</span></div>
+          <div class="ep"><span class="m">POST</span><span class="p">/api/v1/stations</span><span class="muted">新增站点</span></div>
+          <div class="ep"><span class="m">POST</span><span class="p">/api/v1/stations/{id}/frames</span><span class="muted">上传画面（multipart）</span></div>
+          <div class="ep"><span class="m">POST</span><span class="p">/api/v1/detections</span><span class="muted">JSON 送帧检测</span></div>
+          <div class="ep"><span class="m">GET</span><span class="p">/api/v1/edge/status</span><span class="muted">边缘节点帧率/时延/积压</span></div>
+          <div class="ep"><span class="m">POST</span><span class="p">/api/v1/stations/{id}/edge/{offline|online|flush}</span><span class="muted">断网/恢复/补传</span></div>
+        </div>
+        <div class="ep-group">
+          <h4>智能层</h4>
+          <div class="ep"><span class="m">GET</span><span class="p">/api/v1/events</span><span class="muted">当前激活事件（状态机）</span></div>
+          <div class="ep"><span class="m">GET</span><span class="p">/api/v1/frames</span><span class="muted">最近逐帧检测结果</span></div>
+          <div class="ep"><span class="m">GET</span><span class="p">/api/v1/meta</span><span class="muted">分类学 / 角色 / SLA 目标</span></div>
+        </div>
+      </div>
+      <div>
+        <div class="ep-group">
+          <h4>应用层</h4>
+          <div class="ep"><span class="m">GET</span><span class="p">/api/v1/cases</span><span class="muted">工单列表（status/role/station 过滤）</span></div>
+          <div class="ep"><span class="m">GET</span><span class="p">/api/v1/cases/{id}</span><span class="muted">工单详情 + 时间线 + 推送台账</span></div>
+          <div class="ep"><span class="m">POST</span><span class="p">/api/v1/cases/{id}/ack</span><span class="muted">接单</span></div>
+          <div class="ep"><span class="m">POST</span><span class="p">/api/v1/cases/{id}/handle</span><span class="muted">拍照回传 + 自动核销</span></div>
+          <div class="ep"><span class="m">POST</span><span class="p">/api/v1/cases/{id}/escalate</span><span class="muted">人工升级</span></div>
+          <div class="ep"><span class="m">GET</span><span class="p">/api/v1/tasks?role=cleaner</span><span class="muted">角色待办（小程序）</span></div>
+          <div class="ep"><span class="m">GET</span><span class="p">/api/v1/pushes</span><span class="muted">推送台账（含时延）</span></div>
+        </div>
+        <div class="ep-group">
+          <h4>调度层 / 演示</h4>
+          <div class="ep"><span class="m">GET</span><span class="p">/api/v1/dispatch/predictions</span><span class="muted">满溢时间窗预测</span></div>
+          <div class="ep"><span class="m">POST</span><span class="p">/api/v1/dispatch/plan</span><span class="muted">生成清运路线</span></div>
+          <div class="ep"><span class="m">POST</span><span class="p">/api/v1/demo/scenario/{name}</span><span class="muted">一键剧本</span></div>
+          <div class="ep"><span class="m">POST</span><span class="p">/api/v1/demo/reset</span><span class="muted">重置演示数据</span></div>
+          <div class="ep"><span class="m">GET</span><span class="p">/api/v1/overview · /metrics</span><span class="muted">总览 / 指标</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- 工单详情抽屉 -->
+<div class="drawer-mask" id="mask" onclick="closeDrawer()"></div>
+<div class="drawer" id="drawer">
+  <div class="dh">
+    <div style="flex:1"><div id="d-title" style="font-size:16px;font-weight:700"></div>
+      <div id="d-sub" class="small muted" style="margin-top:3px"></div></div>
+    <button class="ghost" onclick="closeDrawer()">关闭</button>
+  </div>
+  <div class="db" id="d-body"></div>
+  <div class="df" id="d-footer"></div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<div id="login-mask" style="display:none;position:fixed;inset:0;background:rgba(14,25,21,.45);z-index:95;place-items:center">
+  <div class="card" style="width:380px;padding:22px">
+    <div style="font-size:16px;font-weight:700;margin-bottom:4px">登录 · 慧瞳净界</div>
+    <div class="small muted" style="margin-bottom:14px">开启鉴权后，每个角色只能看到自己站点与角色的数据</div>
+    <div class="field"><label>邮箱</label><input id="login-email" value="admin@demo.local" autocomplete="username" /></div>
+    <div class="field"><label>密码</label><input id="login-password" type="password" value="Admin@12345" autocomplete="current-password" /></div>
+    <button class="primary" style="width:100%" onclick="doLogin()">登录</button>
+    <div class="small muted" style="margin-top:10px" id="login-hint">
+      演示账号：admin@demo.local / Admin@12345
+    </div>
+  </div>
+</div>
+
+<script src="/static/echarts.min.js"></script>
+<script>
+const API = "/api/v1";
+const LEVEL_CLASS = {P0:"p0", P1:"p1", P2:"p2"};
+const state = {overview:null, cases:[], predictions:[], plan:null, currentCase:null, role:"cleaner"};
+
+function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function toast(msg){const el=document.getElementById("toast");el.textContent=msg;el.classList.add("on");
+  clearTimeout(el._t);el._t=setTimeout(()=>el.classList.remove("on"),2600);}
+async function api(path, opts={}){
+  const headers = {"Content-Type":"application/json", ...(authToken?{Authorization:"Bearer "+authToken}:{}), ...(opts.headers||{})};
+  const res = await fetch(API+path, {...opts, headers});
+  if(res.status===401 && authToken){ authToken=""; localStorage.removeItem("ht_token"); showLogin("登录已过期，请重新登录"); }
+  if(!res.ok){ let detail; try{ detail = (await res.json()).detail || (await res.json()).error; }catch(e){ detail = res.statusText; }
+    throw new Error(typeof detail==="string"?detail:JSON.stringify(detail)); }
+  return res.json();
+}
+
+/* ---------------- 认证 ---------------- */
+let authToken = localStorage.getItem("ht_token") || "";
+let authRequired = false;
+let currentRole = "";
+function showLogin(msg){
+  const mask = document.getElementById("login-mask");
+  if(mask){ mask.style.display = "grid"; }
+  const hint = document.getElementById("login-hint");
+  if(hint && msg) hint.textContent = msg;
+}
+function hideLogin(){ const m = document.getElementById("login-mask"); if(m) m.style.display = "none"; }
+async function doLogin(){
+  const email = document.getElementById("login-email").value.trim();
+  const password = document.getElementById("login-password").value;
+  const body = new URLSearchParams({username: email, password});
+  const res = await fetch("/api/v1/auth/jwt/login", {method:"POST", headers:{"Content-Type":"application/x-www-form-urlencoded"}, body});
+  if(!res.ok){ showLogin("登录失败：邮箱或密码不正确"); return; }
+  const data = await res.json();
+  authToken = data.access_token;
+  localStorage.setItem("ht_token", authToken);
+  hideLogin();
+  await loadMe();
+  if(currentRole && !["admin", "property"].includes(currentRole)){
+    const tab = document.querySelector('[data-tab="handle"]');
+    if(tab) tab.click();
+  }
+  startPolling();
+}
+function doLogout(){
+  authToken = ""; localStorage.removeItem("ht_token");
+  location.reload();
+}
+async function loadMe(){
+  try{
+    const me = await api("/auth/me");
+    currentRole = me.role;
+    const el = document.getElementById("auth-user");
+    if(el){
+      el.style.display = "";
+      el.innerHTML = `<b>${esc(me.name)}</b> · ${esc(me.role_name)} · ${me.station_ids.length} 个站点`;
+    }
+    const btn = document.getElementById("logout-btn");
+    if(btn) btn.style.display = "";
+  }catch(e){ /* 开发态不显示用户信息 */ }
+}
+async function bootstrapAuth(){
+  try{
+    const cfg = await fetch("/api/v1/auth/config").then(r=>r.json());
+    authRequired = !!cfg.auth_enabled;
+  }catch(e){ authRequired = false; }
+  if(!authRequired){ startPolling(); return; }
+  if(authToken){
+    try{ await loadMe(); startPolling(); return; }catch(e){ authToken=""; localStorage.removeItem("ht_token"); }
+  }
+  showLogin();
+}
+let pollTimer = null;
+function startPolling(){
+  if(pollTimer) return;
+  tick();
+  pollTimer = setInterval(tick, 2500);
+}
+function fmtTime(s){ if(!s) return "—"; return String(s).replace("T"," ").slice(5,19); }
+function fmtEta(m){ if(m===null||m===undefined) return "不计"; if(m<=0) return "已满溢"; if(m<60) return Math.round(m)+" 分"; return (m/60).toFixed(1)+" 小时"; }
+function pct(v){ return Math.round(v*100)+"%"; }
+function levelBadge(c){ return `<span class="badge ${LEVEL_CLASS[c.level]||"gray"}">${esc(c.level_name||c.level)}</span>`; }
+function statusBadge(c){ const map={verified:"ok",pushed:"blue",acked:"purple",suppressed:"gray",rejected:"p1",escalated:"p0",new:"gray"};
+  return `<span class="badge ${map[c.status]||"gray"}">${esc(c.status_name||c.status)}</span>`; }
+
+/* ---------------- 总览 ---------------- */
+async function refreshOverview(){
+  const data = await api("/overview");
+  state.overview = data;
+  document.getElementById("reviewer").textContent = data.reviewer;
+  const det = data.detector || {};
+  const loadedModels = (det.models || []).length;
+  document.getElementById("detector").textContent = det.loaded
+    ? `ONNX × ${loadedModels}` : "数字孪生";
+  const badge = document.getElementById("detector-badge");
+  if(badge){
+    badge.textContent = det.loaded ? `${det.engine} · ${loadedModels} 个模型` : "未加载 ONNX（仅用数字孪生）";
+    badge.className = "sub";
+  }
+  document.getElementById("health-text").textContent = "运行中 · " + fmtTime(data.server_time);
+  document.getElementById("health-dot").classList.remove("off");
+
+  const s = data.stats, edge = data.frames || [];
+  const online = data.stations.filter(x=>x.online).length;
+  const avgEta = data.stations.map(x=>x.eta_minutes).filter(v=>v!==null&&v!==undefined);
+  const layers = [
+    {n:"感知层", tag:"摄像头 / RTSP", v: online+" / "+data.stations.length, note:"在线站点 / 全部站点"},
+    {n:"边缘层", tag:"YOLOv8n INT8", v: (data.stations[0]?.edge?.fps||0).toFixed(1)+" FPS", note:"当前帧率 · 目标 ≥12 FPS"},
+    {n:"智能层", tag:"规则引擎 + VLM", v: (s.cases_total - (s.cases_by_status?.new||0))+" 条", note:"已研判 · 误报抑制 "+(s.cases_by_status?.suppressed||0)+" 条"},
+    {n:"应用层", tag:"分级推送 / 核销", v: (s.push_total||0)+" 次", note:"推送总数 · 平均 "+ (s.push_avg_ms||0) +" ms"},
+    {n:"调度层", tag:"EMA + 贪心", v: fmtEta(avgEta.length?Math.min(...avgEta):null), note:"最近满溢时间窗"},
+  ];
+  document.getElementById("layer-strip").innerHTML = layers.map(l=>`
+    <div class="layer"><h4>${l.n}<span class="tag">${l.tag}</span></h4>
+      <div class="lnum">${l.v}</div><div class="lnote">${l.note}</div></div>`).join("");
+
+  document.getElementById("ov-station-sub").textContent = `${online}/${data.stations.length} 在线 · 模拟器${data.sim_enabled?"运行中":"已关闭"}`;
+  document.getElementById("ov-stations").innerHTML = data.stations.map(st=>{
+    const fill = st.fill_ratio, hot = fill>=0.85, warn = fill>=0.7;
+    return `<div class="card station ${hot?"hot":warn?"warn":""}" onclick="showStation('${st.id}')" style="cursor:pointer;box-shadow:none">
+      <div class="top"><div><h4>${esc(st.name)}</h4>
+        <div class="meta">${esc(st.code)} · ${esc(st.edge_device)}</div></div>
+        <span class="badge ${st.online?"ok":"gray"}"><span class="dot ${st.online?"":"off"}"></span>${st.online?"在线":"离线"}</span></div>
+      <div class="ok-row"><span>负荷率 ${pct(fill)}</span><span>${st.open_cases>0?`<span class="badge p1">${st.open_cases} 未闭环</span>`:`预计 ${fmtEta(st.eta_minutes)}`}</span></div>
+      <div class="fill ${warn?"hot":""}" style="margin-top:6px"><i style="width:${Math.min(100,fill*100)}%"></i></div>
+    </div>`;}).join("");
+
+  const kpis = [
+    {v: s.frames_total, k:"边缘处理帧数"},
+    {v: s.cases_total, k:"事件工单"},
+    {v: s.cases_by_status?.verified||0, k:"自动核销"},
+    {v: s.cases_by_status?.suppressed||0, k:"误报抑制"},
+  ];
+  document.getElementById("ov-kpi").innerHTML = kpis.map(x=>`<div class="kpi"><div class="v">${x.v}</div><div class="k">${x.k}</div></div>`).join("");
+
+  document.getElementById("ov-stream").innerHTML = edge.length ? edge.map(f=>{
+    const evs = f.event_keys.length ? f.event_keys.map(k=>`<span class="badge p1">${evName(k)}</span>`).join(" ") : `<span class="badge ok">正常</span>`;
+    return `<div class="ev"><span class="t">${fmtTime(f.ts).slice(6)}</span>
+      <div style="flex:1"><b>${esc(stationName(f.station_id))}</b> ${evs}
+      <div class="muted" style="font-size:11px">${f.infer_ms}ms · ${f.detections.length} 个目标${f.cached?" · 已缓存":""}</div></div></div>`;
+  }).join("") : `<div class="small muted">暂无帧数据</div>`;
+
+  document.getElementById("ov-pushes").innerHTML = (data.pushes||[]).length ? data.pushes.map(p=>`
+    <div class="ev"><span class="t">${fmtTime(p.sent_at).slice(6)}</span>
+      <div style="flex:1"><b>${esc(p.role_name||p.role)}</b> · ${esc(p.channel)}
+        <div class="muted" style="font-size:11px">${esc(p.recipient)} · ${p.latency_ms}ms · ${esc(p.detail||"")}</div></div></div>`).join("")
+    : `<div class="small muted">暂无推送</div>`;
+
+  renderCaseTable(data.cases||[], "ov-cases");
+  fillStationSelect(data.stations);
+  renderStationTable();
+  refreshTrend();
+}
+
+/* ---------------- ECharts ---------------- */
+let trendChart = null, typeChart = null;
+const CHART_COLORS = ["#0f8a6a","#3e63dd","#8e4ec6","#f76b15","#12a594","#f5a524","#e5484d","#6b7280"];
+async function refreshTrend(){
+  const el = document.getElementById("chart-trend");
+  const visible = document.getElementById("view-overview")?.classList.contains("active");
+  if(!el || !visible) return;
+  try{
+    const data = await api("/dispatch/series?limit=40");
+    if(!trendChart) trendChart = echarts.init(el);
+    const series = data.series || [];
+    const times = series[0]?.samples.map(s=>s.t) || [];
+    trendChart.setOption({
+      grid:{left:36,right:10,top:14,bottom:22},
+      tooltip:{trigger:"axis", valueFormatter:v=>Math.round(v*100)+"%"},
+      xAxis:{type:"category", data:times, axisLabel:{fontSize:10,color:"#8a9993",interval:Math.max(0,Math.floor(times.length/6))},
+        axisLine:{lineStyle:{color:"#e3e9e6"}}, axisTick:{show:false}},
+      yAxis:{type:"value", min:0, max:1, axisLabel:{formatter:v=>Math.round(v*100)+"%", fontSize:10, color:"#8a9993"},
+        splitLine:{lineStyle:{color:"#eef2f0"}}},
+      color:CHART_COLORS,
+      series: series.map(s=>({name:s.station_name, type:"line", smooth:true, symbol:"none",
+        lineStyle:{width:2}, emphasis:{focus:"series"}, data:s.samples.map(x=>x.v)}))
+    }, true);
+  }catch(e){ /* 图表失败不影响主流程 */ }
+}
+async function refreshDigest(){
+  const el = document.getElementById("digest-body");
+  if(!el) return;
+  el.innerHTML = `<div class="small muted">生成中…</div>`;
+  try{
+    const d = await api("/reports/digest");
+    const meta = document.getElementById("digest-meta");
+    if(meta) meta.textContent = `${d.source==="vlm"?"VLM":"规则"} · ${fmtTime(d.generated_at)}`;
+    const list = items => (items||[]).length
+      ? `<ul style="margin:6px 0 0 18px;padding:0">${items.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`
+      : `<div class="small muted">无</div>`;
+    el.innerHTML = `
+      <div class="box">${esc(d.summary||"暂无总结")}</div>
+      <div class="split" style="margin-top:12px">
+        <div><b>主要问题</b>${list(d.top_issues)}</div>
+        <div><b>处置建议</b>${list(d.suggestions)}</div>
+      </div>`;
+  }catch(e){
+    el.innerHTML = `<div class="small muted">总结生成失败：${esc(e.message)}</div>`;
+  }
+}
+
+function renderTypeChart(types){
+  const el = document.getElementById("chart-types");
+  if(!el) return;
+  if(!typeChart) typeChart = echarts.init(el);
+  typeChart.setOption({
+    tooltip:{trigger:"item"},
+    legend:{bottom:0, textStyle:{fontSize:11, color:"#6b7a74"}, itemWidth:10, itemHeight:10},
+    color:CHART_COLORS,
+    series:[{
+      type:"pie", radius:["42%","68%"], center:["50%","44%"], avoidLabelOverlap:true,
+      itemStyle:{borderColor:"#fff", borderWidth:2},
+      label:{fontSize:11, color:"#43524c"},
+      data:(types||[]).map(t=>({name:evName(t.event_type), value:t.c}))
+    }]
+  }, true);
+}
+window.addEventListener("resize", ()=>{ trendChart && trendChart.resize(); typeChart && typeChart.resize(); });
+function evName(k){ return ({fire:"火情",smoke:"烟雾",overflow:"满溢",litter:"落地垃圾",mixed_waste:"混投",dumping:"违规投放"})[k]||k; }
+function stationName(id){ const st=(state.overview?.stations||[]).find(x=>x.id===id); return st?st.name:id; }
+
+/* ---------------- 工单 ---------------- */
+function renderCaseTable(cases, targetId, compact){
+  const el = document.getElementById(targetId); if(!el) return;
+  if(!cases.length){ el.innerHTML = `<div class="bd small muted" style="padding:16px">暂无工单，先跑一个剧本。</div>`; return; }
+  el.innerHTML = `<table><thead><tr><th>工单</th><th>站点</th><th>事件</th><th>等级</th><th>状态</th><th>责任</th><th>时间</th></tr></thead><tbody>
+    ${cases.map(c=>`<tr class="clickable" onclick="openCase('${c.id}')">
+      <td class="mono">${esc(c.id)}</td><td>${esc(c.station_name)}</td>
+      <td>${esc(c.event_name)}${c.duplicate_count?` <span class="badge gray">合并 ${c.duplicate_count}</span>`:""}</td>
+      <td>${levelBadge(c)}</td><td>${statusBadge(c)}</td>
+      <td class="small">${esc(c.role_name||"—")}</td>
+      <td class="small mono">${fmtTime(c.created_at)}</td></tr>`).join("")}
+  </tbody></table>`;
+}
+async function refreshCases(){
+  const filter = document.getElementById("case-filter").value;
+  const data = await api("/cases?limit=80" + (filter==="all"?"":"&status="+filter));
+  state.cases = data.cases;
+  renderCaseTable(data.cases, "case-table");
+}
+async function openCase(id){
+  const c = await api("/cases/"+id);
+  state.currentCase = c;
+  document.getElementById("d-title").innerHTML = `${esc(c.title)} ${levelBadge(c)} ${statusBadge(c)}`;
+  document.getElementById("d-sub").innerHTML = `${esc(c.station_name)} · 命中 ${c.hit_frames} 帧 · 平均置信度 ${(c.avg_confidence||0).toFixed(2)} · 责任 ${esc(c.role_name||"—")} ${esc(c.assignee||"")}`;
+  const verdict = c.verdict || {};
+  const verify = c.verify || {};
+  document.getElementById("d-body").innerHTML = `
+    <div class="split">
+      <div class="card" style="box-shadow:none"><div class="hd">VLM 研判</div><div class="bd small">
+        <div>决策：<b>${verdict.decision==="suppress"?"抑制误报":verdict.decision==="merge"?"语义聚合":"确认告警"}</b>
+          ${verdict.incident_category?`<span class="badge blue">${esc(verdict.incident_category)}</span>`:""}</div>
+        <div>模型：<span class="mono">${esc(verdict.model||"—")}</span> · ${verdict.latency_ms||0}ms</div>
+        <div>误报风险：${verdict.false_positive_risk!==undefined?pct(verdict.false_positive_risk):"—"}</div>
+        ${verdict.summary?`<div style="margin-top:6px"><b>总结</b><div class="muted">${esc(verdict.summary)}</div></div>`:""}
+        <div style="margin-top:6px" class="muted">${esc(verdict.reason||"—")}</div>
+        <div style="margin-top:8px"><b>处置建议</b><div class="muted">${esc(c.suggestion||"—")}</div></div>
+        ${Object.keys(verdict.notifications||{}).length?`<div style="margin-top:8px"><b>分角色提示语</b>
+          ${Object.entries(verdict.notifications).map(([role,text])=>`<div class="muted" style="margin-top:2px">
+            <span class="badge gray">${esc({cleaner:"保洁员",property:"物业",grid:"网格员",admin:"管理员"}[role]||role)}</span>
+            ${esc(text)}</div>`).join("")}</div>`:""}
+      </div></div>
+      <div class="card" style="box-shadow:none"><div class="hd">核销</div><div class="bd small">
+        ${verify.reason?`<div>${verify.passed?'<span class="badge ok">通过</span>':'<span class="badge p1">未通过</span>'} ${esc(verify.reason)}</div>
+        <div class="muted" style="margin-top:6px">比对方式：${esc(verify.checker||"—")} · 评分 ${verify.score??"—"}</div>`
+        :`<div class="muted">尚未回传处置照片</div>`}
+        <div style="margin-top:8px">升级截止：<span class="mono">${fmtTime(c.escalation_due_at)}</span>（已升级 ${c.escalated} 次）</div>
+      </div></div>
+    </div>
+    <div class="card" style="box-shadow:none;margin-top:14px"><div class="hd">工单文案</div>
+      <div class="bd"><div class="box">${esc(c.workorder_body||"—")}</div></div></div>
+    <div class="card" style="box-shadow:none;margin-top:14px"><div class="hd">处置时间线</div><div class="bd">
+      <ul class="timeline">${(c.timeline||[]).map(t=>`<li><div class="k">${fmtTime(t.ts)} · ${esc(t.kind)}</div><div>${esc(t.message)}</div></li>`).join("")}</ul>
+    </div></div>
+    <div class="card" style="box-shadow:none;margin-top:14px"><div class="hd">推送台账</div><div class="bd" style="padding:0">
+      ${(c.pushes||[]).length?`<table><thead><tr><th>通道</th><th>角色</th><th>接收人</th><th>状态</th><th>时延</th></tr></thead><tbody>
+        ${c.pushes.map(p=>`<tr><td>${esc(p.channel)}</td><td>${esc(p.role_name||p.role)}</td><td>${esc(p.recipient)}</td>
+          <td>${p.status==="sent"?'<span class="badge ok">已送达</span>':'<span class="badge gray">'+esc(p.status)+'</span>'}</td>
+          <td class="mono">${p.latency_ms}ms</td></tr>`).join("")}</tbody></table>`:`<div class="bd small muted">无推送</div>`}
+    </div></div>`;
+  const footer = document.getElementById("d-footer");
+  const closed = ["verified","closed","suppressed"].includes(c.status);
+  footer.innerHTML = closed ? `<span class="small muted">该工单已闭环，不可再次处置。</span>` : `
+    <button class="ghost" onclick="ackCase('${c.id}')" ${c.status!=="pushed"&&c.status!=="escalated"?"disabled":""}>接单</button>
+    <label class="small muted" style="display:flex;align-items:center;gap:6px">
+      <input type="checkbox" id="unresolved"> 模拟未整改（演示回退分支）</label>
+    <input type="file" id="d-photo" accept="image/*" style="display:none" onchange="handleCase('${c.id}')">
+    <button class="primary" onclick="document.getElementById('d-photo').click()">拍照回传并核销</button>
+    <button class="ghost" onclick="generatePhoto('${c.id}')">模拟拍照</button>
+    <button class="danger" onclick="escalateCase('${c.id}')">升级</button>`;
+  document.getElementById("mask").classList.add("on");
+  document.getElementById("drawer").classList.add("on");
+}
+function closeDrawer(){document.getElementById("mask").classList.remove("on");document.getElementById("drawer").classList.remove("on");}
+async function ackCase(id){ try{ await api("/cases/"+id+"/ack",{method:"POST",body:JSON.stringify({operator:null})}); toast("已接单"); openCase(id); refreshOverview(); }
+  catch(e){toast("接单失败："+e.message);} }
+async function escalateCase(id){ try{ await api("/cases/"+id+"/escalate",{method:"POST",body:JSON.stringify({reason:"人工升级"})}); toast("已升级并重新推送"); openCase(id); refreshOverview(); refreshCases(); }
+  catch(e){toast("升级失败："+e.message);} }
+function generatePhoto(id){
+  const c=document.createElement("canvas"); c.width=480; c.height=320;
+  const g=c.getContext("2d"); const grad=g.createLinearGradient(0,0,480,320);
+  grad.addColorStop(0,"#dfeee8"); grad.addColorStop(1,"#c7ded5"); g.fillStyle=grad; g.fillRect(0,0,480,320);
+  g.fillStyle="#0f8a6a"; g.font="bold 22px sans-serif"; g.fillText("现场处置照片",24,44);
+  g.fillStyle="#33564a"; g.font="16px sans-serif";
+  g.fillText(new Date().toLocaleString("zh-CN"),24,80);
+  g.fillText("垃圾已清运，桶体复位",24,112);
+  g.strokeStyle="#0f8a6a"; g.lineWidth=3; g.strokeRect(12,12,456,296);
+  handleCase(id, c.toDataURL("image/png"), "模拟拍照：现场已清运");
+}
+async function handleCase(id, dataUrl, note){
+  const unresolved = document.getElementById("unresolved")?.checked || false;
+  if(!dataUrl){
+    const file = document.getElementById("d-photo").files[0]; if(!file) return;
+    dataUrl = await new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result);fr.readAsDataURL(file);});
+  }
+  try{
+    const res = await api("/cases/"+id+"/handle",{method:"POST",body:JSON.stringify({
+      photo_base64:dataUrl, note: note||"现场已处置", simulate_unresolved:unresolved })});
+    toast(res.passed ? "复检通过，已自动核销" : "复检未通过：" + res.reason);
+    openCase(id); refreshOverview(); refreshCases(); refreshInbox();
+  }catch(e){ toast("处置失败："+e.message); }
+}
+
+/* ---------------- 角色待办 ---------------- */
+async function refreshInbox(){
+  const role = document.getElementById("role-select").value; state.role = role;
+  const data = await api("/tasks?role="+role);
+  const el = document.getElementById("inbox");
+  el.innerHTML = data.count ? data.tasks.map(t=>`
+    <div class="task">
+      <div class="t-hd"><b>${esc(t.station_name)}</b>${levelBadge(t)}</div>
+      <div class="small muted" style="margin:6px 0 8px">${esc(t.event_name)} · ${esc(t.assignee||"")} · ${fmtTime(t.created_at)}</div>
+      <div class="small" style="margin-bottom:10px">${esc(t.suggestion||"")}</div>
+      <div class="row"><button class="primary" onclick="openCase('${t.id}')">去处置</button>
+        <button class="ghost" onclick="ackCase('${t.id}')">接单</button></div>
+    </div>`).join("") : `<div class="small muted">该角色暂无待办。</div>`;
+}
+
+/* ---------------- 站点感知 ---------------- */
+function fillStationSelect(stations){
+  const sel=document.getElementById("up-station"); if(!sel) return;
+  const options = stations.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join("");
+  if(sel.dataset.filled!=="1"){ sel.innerHTML = options; sel.dataset.filled="1"; }
+  const sampleSel = document.getElementById("sample-station");
+  if(sampleSel && sampleSel.dataset.filled!=="1"){ sampleSel.innerHTML = options; sampleSel.dataset.filled="1"; }
+  if(!window._samplesLoaded) loadSamples();
+}
+async function loadSamples(){
+  window._samplesLoaded = true;
+  try{
+    const data = await api("/samples");
+    const sel = document.getElementById("sample-name");
+    if(sel) sel.innerHTML = (data.samples||[]).map(s=>`<option value="${s.name}">${s.name}</option>`).join("");
+  }catch(e){ /* 忽略 */ }
+}
+async function detectSample(){
+  const station = document.getElementById("sample-station").value;
+  const name = document.getElementById("sample-name").value;
+  if(!name){ toast("没有可用的示例画面"); return; }
+  try{
+    const res = await api(`/stations/${station}/samples/${encodeURIComponent(name)}`, {method:"POST"});
+    document.getElementById("last-frame").innerHTML = renderFrameResult(res);
+    refreshOverview(); refreshCases();
+    toast("真实 ONNX 推理完成：" + (res.detections||[]).length + " 个目标");
+  }catch(e){ toast("推理失败："+e.message); }
+}
+async function uploadFrame(){
+  const station = document.getElementById("up-station").value;
+  const file = document.getElementById("up-file").files[0];
+  const ev = document.getElementById("up-event").value;
+  const fill = document.getElementById("up-fill").value;
+  const fd = new FormData();
+  if(file) fd.append("file", file);
+  fd.append("forced_events", ev||"");
+  if(fill) fd.append("fill_ratio", fill);
+  try{
+    // 该接口已纳入鉴权（与 /detections 同一 /detect 写权限），需要带 token
+    const res = await fetch(`${API}/stations/${station}/frames`, {method:"POST", headers:(authToken?{Authorization:"Bearer "+authToken}:{}) , body:fd});
+    // 与 api() 同一口径：token 过期要清掉并弹登录框，否则旧 token 会一直 401
+    if(res.status===401 && authToken){ authToken=""; localStorage.removeItem("ht_token"); showLogin("登录已过期，请重新登录"); }
+    const data = await res.json();
+    if(!res.ok) throw new Error(data.detail||res.statusText);
+    document.getElementById("last-frame").innerHTML = renderFrameResult(data);
+    refreshOverview(); refreshCases();
+    toast("画面已送入边缘层");
+  }catch(e){ toast("提交失败："+e.message); }
+}
+function renderFrameResult(d){
+  const dets = d.detections||[];
+  const decs = d.decisions||[];
+  const bins = d.bins||[];
+  const binGroups = {};
+  bins.forEach(b=>{ const key=b.bin_type_name||b.bin_color||"未分类"; binGroups[key]=(binGroups[key]||0)+1; });
+  return `<div><b>${esc(d.station_name||d.station_id)}</b> · <span class="mono">${esc(d.frame_id)}</span>
+      <span class="badge gray">${esc(d.engine||"twin")}</span></div>
+    <div class="muted" style="margin:6px 0">${d.cached?"已本地缓存（节点离线）":`推理 ${d.infer_ms}ms`} · 检出 ${dets.length} 个目标</div>
+    <div>${dets.filter(x=>x.class_key!=="bin").length?dets.filter(x=>x.class_key!=="bin").map(x=>`<span class="badge ${x.class_key==="fire"?"p0":"p1"}" style="margin:0 4px 4px 0">${esc(x.class_name)} ${x.confidence}</span>`).join(""):'<span class="badge ok">无告警类目标</span>'}</div>
+    ${bins.length?`<div class="small" style="margin-top:4px">桶体：${Object.entries(binGroups).map(([k,v])=>`<span class="badge blue" style="margin-right:4px">${esc(k)}${v>1?` ×${v}`:""}</span>`).join("")}</div>`:""}
+    <div style="margin-top:8px">${decs.map(x=>`<div class="small">· ${esc(x.reason||x.action)}</div>`).join("")||'<span class="small muted">规则引擎无新判定</span>'}</div>`;
+}
+function renderStationTable(){
+  const rows = state.overview?.stations || [];
+  document.getElementById("station-table").innerHTML = `<thead><tr>
+      <th>站点</th><th>摄像头 / 边缘设备</th><th>状态</th><th>负荷率</th>
+      <th>单路帧率</th><th>推理时延</th><th>缓存</th><th>预计满溢</th><th>操作</th></tr></thead><tbody>
+    ${rows.map(st=>`<tr>
+      <td><b>${esc(st.name)}</b><div class="small muted mono">${esc(st.code)}</div></td>
+      <td class="small">${esc(st.camera)}<div class="muted">${esc(st.edge_device)}</div></td>
+      <td>${st.online?'<span class="badge ok"><span class="dot"></span>在线</span>':'<span class="badge gray"><span class="dot off"></span>离线</span>'}</td>
+      <td style="min-width:110px"><div class="small">${pct(st.fill_ratio)}</div>
+        <div class="fill ${st.fill_ratio>0.8?"hot":""}"><i style="width:${Math.min(100,st.fill_ratio*100)}%"></i></div></td>
+      <td class="mono">${(st.edge?.fps||0).toFixed(1)}</td>
+      <td class="mono">${(st.edge?.infer_ms_avg||0).toFixed(1)} ms</td>
+      <td>${st.edge?.backlog?`<span class="badge p1">${st.edge.backlog}</span>`:`<span class="small muted">0</span>`}</td>
+      <td class="small">${fmtEta(st.eta_minutes)}</td>
+      <td><button class="ghost" onclick="toggleEdge('${st.id}',${st.online?'false':'true'})">${st.online?"模拟断网":"恢复联网"}</button>
+        <button class="ghost" onclick="flushEdge('${st.id}')">补传</button></td>
+    </tr>`).join("")}</tbody>`;
+}
+async function toggleEdge(id, online){
+  try{ const r = await api(`/stations/${id}/edge/${online?"online":"offline"}`,{method:"POST"});
+    toast(r.online?"已恢复联网":"已进入离线模式，事件本地缓存"); refreshOverview(); }
+  catch(e){ toast("操作失败："+e.message); }
+}
+async function flushEdge(id){
+  try{ const r = await api(`/stations/${id}/edge/flush`,{method:"POST"});
+    toast(r.replayed_frames?`已补传 ${r.replayed_frames} 帧并重新研判`:"本地无缓存事件"); refreshOverview(); refreshCases(); }
+  catch(e){ toast("补传失败："+e.message); }
+}
+
+/* ---------------- 调度 ---------------- */
+async function refreshDispatch(){
+  const data = await api("/dispatch/predictions");
+  state.predictions = data.predictions;
+  document.getElementById("pred-method").textContent = data.method;
+  document.getElementById("pred-table").innerHTML = `<thead><tr><th>站点</th><th>当前负荷</th><th>上升速率</th><th>预计满溢</th><th>置信度</th></tr></thead><tbody>
+    ${data.predictions.map(p=>`<tr><td>${esc(p.station_name)}<div class="small muted mono">${p.station_id}</div></td>
+      <td style="min-width:120px"><div class="row between small"><span>${pct(p.current_fill)}</span></div>
+        <div class="fill ${p.current_fill>0.8?"hot":""}"><i style="width:${Math.min(100,p.current_fill*100)}%"></i></div></td>
+      <td class="mono">${(p.slope_per_hour/60*100).toFixed(1)}%/分</td>
+      <td><b>${fmtEta(p.eta_minutes)}</b><div class="small muted mono">${p.eta_minutes===0?"现在":(p.predicted_full_at?fmtTime(p.predicted_full_at):"—")}</div></td>
+      <td>${pct(p.confidence)}</td></tr>`).join("")}</tbody>`;
+  if(state.plan) renderPlan(state.plan, data.predictions);
+}
+async function buildPlan(){
+  try{ const plan = await api("/dispatch/plan",{method:"POST"});
+    state.plan=plan; renderPlan(plan, state.predictions); toast("路线已生成"); }
+  catch(e){ toast("生成失败："+e.message); }
+}
+function renderPlan(plan, preds){
+  document.getElementById("plan-sub").textContent = `预计 ${plan.estimated_minutes} 分钟 · 较定时定点节省 ${plan.saved_minutes} 分钟`;
+  const stMap = {}; (state.overview?.stations||[]).forEach(s=>stMap[s.id]=s);
+  const pts = plan.stops.map(s=>stMap[s.station_id]).filter(p=>p && Number.isFinite(p.lat) && Number.isFinite(p.lng));
+  if(!pts.length){ document.getElementById("route-map").innerHTML = ""; } else {
+  const lats = pts.map(p=>p.lat), lngs = pts.map(p=>p.lng);
+  const minLat=Math.min(...lats), maxLat=Math.max(...lats), minLng=Math.min(...lngs), maxLng=Math.max(...lngs);
+  const X = lng => 30 + ((lng-minLng)/(maxLng-minLng||1))*540;
+  const Y = lat => 270 - ((lat-minLat)/(maxLat-minLat||1))*240;
+  let svg = `<circle cx="${X(113.7300)}" cy="${Y(23.4110)}" r="7" fill="#3e63dd"/><text x="${X(113.7300)+10}" y="${Y(23.4110)+4}" font-size="11" fill="#3e63dd">车库</text>`;
+  let path = `M ${X(113.7300)} ${Y(23.4110)}`;
+  plan.stops.forEach((stop,i)=>{
+    const p = stMap[stop.station_id]; if(!p) return;
+    path += ` L ${X(p.lng)} ${Y(p.lat)}`;
+    svg += `<circle cx="${X(p.lng)}" cy="${Y(p.lat)}" r="9" fill="#0f8a6a" opacity="${0.55+0.45*(1-i/plan.stops.length)}"/>`;
+    svg += `<text x="${X(p.lng)}" y="${Y(p.lat)+4}" font-size="10" fill="#fff" text-anchor="middle">${stop.order}</text>`;
+    svg += `<text x="${X(p.lng)+12}" y="${Y(p.lat)+4}" font-size="10" fill="#33564a">${esc(p.name)}</text>`;
+  });
+  svg = `<path d="${path}" fill="none" stroke="#0f8a6a" stroke-width="2" stroke-dasharray="6 4" opacity=".65"/>` + svg;
+  document.getElementById("route-map").innerHTML = svg;
+  }
+  document.getElementById("plan-stops").innerHTML = `<table><thead><tr><th>#</th><th>站点</th><th>到达</th><th>预计满溢</th><th>距离</th></tr></thead><tbody>
+    ${plan.stops.map(s=>`<tr><td class="mono">${s.order}</td><td>${esc(s.station_name)}</td>
+      <td>+${s.eta_minutes} 分</td><td class="mono">${fmtTime(s.predicted_full_at)}</td><td class="mono">${s.distance_km} km</td></tr>`).join("")}</tbody></table>
+    <div class="small muted" style="margin-top:8px">${esc(plan.note||"")} · 总里程 ${plan.total_distance_km} km · 基线 ${plan.baseline_minutes} 分钟</div>`;
+}
+
+/* ---------------- 指标 ---------------- */
+async function refreshMetrics(){
+  const m = await api("/metrics");
+  document.getElementById("metrics-cards").innerHTML = [
+    {v:(m.edge.avg_fps||0)+" FPS",k:"边缘平均帧率"},
+    {v:(m.edge.avg_infer_ms||0)+" ms",k:"平均推理时延"},
+    {v:(m.ops.push_avg_ms||0)+" ms",k:"告警推送时延"},
+    {v:((m.latency||{}).frame_to_case_p95_ms||0)+" ms",k:"端到端开单时延 P95"},
+    {v:m.ops.verify_rate===null?"—":pct(m.ops.verify_rate),k:"核销通过率"},
+    {v:pct(m.intel.suppression_rate||0),k:"误报抑制率"},
+    {v:m.edge.frames_today,k:"今日处理帧"},
+    {v:m.edge.online+"/"+m.edge.stations,k:"在线站点"},
+    {v:m.ops.push_total,k:"推送次数"},
+  ].map(x=>`<div class="card"><div class="bd"><div class="kpi"><div class="v">${x.v}</div><div class="k">${x.k}</div></div></div></div>`).join("");
+
+  const meta = await api("/meta");
+  const rows = [
+    ["满溢识别准确率", meta.sla_targets["满溢识别准确率"], "demo 用数字孪生检测器，不评估模型精度"],
+    ["落地垃圾识别准确率", meta.sla_targets["落地垃圾识别准确率"], "同上，替换 Detecter 后此处接真实评测"],
+    ["混投行为识别准确率", meta.sla_targets["混投行为识别准确率"], "同上"],
+    ["边缘单路推理帧率", meta.sla_targets["边缘单路推理帧率"], (m.edge.avg_fps||0)+" FPS（模拟）"],
+    ["端侧事件响应时延", meta.sla_targets["端侧事件响应时延"], (m.edge.avg_infer_ms||0)+" ms 推理 + 规则判定"],
+    ["烟火告警推送时延", meta.sla_targets["烟火告警推送时延"], (m.ops.push_p95_ms||0)+" ms（P95）"],
+    ["二次研判后误报率", meta.sla_targets["二次研判后误报率"], "未统计真实误报率；demo 口径为误报抑制 " + pct(m.intel.suppression_rate||0)],
+    ["并发接入站点", meta.sla_targets["并发接入站点"], m.edge.stations+" 个站点"],
+    ["单站点硬件成本", meta.sla_targets["单站点硬件成本"], "演示不涉及硬件"],
+  ];
+  document.getElementById("metrics-table").innerHTML = `<thead><tr><th>指标</th><th>申报目标</th><th>demo 实测</th></tr></thead><tbody>
+    ${rows.map(r=>`<tr><td>${r[0]}</td><td class="mono">${r[1]}</td><td class="muted">${r[2]}</td></tr>`).join("")}</tbody>`;
+
+  const types = m.intel.cases_by_type || [];
+  renderTypeChart(types);
+}
+
+/* ---------------- 剧本 / 重置 ---------------- */
+async function runScenario(name){
+  try{
+    const res = await api("/demo/scenario/"+name,{method:"POST"});
+    toast(res.title + (res.case_ids?.length? " · 工单 "+res.case_ids.join(",") : ""));
+    if(res.case_ids?.length) openCase(res.case_ids[0]);
+    refreshOverview(); refreshCases(); refreshInbox(); refreshDispatch();
+  }catch(e){ toast("剧本执行失败："+e.message); }
+}
+async function resetDemo(){
+  try{ await api("/demo/reset",{method:"POST"}); state.plan=null; toast("演示数据已重置");
+    refreshOverview(); refreshCases(); refreshInbox(); refreshDispatch(); refreshMetrics(); }
+  catch(e){ toast("重置失败："+e.message); }
+}
+function showStation(id){
+  document.querySelector('[data-tab="stations"]').click();
+  const sel=document.getElementById("up-station"); if(sel) sel.value=id;
+}
+
+/* ---------------- Tab / 轮询 ---------------- */
+document.getElementById("tabs").addEventListener("click", ev=>{
+  const btn = ev.target.closest("button[data-tab]"); if(!btn) return;
+  document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("active", b===btn));
+  const tab = btn.dataset.tab;
+  document.querySelectorAll("section.view").forEach(v=>v.classList.toggle("active", v.id==="view-"+tab));
+  if(tab==="cases") refreshCases();
+  if(tab==="stations") renderStationTable();
+  if(tab==="overview"){ trendChart && trendChart.resize(); refreshTrend(); }
+  if(tab==="handle") refreshInbox();
+  if(tab==="dispatch") refreshDispatch();
+  if(tab==="metrics"){ refreshMetrics(); typeChart && typeChart.resize(); refreshDigest(); }
+});
+async function tick(){
+  if(authRequired && !authToken) return;
+  if(authRequired && currentRole && !["admin", "property"].includes(currentRole)){
+    try{ await refreshInbox(); }catch(e){ /* 待办失败不刷屏 */ }
+    return;
+  }
+  try{
+    await refreshOverview();
+    const active = document.querySelector("section.view.active")?.id;
+    if(active==="view-cases") await refreshCases();
+    if(active==="view-stations") renderStationTable();
+    if(active==="view-handle") await refreshInbox();
+    if(active==="view-dispatch") await refreshDispatch();
+    if(active==="view-metrics") await refreshMetrics();
+  }catch(e){
+    document.getElementById("health-dot").classList.add("off");
+    document.getElementById("health-text").textContent = "连接失败";
+  }
+}
+bootstrapAuth();
+</script>
+</body>
+</html>
