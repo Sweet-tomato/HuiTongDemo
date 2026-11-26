@@ -870,13 +870,14 @@ textarea:focus{outline:none;border-color:#B9C9BB;box-shadow:0 0 0 3px rgba(31,74
       ? "联调数据来自 " + API.base + "，字段与《接口说明-正式版》一致。"
       : "演示数据，不含真实人员与站点信息。角色切换用于演示物业 / 网格员的升级入口。";
 
-    call("GET", "/tasks?role=" + (u.role || "cleaner")).then(function(d){
+    fetchAllTasks((u.role || "cleaner")).then(function(d){
       var tasks = d.tasks || [];
       S.cache = tasks;
       var p=0, a=0, v=0;
       tasks.forEach(function(t){
-        if(t.status === "pushed") p++;
-        if(t.status === "acked") a++;
+        var b = bucketOf(t);
+        if(b === "pushed") p++;
+        if(b === "acked") a++;
         if(t.status === "verified") v++;
       });
       $("#stPushed").textContent = p;
@@ -886,6 +887,21 @@ textarea:focus{outline:none;border-color:#B9C9BB;box-shadow:0 0 0 3px rgba(31,74
     }).catch(function(e){
       $("#rowCount").textContent = "读取失败";
       toast("待办读取失败：" + errText(e));
+    });
+  }
+
+  /* live 模式 /tasks 只含 open 工单; 已核销需从 /cases?status=verified 合并,
+     否则核销后计数与记录页恒空. demo 模式 mock 数据自带 verified, 跳过 */
+  function fetchAllTasks(role){
+    return call("GET", "/tasks?role=" + role).then(function(d){
+      if(API.mode !== "live"){ return d; }
+      var tasks = d.tasks || [];
+      return call("GET", "/cases?status=verified&limit=50").then(function(vd){
+        var seen = {};
+        tasks.forEach(function(t){ seen[t.id] = 1; });
+        (vd.cases || []).forEach(function(c){ if(!seen[c.id]) tasks.push(c); });
+        return d;
+      }).catch(function(){ return d; });
     });
   }
 
@@ -946,7 +962,7 @@ textarea:focus{outline:none;border-color:#B9C9BB;box-shadow:0 0 0 3px rgba(31,74
   function renderList(){
     if(!S.logged){ show("me"); return; }
     var role = (API.user && API.user.role) || "cleaner";
-    call("GET", "/tasks?role=" + role).then(function(d){
+    fetchAllTasks(role).then(function(d){
       var tasks = d.tasks || [];
       S.cache = tasks;
       renderFilters(tasks);
