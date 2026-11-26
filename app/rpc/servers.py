@@ -85,12 +85,10 @@ class EdgeNodeService(rpc_pb_grpc.EdgeNodeServiceServicer):
         self.node = EdgeNode(detector, tracker=tracker)
         self.calls = 0
 
-    def Infer(self, request: pb.JsonRequest, context: Any) -> pb.JsonResponse:
-        from app.core.contracts import FramePacket
-
+    def Infer(self, request: pb.FramePacketMsg, context: Any) -> pb.EdgeResultMsg:
         self.calls += 1
-        frame = codec.restore(FramePacket, codec.decode(request.payload) or {})
-        return _reply(self.node.infer(frame))
+        frame = codec.msg_to_frame(request)
+        return codec.result_to_msg(self.node.infer(frame))
 
     def Flush(self, request: pb.JsonRequest, context: Any) -> pb.JsonResponse:
         self.calls += 1
