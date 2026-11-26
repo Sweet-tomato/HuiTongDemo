@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import base64
 import queue
+import random
 import threading
 import time
 from dataclasses import dataclass, field
@@ -25,6 +26,28 @@ from typing import Any, Callable
 from ..core.config import settings
 from ..core.utils import mask_text_credentials, mask_url_credentials
 from ..media.ffmpeg import FFmpegCapture, find_ffmpeg, is_live_url
+
+
+def next_backoff(
+    current: float,
+    *,
+    base: float,
+    cap: float = 30.0,
+    jitter: float = 0.0,
+    rng: random.Random | None = None,
+) -> float:
+    """指数退避 + equal jitter：基准翻倍后在 ±jitter 区间内抖动。
+
+    jitter=0 时退化为确定性翻倍, 便于单测与现网排障;
+    jitter>0 时多路流不会在同一毫秒集体重连, 避免连接风暴与摄像头侧限流。
+    """
+    grown = min(max(current, 0.0) * 2, cap)
+    if jitter <= 0:
+        return grown
+    span = grown * min(jitter, 1.0)
+    rand = rng or random
+    return max(base, grown - span + rand.random() * span * 2)
+
 
 @dataclass(slots=True)
 class StreamConfig:
@@ -165,6 +188,7 @@ def _open_capture(url: str, loop: bool, target_fps: float) -> Any:
                 open_timeout_ms=getattr(settings, "rtsp_open_timeout_ms", 5000),
                 probe_ttl=getattr(settings, "rtsp_probe_cache_seconds", 600.0),
                 hwaccel_retry_ttl=getattr(settings, "rtsp_hwaccel_retry_seconds", 600.0),
+                decode_threads=getattr(settings, "rtsp_decode_threads", 0),
             )
         except Exception as exc:  # noqa: BLE001 - 回退 OpenCV，但保留原因
             fallback_reason = f"ffmpeg 初始化失败，已回退 OpenCV：{type(exc).__name__}: {exc}"
@@ -196,7 +220,18 @@ class StreamWorker:
         self._processor: threading.Thread | None = None
         self._capture: Any | None = None
         self._run_id = 0
+        # 每个 worker 独立随机源: 不污染全局 random, 也便于测试注入
+        self._rng = random.Random()
         self._queue: queue.Queue = queue.Queue(maxsize=max(1, int(getattr(settings, "stream_queue_size", 1))))
+
+    def _next_backoff(self, current: float) -> float:
+        """按配置的抖动比例推进退避, 保证多路流不会同步重连。"""
+        return next_backoff(
+            current,
+            base=max(float(settings.rtsp_reconnect_seconds), 0.05),
+            jitter=float(getattr(settings, "rtsp_reconnect_jitter", 0.0) or 0.0),
+            rng=self._rng,
+        )
 
     # ------------------------------------------------------------------ #
     def start(self) -> None:
@@ -285,7 +320,7 @@ class StreamWorker:
                     if not active():
                         break
                     self._stop.wait(backoff)
-                    backoff = min(backoff * 2, 30.0)
+                    backoff = self._next_backoff(backoff)
                     continue
 
                 # 建连期间可能已被 stop()，不要再读一帧拖慢停止
@@ -306,7 +341,7 @@ class StreamWorker:
                 if not active():
                     break
                 self._stop.wait(backoff)
-                backoff = min(backoff * 2, 30.0)
+                backoff = self._next_backoff(backoff)
                 continue
 
             if frame is None:
@@ -315,7 +350,7 @@ class StreamWorker:
                 if not active():
                     break
                 self._stop.wait(backoff)
-                backoff = min(backoff * 2, 30.0)
+                backoff = self._next_backoff(backoff)
                 continue
 
             try:
@@ -326,7 +361,7 @@ class StreamWorker:
                 if not active():
                     break
                 self._stop.wait(backoff)
-                backoff = min(backoff * 2, 30.0)
+                backoff = self._next_backoff(backoff)
                 continue
 
             backoff = max(settings.rtsp_reconnect_seconds, 0.05)
@@ -459,6 +494,8 @@ class StreamManager:
         self.store = store
         self.pipeline = pipeline
         self.workers: dict[str, StreamWorker] = {}
+        # 停流后保留最后一帧统计, 供控制台继续显示"最近一次运行"的结果
+        self._last_stats: dict[str, dict[str, Any]] = {}
         self._lock = threading.RLock()
 
     @staticmethod
@@ -512,16 +549,19 @@ class StreamManager:
                 on_sample=self._on_sample,
             )
             self.workers[station_id] = worker
+            self._last_stats.pop(station_id, None)
             worker.start()
             return worker.stats.to_dict()
 
     def stop(self, station_id: str) -> dict[str, Any]:
         with self._lock:
-            worker = self.workers.get(station_id)
+            worker = self.workers.pop(station_id, None)
             if worker is None:
-                return {"state": "idle", "frames": 0}
+                return self._last_stats.get(station_id) or {"state": "idle", "frames": 0}
             worker.stop()
-            return worker.stats.to_dict()
+            snapshot = worker.stats.to_dict()
+            self._last_stats[station_id] = snapshot
+            return snapshot
 
     def start_all(self) -> dict[str, Any]:
         started: dict[str, Any] = {}
@@ -539,7 +579,9 @@ class StreamManager:
 
     def status(self) -> dict[str, Any]:
         stations = self.store.list_stations()
-        workers = {sid: w.stats.to_dict() for sid, w in self.workers.items()}
+        # 存活 worker 覆盖历史快照: 停流站点仍能看到最后一段运行数据
+        rows = dict(self._last_stats)
+        rows.update({sid: w.stats.to_dict() for sid, w in self.workers.items()})
         backends = {w.stats.decode_backend for w in self.workers.values() if w.stats.decode_backend}
         decode_backend = ",".join(sorted(backends)) if backends else (
             "ffmpeg" if self._ffmpeg_ready() and settings.rtsp_use_ffmpeg else "opencv"
@@ -553,13 +595,13 @@ class StreamManager:
             "hwaccel": settings.rtsp_hwaccel,
             "max_streams": int(getattr(settings, "rtsp_max_streams", 0) or 0),
             "active_streams": active,
-            "stalled_count": sum(1 for row in workers.values() if row.get("stalled")),
+            "stalled_count": sum(1 for row in rows.values() if row.get("stalled")),
             "stations": [
                 {
                     "station_id": s.id,
                     "station_name": s.name,
                     "rtsp_url": mask_url_credentials(getattr(s, "rtsp_url", None)),
-                    **workers.get(s.id, {"state": "idle", "frames": 0}),
+                    **rows.get(s.id, {"state": "idle", "frames": 0}),
                 }
                 for s in stations
             ],

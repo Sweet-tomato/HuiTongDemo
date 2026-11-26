@@ -22,6 +22,7 @@ from typing import Callable
 
 import numpy as np
 
+from ..core.config import settings
 from ..core.options import NO_HWACCEL, validate_hwaccel
 
 _WINDOWS = sys.platform == "win32"
@@ -142,6 +143,17 @@ class CaptureSpec:
     low_latency: bool = True
     binary: str | None = None
     io_timeout_ms: int = 5000
+    # 解码线程: 0=按源分辨率自动(<=1080p 用 1, 更大用 2)
+    decode_threads: int = 0
+    # 探测到的源最长边(缩放前), 仅用于决定解码线程数; 0=未知
+    source_max_dim: int = 0
+
+
+def resolve_decode_threads(spec: CaptureSpec) -> int:
+    """源越大, 单线程越容易读不动管道; 1080p 及以下保持单线程以压低延迟."""
+    if spec.decode_threads > 0:
+        return spec.decode_threads
+    return 1 if spec.source_max_dim <= 1920 else 2
 
 
 def build_capture_cmd(spec: CaptureSpec) -> list[str]:
@@ -153,8 +165,9 @@ def build_capture_cmd(spec: CaptureSpec) -> list[str]:
     if live:
         if spec.low_latency:
             cmd += [
+                # discardcorrupt: 坏包直接丢, 避免花屏沿参考帧扩散; nobuffer 关闭输入缓冲
                 "-fflags",
-                "nobuffer",
+                "nobuffer+discardcorrupt",
                 "-flags",
                 "low_delay",
                 # 1MB 探测会把首帧拖慢；500KB 对主流 H.264 足够
@@ -170,8 +183,12 @@ def build_capture_cmd(spec: CaptureSpec) -> list[str]:
                 timeout_us = str(int(spec.io_timeout_ms) * 1000)
                 cmd += ["-timeout", timeout_us, "-rw_timeout", timeout_us]
         if spec.low_latency:
-            # 解码帧线程会增加延迟; 2~15fps 抽帧场景单线程足够
-            cmd += ["-threads", "1"]
+            # 解码帧线程会增加延迟; 1080p 单线程足够, 4K 需要更多线程才读得动管道.
+            # 多线程时改用 slice 切片并行, 避免默认 frame threading 再多攒 N 帧延迟.
+            threads = resolve_decode_threads(spec)
+            cmd += ["-threads", str(threads)]
+            if threads > 1:
+                cmd += ["-thread_type", "slice"]
     else:
         # 本地文件模拟直播：循环 + 按原生帧率读取，避免 CPU 空转
         if spec.loop:
@@ -197,18 +214,117 @@ def build_capture_cmd(spec: CaptureSpec) -> list[str]:
     return cmd
 
 
+@lru_cache(maxsize=8)
+def find_ffprobe(explicit: str | None = None) -> str | None:
+    """查找 ffprobe：显式配置 > FFPROBE_BINARY > ffmpeg 同目录 > PATH。
+
+    返回 None 表示不可用。imageio-ffmpeg 只分发 ffmpeg、不附带 ffprobe，
+    因此调用方必须允许降级到 OpenCV 探测。
+    """
+    candidates: list[str] = []
+    if explicit:
+        candidates.append(str(explicit))
+    env = os.environ.get("FFPROBE_BINARY")
+    if env:
+        candidates.append(env)
+    try:
+        sibling = Path(find_ffmpeg()).parent / ("ffprobe.exe" if _WINDOWS else "ffprobe")
+        candidates.append(str(sibling))
+    except Exception:
+        pass
+    system = shutil.which("ffprobe")
+    if system:
+        candidates.append(system)
+
+    for candidate in candidates:
+        path = Path(candidate)
+        if path.is_file():
+            return str(path)
+    return None
+
+
+def _parse_size_output(text: str) -> tuple[int, int] | None:
+    """解析 ffprobe 的尺寸输出，兼容 `1280x720` / `1280,720` 两种分隔符。"""
+    for line in reversed([row.strip() for row in text.splitlines() if row.strip()]):
+        for sep in ("x", ","):
+            parts = line.split(sep)
+            if len(parts) < 2:
+                continue
+            try:
+                width, height = int(parts[0]), int(parts[1])
+            except ValueError:
+                continue
+            if width > 0 and height > 0:
+                return width, height
+    return None
+
+
+def probe_size_ffprobe(
+    url: str, *, timeout_ms: int = 3000, binary: str | None = None
+) -> tuple[int, int] | None:
+    """用 ffprobe 读单路流的宽高；不可用/超时/解析失败一律返回 None。
+
+    只读容器与流信息、不解码，因此比 OpenCV 额外打开一路会话代价低；
+    拿不到结果时由 `probe_capture_size` 降级回 OpenCV。
+    """
+    if timeout_ms <= 0:
+        return None
+    probe = find_ffprobe(binary)
+    if probe is None:
+        return None
+
+    cmd = [
+        probe,
+        "-v", "error",
+        "-select_streams", "v:0",
+        "-show_entries", "stream=width,height",
+        "-of", "csv=p=0:s=x",
+    ]
+    if url.lower().startswith(("rtsp://", "rtsps://")):
+        cmd += ["-rtsp_transport", settings.rtsp_transport]
+    if is_live_url(url):
+        cmd += ["-rw_timeout", str(int(max(timeout_ms, 1)) * 1000)]
+    cmd.append(url)
+
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            timeout=max(0.2, timeout_ms / 1000.0),
+            check=False,
+            **popen_kwargs(),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    return _parse_size_output(proc.stdout.decode("utf-8", "replace"))
+
+
+def _remember_size(url: str, ttl: float, width: int, height: int) -> None:
+    if ttl > 0:
+        with _cache_lock:
+            _size_cache[url] = (time.monotonic() + ttl, (width, height))
+
+
 def probe_capture_size(
     url: str, *, ttl: float = _PROBE_CACHE_TTL, open_timeout_ms: int = 5000
 ) -> tuple[int, int]:
     """探测视频尺寸, 进程内按 URL 缓存, 避免每次重连都多占一路摄像头会话.
 
-    探测失败不写缓存, 交给上层重连; 分辨率确实变化时可清空缓存或等 TTL 过期.
+    顺序为 ffprobe（若可用）> OpenCV；探测失败不写缓存, 交给上层重连;
+    分辨率确实变化时可清空缓存或等 TTL 过期.
     """
     if ttl > 0:
         with _cache_lock:
             hit = _size_cache.get(url)
         if hit is not None and hit[0] > time.monotonic():
             return hit[1]
+
+    probed = probe_size_ffprobe(url, timeout_ms=settings.rtsp_probe_timeout_ms)
+    if probed is not None:
+        _remember_size(url, ttl, *probed)
+        return probed
 
     import cv2
 
@@ -234,9 +350,7 @@ def probe_capture_size(
     if width <= 0 or height <= 0:
         raise RuntimeError(f"无法解析视频尺寸：{url}")
 
-    if ttl > 0:
-        with _cache_lock:
-            _size_cache[url] = (time.monotonic() + ttl, (width, height))
+    _remember_size(url, ttl, width, height)
     return width, height
 
 
@@ -394,11 +508,15 @@ class FFmpegCapture:
         open_timeout_ms: int = 5000,
         probe_ttl: float = _PROBE_CACHE_TTL,
         hwaccel_retry_ttl: float = _HWACCEL_RETRY_TTL,
+        decode_threads: int = 0,
     ) -> None:
+        # 源分辨率(缩放前)决定解码压力, 必须在按 max_dim 压缩之前记下来
+        source_max_dim = max(width, height) if width > 0 and height > 0 else 0
         if width <= 0 or height <= 0:
             width, height = probe_capture_size(
                 url, ttl=probe_ttl, open_timeout_ms=open_timeout_ms
             )
+            source_max_dim = max(width, height)
             # 4K 源的 bgr24 单帧约 24MB; 端侧模型输入通常 640, 先等比压到上限
             if max_dim > 0 and max(width, height) > max_dim:
                 scale = max_dim / max(width, height)
@@ -430,6 +548,8 @@ class FFmpegCapture:
             low_latency=low_latency,
             binary=binary,
             io_timeout_ms=io_timeout_ms,
+            decode_threads=decode_threads,
+            source_max_dim=source_max_dim,
         )
         self._proc: FFmpegProcess | None = None
         self._frames = 0

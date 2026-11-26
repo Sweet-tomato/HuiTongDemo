@@ -24,6 +24,10 @@ class AppContext:
 def build_context() -> AppContext:
     from apscheduler.schedulers.background import BackgroundScheduler
 
+    from app.core.runtime import apply_runtime_settings
+
+    # 必须在任何 cv2 调用之前限制 OpenCV 线程数, 否则端侧会与 ONNX 抢核
+    apply_runtime_settings()
     store = Store(settings.db_path)
     pipeline = Pipeline(store)
     scheduler = BackgroundScheduler(timezone="Asia/Hong_Kong")

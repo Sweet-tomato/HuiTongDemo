@@ -1,5 +1,10 @@
 name: CI
 
+# 同一分支连续推送只保留最新一次运行: 避免 PR 上堆叠多组同名检查、白跑依赖安装
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
   pull_request:
@@ -72,7 +77,10 @@ jobs:
   notify:
     name: 企业微信通知
     needs: [static-check, test]
-    if: always()
+    # 只对代码相关事件推送: star/fork/issue 变更不进群, 避免通知噪声
+    if: |
+      always() && (github.event_name == 'push' || github.event_name == 'pull_request'
+      || github.event_name == 'workflow_dispatch' || github.event_name == 'release')
     runs-on: ubuntu-latest
     steps:
       - name: 发送事件通知
