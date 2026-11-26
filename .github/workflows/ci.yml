@@ -2,7 +2,7 @@ name: CI
 
 # 同一分支连续推送只保留最新一次运行: 避免 PR 上堆叠多组同名检查、白跑依赖安装
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 on:
