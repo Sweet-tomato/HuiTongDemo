@@ -197,9 +197,12 @@ image: Any | None = None  # BGR ndarray，RTSP 直通
 | `RTSP_RECONNECT_JITTER` | 0.25 | 重连抖动比例；0=确定性退避（仅测试用） |
 | `RTSP_HWACCEL_RETRY_SECONDS` | 600 | 硬解失败记忆；期内重连直接走软解 |
 | `RTSP_MAX_STREAMS` | 8 | 并发拉流上限；0=不限制 |
+| `RTSP_DECODE_THREADS` | 0 | 解码线程；0=按源分辨率自动（≤1080p 用 1，更大用 2 并切 `-thread_type slice`） |
 | `RTSP_JPEG_QUALITY` | 90 | 1~100；越界自动夹到边界，仅兼容旧 `on_frame` 回调 |
 | `STREAM_QUEUE_SIZE` | 1 | 最新帧队列容量 |
 | `ORT_INTRA_OP_THREADS` | 0 | 每个 ONNX session 的 intra-op 线程；0=按 CPU/模型数均分 |
+| `ORT_ALLOW_SPINNING` | 1 | 1=自旋等待（低延迟）；0=空闲让出 CPU，与解码共存时更省电 |
+| `OPENCV_NUM_THREADS` | 1 | cv2 线程数；1=不与 ONNX 抢核；0=沿用 OpenCV 默认（=核数） |
 | `ORT_INTER_OP_THREADS` | 1 | ONNX session inter-op 线程 |
 | `INGEST_MAX_DIM` | 1280 | 上传/安卓相机帧最长边上限；0=不缩放 |
 | `FFMPEG_BINARY` | 空 | 自定义 ffmpeg 路径 |

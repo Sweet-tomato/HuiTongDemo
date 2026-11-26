@@ -19,8 +19,23 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.core.config import settings  # noqa: E402
+from app.core.runtime import apply_runtime_settings  # noqa: E402
 from app.media.ffmpeg import find_ffmpeg  # noqa: E402
 from app.perception.rtsp import StreamConfig, StreamWorker  # noqa: E402
+
+
+def cpu_seconds(who: str) -> float | None:
+    """取进程/子进程累计 CPU 秒数; 平台不支持时返回 None (Windows 无 RUSAGE_CHILDREN).
+
+    ffmpeg 是子进程, 只有被回收后才会计入 RUSAGE_CHILDREN, 因此要在 stop() 之后读.
+    """
+    try:
+        import resource
+
+        usage = resource.getrusage(getattr(resource, who))
+        return usage.ru_utime + usage.ru_stime
+    except Exception:
+        return None
 
 
 def main() -> None:
@@ -37,12 +52,20 @@ def main() -> None:
         default=settings.rtsp_max_dim,
         help="自动探测时输出最长边上限（默认沿用 RTSP_MAX_DIM，0=不缩放）",
     )
+    parser.add_argument(
+        "--decode-threads",
+        type=int,
+        default=settings.rtsp_decode_threads,
+        help="解码线程数；0=按源分辨率自动（<=1080p 用 1，更大用 2）",
+    )
     args = parser.parse_args()
 
+    apply_runtime_settings()
     settings.rtsp_use_ffmpeg = not args.cv2
     settings.rtsp_hwaccel = args.hwaccel
     settings.rtsp_target_fps = args.fps
     settings.rtsp_max_dim = args.max_dim
+    settings.rtsp_decode_threads = args.decode_threads
 
     try:
         print(f"ffmpeg: {find_ffmpeg(settings.ffmpeg_binary or None)}")
@@ -57,6 +80,8 @@ def main() -> None:
         StreamConfig(station_id="BENCH", url=args.source, target_fps=args.fps, loop=True),
         on_sample=on_sample,
     )
+    child_before = cpu_seconds("RUSAGE_CHILDREN")
+    self_before = cpu_seconds("RUSAGE_SELF")
     worker.start()
     try:
         time.sleep(args.duration)
@@ -65,7 +90,32 @@ def main() -> None:
     finally:
         worker.stop()
 
-    print(json.dumps(worker.stats.to_dict(), ensure_ascii=False, indent=2))
+    stats = worker.stats.to_dict()
+    captured = max(1, int(stats.get("captured_frames") or 0))
+    child_after = cpu_seconds("RUSAGE_CHILDREN")
+    self_after = cpu_seconds("RUSAGE_SELF")
+    supported = None not in (child_before, child_after, self_before, self_after)
+    cpu: dict[str, object] = {
+        "supported": supported,
+        "wall_s": args.duration,
+        "decode_threads": args.decode_threads or "auto",
+    }
+    if supported:
+        decode_s = max(0.0, (child_after or 0.0) - (child_before or 0.0))
+        worker_s = max(0.0, (self_after or 0.0) - (self_before or 0.0))
+        cpu.update(
+            {
+                "decode_s": round(decode_s, 3),
+                "worker_s": round(worker_s, 3),
+                "decode_ms_per_frame": round(decode_s * 1000 / captured, 2),
+                "worker_ms_per_frame": round(worker_s * 1000 / captured, 2),
+                "decode_core_usage": round(decode_s / max(args.duration, 0.001), 2),
+            }
+        )
+    else:
+        cpu["note"] = "当前平台不支持 RUSAGE_CHILDREN（Windows），CPU 统计需在 Linux 端侧运行"
+    stats["cpu"] = cpu
+    print(json.dumps(stats, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":
