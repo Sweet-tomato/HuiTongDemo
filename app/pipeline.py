@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import threading
+from collections import deque
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -87,6 +88,8 @@ class Pipeline:
         self.planner = GrpcRoutePlanner(build_route_planner())
         self._lock = threading.RLock()
         self._station_bins: dict[str, list[dict[str, Any]]] = {}
+        # 采集时间戳 -> 工单生成的端到端延迟 (最近 500 单), 供 /metrics 输出 p50/p95
+        self._case_latencies: deque[float] = deque(maxlen=500)
         self.started_at = now()
 
     @staticmethod
@@ -184,6 +187,8 @@ class Pipeline:
                 payload = self._apply_decision(station, decision)
                 if payload:
                     cases.append(payload)
+            if cases:
+                self._record_case_latency(frame, cases)
 
             return {
                 "station_id": station.id,
@@ -199,6 +204,25 @@ class Pipeline:
                 "decisions": [as_dict(d) for d in decisions],
                 "cases": cases,
             }
+
+    def _record_case_latency(self, frame: FramePacket, cases: list[dict[str, Any]]) -> None:
+        """记录"帧采集 → 工单生成"的端到端延迟, 只统计真正新建工单的帧。
+
+        续报(sustain)、聚合(aggregate)与关闭(close)都复用既有工单, 计入会拉低均值、
+        掩盖首次开单的真实时延, 因此只统计本轮真正新建工单的帧:
+        `pushed`(开单并推送) 与 `suppressed`(开单后被研判抑制) 都已完成落库,
+        都能代表"采集 → 工单"的真实耗时。
+        RTSP 帧的 ts 取自解码线程, 上传帧取自请求体, 该指标覆盖感知层到开单的完整耗时。
+        """
+        if not any(case.get("action") in {"pushed", "suppressed"} for case in cases):
+            return
+        try:
+            delta_ms = (now() - frame.ts).total_seconds() * 1000
+        except (TypeError, ValueError):
+            return
+        if delta_ms < 0:
+            return
+        self._case_latencies.append(delta_ms)
 
     def _apply_decision(self, station: Station, decision: Any) -> dict[str, Any] | None:
         if decision.action == "open" and decision.event_type:
@@ -779,6 +803,7 @@ class Pipeline:
         detector = (
             self.detector.describe() if hasattr(self.detector, "describe") else {"engine": getattr(self.detector, "name", "?")}
         )
+        case_latencies = sorted(self._case_latencies)
         return {
             "edge": {
                 "stations": len(stations),
@@ -817,6 +842,11 @@ class Pipeline:
                 "verify_pass": verified,
                 "verify_fail": rejected,
                 "verify_rate": round(verified / verify_total, 3) if verify_total else None,
+            },
+            "latency": {
+                "frame_to_case_p50_ms": round(case_latencies[len(case_latencies) // 2], 1) if case_latencies else 0.0,
+                "frame_to_case_p95_ms": p95(case_latencies),
+                "samples": len(case_latencies),
             },
             "sla_targets": {
                 "infer_fps": settings.infer_fps_target,
