@@ -38,6 +38,7 @@ from app.analytics.ops import DispatchService, ReDetectVerifier
 from app.reasoning.review import build_reviewer
 from app.reasoning.rules import EventRuleEngine
 from app.core.utils import as_dict, current_phase, mask_url_credentials, new_frame_id, now, p95, ts
+from app.rpc.clients import GrpcEdgeNode, GrpcReviewer, GrpcRoutePlanner, GrpcVerifier
 
 
 def limit_image_size(image: Any, max_dim: int) -> Any:
@@ -69,12 +70,13 @@ class Pipeline:
         http_detector = EcoscoutHttpDetector() if mode == "http" else None
         self.detector = HybridDetector(twin, onnx, http=http_detector, mode=mode)
         self.tracker = IoUTracker()
-        self.edge = EdgeNode(self.detector, tracker=self.tracker)
+        # 三个可选 gRPC 服务：未配地址时 client 直接透传 local，行为与改造前完全一致
+        self.edge = GrpcEdgeNode(EdgeNode(self.detector, tracker=self.tracker))
         self.engine = EventRuleEngine()
         self.fill_estimator = VisionFillEstimator()
-        self.reviewer = self._build_reviewer()
+        self.reviewer = GrpcReviewer(self._build_reviewer())
         self.dispatcher = DispatchService(store)
-        self.vlm_verifier = AgentVlmVerifier() if settings.vlm_verify else None
+        self.vlm_verifier = GrpcVerifier(AgentVlmVerifier()) if settings.vlm_verify else None
         self.digest = DailyDigest()
         self.verifier = (
             ChainedVerifier(self.detector, self.vlm_verifier)
@@ -82,7 +84,7 @@ class Pipeline:
             else ReDetectVerifier(self.detector)
         )
         self.forecaster = EmaForecaster()
-        self.planner = build_route_planner()
+        self.planner = GrpcRoutePlanner(build_route_planner())
         self._lock = threading.RLock()
         self._station_bins: dict[str, list[dict[str, Any]]] = {}
         self.started_at = now()

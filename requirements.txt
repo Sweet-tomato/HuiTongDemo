@@ -29,6 +29,11 @@ torchvision>=0.19
 # ---- 调度层：CVRPTW 路线优化 ----
 ortools>=9.10
 
+# ---- 狭义 RPC：研判 / 边缘节点 / 路线规划可拆成独立 gRPC 服务 ----
+grpcio>=1.60
+protobuf>=5.26                     # 生成的 huitong_pb2.py 直接 import google.protobuf
+grpcio-tools>=1.60                 # 生成 stub：python tools/gen_proto.py（部署时不需要）
+
 # ---- 定时任务：站点模拟 tick 与超时升级扫描 ----
 apscheduler>=3.10
 
