@@ -32,6 +32,8 @@ def main() -> int:
     grpc_file = OUT / "huitong_pb2_grpc.py"
     text = grpc_file.read_text(encoding="utf-8")
     text = text.replace("import huitong_pb2 as huitong__pb2", "from . import huitong_pb2 as huitong__pb2")
+    # grpcio-tools 1.85 模板会生成未使用的 warnings import，CI 的 ruff F401 会报错
+    text = text.replace("import warnings\n", "")
     grpc_file.write_text(text, encoding="utf-8")
     # 写入包标记
     (OUT / "__init__.py").write_text('"""gRPC 生成的 stub，由 tools/gen_proto.py 生成，勿手工编辑。"""\n', encoding="utf-8")
