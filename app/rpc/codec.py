@@ -114,7 +114,19 @@ def frame_to_msg(frame: Any) -> Any:
         msg.fill_ratio = float(frame.fill_ratio)
     if frame.image_b64:
         msg.image = base64.b64decode(frame.image_b64)
+    elif getattr(frame, "image", None) is not None:
+        # RTSP 直通帧只有 ndarray、没有 base64; 跨进程必须编码成图片字节,
+        # 否则对端收到空 image, 会静默退回数字孪生 (画面丢失但不报错).
+        msg.image = _encode_jpeg(frame.image)
     return msg
+
+
+def _encode_jpeg(image: Any, quality: int = 90) -> bytes:
+    """把 BGR ndarray 编码成 JPEG; 仅 RPC 跨进程路径需要, 本进程链路不走这里."""
+    import cv2
+
+    ok, buf = cv2.imencode(".jpg", image, [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)])
+    return buf.tobytes() if ok else b""
 
 
 def msg_to_frame(msg: Any) -> Any:

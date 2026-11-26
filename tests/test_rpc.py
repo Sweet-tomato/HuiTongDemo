@@ -32,6 +32,29 @@ def test_codec_roundtrip_datetime_tuple_nested():
     assert restored.meta == {"k": 1}
 
 
+def test_frame_to_msg_encodes_raw_image_for_rpc():
+    """RTSP 直通帧没有 base64, 跨进程必须编码成图片字节, 否则对端拿不到画面."""
+    import cv2
+    import numpy as np
+
+    image = np.zeros((48, 64, 3), dtype=np.uint8)
+    image[:, :, 1] = 200
+    frame = C.FramePacket(
+        station_id="ST-A",
+        ts=datetime(2026, 11, 26, 12, 0, 0),
+        image=image,
+        width=64,
+        height=48,
+        source="rtsp",
+    )
+    msg = codec.frame_to_msg(frame)
+    assert msg.image, "只有 ndarray 的帧也必须带图像字节"
+    back = codec.msg_to_frame(msg)
+    payload = np.frombuffer(__import__("base64").b64decode(back.image_b64.split(",", 1)[-1]), dtype=np.uint8)
+    decoded = cv2.imdecode(payload, cv2.IMREAD_COLOR)
+    assert decoded.shape[:2] == (48, 64)
+
+
 def test_codec_roundtrip_route_plan():
     plan = C.RoutePlan(
         created_at=datetime(2026, 11, 26, 12, 0, 0),
