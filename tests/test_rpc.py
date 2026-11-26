@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 from concurrent import futures
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import grpc
 import pytest
