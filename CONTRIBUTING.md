@@ -1,10 +1,10 @@
 # 贡献指南
 
-慧瞳净界 Demo 主链路代码。5 人协作，所有改动走 PR，**禁止直接 push 到 main**。
+慧瞳净界 Demo 主链路代码。5 人协作，所有改动走 PR，**禁止直接 push 到 main / sd_main**。
 
 ## 1. 分支
 
-从最新 `main` 拉分支，命名 `类型/简短描述-工号`：
+**开发主干是 `sd_main`（影子 main），`main` 只是发布快照。** 一律从最新 `origin/sd_main` 拉分支，命名 `类型/简短描述-工号`：
 
 | 类型 | 用途 |
 | --- | --- |
@@ -15,8 +15,14 @@
 | `docs/` | 文档、注释 |
 | `ci/` | 流水线、脚本 |
 
-禁止：多人共用同一分支、直推 main、一个分支堆无关改动。合并后删除分支。
-本阶段不设 develop 分支，feature 直接 PR 到 main；有发版节奏后再引入。
+禁止：多人共用同一分支、直推 main / sd_main、一个分支堆无关改动。合并后删除分支。
+本阶段不设 develop 分支，feature 直接合入 `sd_main`；`main` 只在发版时从 `sd_main` 快照更新。
+
+> **注意**：`main` 是 squash 快照，与 `sd_main` 没有共同 git 祖先。禁止从 `main` 切分支——合回 `sd_main` 时会报 unrelated histories，强行 `--allow-unrelated-histories` 或 `merge -X ours/theirs` 会让所有共有文件冲突或静默丢改动。若分支已基于 `main`，先嫁接再合：
+> ```bash
+> git fetch origin sd_main
+> git rebase --onto origin/sd_main main <你的分支>
+> ```
 
 ## 2. Commit
 
