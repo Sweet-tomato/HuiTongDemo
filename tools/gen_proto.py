@@ -1,0 +1,43 @@
+"""从 app/rpc/proto/huitong.proto 生成 gRPC stub。
+
+用法：python tools/gen_proto.py
+生成物（app/rpc/generated/）：huitong_pb2.py / huitong_pb2_grpc.py
+依赖：grpcio-tools（见 requirements.txt）
+"""
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PROTO = ROOT / "app" / "rpc" / "proto" / "huitong.proto"
+OUT = ROOT / "app" / "rpc" / "generated"
+
+
+def main() -> int:
+    OUT.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        sys.executable, "-m", "grpc_tools.protoc",
+        f"-I{PROTO.parent}",
+        f"--python_out={OUT}",
+        f"--grpc_python_out={OUT}",
+        str(PROTO),
+    ]
+    result = subprocess.run(cmd, cwd=ROOT)
+    if result.returncode != 0:
+        return result.returncode
+    # protoc 生成的 *_pb2_grpc.py 用绝对 import huitong_pb2；
+    # 这里改成包内相对 import，避免要求把 generated/ 加进 sys.path。
+    grpc_file = OUT / "huitong_pb2_grpc.py"
+    text = grpc_file.read_text(encoding="utf-8")
+    text = text.replace("import huitong_pb2 as huitong__pb2", "from . import huitong_pb2 as huitong__pb2")
+    grpc_file.write_text(text, encoding="utf-8")
+    # 写入包标记
+    (OUT / "__init__.py").write_text('"""gRPC 生成的 stub，由 tools/gen_proto.py 生成，勿手工编辑。"""\n', encoding="utf-8")
+    print(f"generated: {OUT}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

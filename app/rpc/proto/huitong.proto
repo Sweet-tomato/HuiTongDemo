@@ -1,0 +1,45 @@
+syntax = "proto3";
+
+package huitong.rpc.v1;
+
+// 通用 JSON 信封：项目各层 DTO 都是 dataclass/dict（见 app/core/contracts.py），
+// 用 JSON 承载可以避免为每个字段重复写 proto message，同时保留强类型的服务方法签名。
+message JsonRequest {
+  string payload = 1;  // UTF-8 JSON
+}
+
+message JsonResponse {
+  string payload = 1;  // UTF-8 JSON；错误时 payload 为 {}，由 grpc error details 说明
+}
+
+// 进程存活探测
+message Empty {}
+
+message HealthReply {
+  bool ok = 1;
+  string service = 2;
+  string detail = 3;
+}
+
+// 2) 研判智能体：review（告警研判）与 verify_disposal（VLM 图文核销）
+service JudgmentService {
+  rpc Review(JsonRequest) returns (JsonResponse);
+  rpc VerifyDisposal(JsonRequest) returns (JsonResponse);
+  rpc Health(Empty) returns (HealthReply);
+}
+
+// 3) 边缘节点：推理、补传、在线状态、统计、重置
+service EdgeNodeService {
+  rpc Infer(JsonRequest) returns (JsonResponse);
+  rpc Flush(JsonRequest) returns (JsonResponse);
+  rpc SetOnline(JsonRequest) returns (JsonResponse);
+  rpc Status(JsonRequest) returns (JsonResponse);
+  rpc Reset(Empty) returns (JsonResponse);
+  rpc Health(Empty) returns (HealthReply);
+}
+
+// 4) 清运路线规划：OR-Tools CVRPTW 求解
+service PlannerService {
+  rpc Plan(JsonRequest) returns (JsonResponse);
+  rpc Health(Empty) returns (HealthReply);
+}
