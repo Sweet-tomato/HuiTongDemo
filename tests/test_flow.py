@@ -214,6 +214,22 @@ def test_metrics_shape(api):
     assert isinstance(metrics["ops"]["push_p95_ms"], float)
 
 
+def test_metrics_reports_end_to_end_latency(api):
+    """开单后 /metrics 应给出"采集→工单"的端到端延迟分布."""
+    feed(api, "ST-H", ["overflow"], frames=3)
+    latency = api.get("/api/v1/metrics").json()["latency"]
+    assert latency["samples"] >= 1
+    assert 0.0 <= latency["frame_to_case_p50_ms"] <= latency["frame_to_case_p95_ms"]
+
+
+def test_latency_ignores_frames_without_case(api):
+    """未触发工单的帧不应污染端到端延迟样本."""
+    ctx = api.app.state.ctx
+    before = len(ctx.pipeline._case_latencies)
+    feed(api, "ST-G", ["overflow"], frames=1, confidence=0.1)  # 置信度过低, 不开单
+    assert len(ctx.pipeline._case_latencies) == before
+
+
 def test_normalize_strips_escaped_bom():
     """fire_smoke_p2.onnx 的 names 含字面 \\ufeff 文本, 归一化后须能映射 fire."""
 
