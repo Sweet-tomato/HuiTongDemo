@@ -9,7 +9,7 @@
 | 控制台 | `/` 与 `/console`（单文件原生 JS，无构建步骤） |
 | 接口 | `/api/v1` 下共 **51** 个操作（47 个路径，含认证和演示接口）；`/docs` 提供可交互的 OpenAPI 文档 |
 | 端口 | `8020` |
-| 测试 | `python -m pytest --collect-only -q tests` 收集 **91** 个用例，其中 `tests/test_flow.py` 52 个；依赖本地权重或样张的用例按条件跳过 |
+| 测试 | `python -m pytest --collect-only -q tests` 收集 **147** 个用例，其中 `tests/test_flow.py` 52 个；依赖本地权重或样张的用例按条件跳过 |
 | 演示数据 | 8 个站点（`ST-A`…`ST-H`）、6 类事件、6 个一键剧本 |
 
 **文档地图**
@@ -378,7 +378,7 @@ Ecoscout 现在只剩一种联动：`DETECTOR_MODE=http` 时调用一个**正在
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/overview` | 控制台首屏聚合：站点 + 统计 + 工单 + 事件流 + 推送 + 帧 + 检测器/研判器/求解器自述 + 分类学 |
-| GET | `/metrics` | 指标实测值（edge / intel / ops）+ 申报目标 `sla_targets` |
+| GET | `/metrics` | 指标实测值（edge / intel / ops / latency / sensing）+ 申报目标 `sla_targets` |
 | GET | `/health` | 健康检查：状态、版本、站点数、模拟器开关、研判器名 |
 | POST | `/demo/scenario/{name}` | 一键剧本：`closed_loop` `fire_alert` `false_positive` `mixed_waste` `unresolved` `dispatch` |
 | POST | `/demo/tick?ticks=n` | 手动推进模拟器（1–20 帧/站点），答辩逐帧演示 |
@@ -749,7 +749,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 python -m compileall -q app tools tests
 python tools/check_requirements.py
 python tools/check_business_doc.py
-python -m pytest tests -q     # 全量收集 91 个用例，按本机资源跳过部分视觉用例
+python -m pytest tests -q     # 全量收集 147 个用例，按本机资源跳过部分视觉用例
 ```
 
 > 关于“复检”的口径：`tests/conftest.py` 用 Pillow 生成有效 PNG 作为处置照片。控制台「模拟拍照」生成示意照片；有真实模型时可上传现场照片复检。勾选「模拟未整改」会注入原事件，用于演示回退整改。
