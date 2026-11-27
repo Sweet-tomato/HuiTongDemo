@@ -690,6 +690,73 @@
         "parameters": []
       }
     },
+    "/api/v1/live/detect": {
+      "post": {
+        "tags": [
+          "感知层"
+        ],
+        "summary": "Live Detect",
+        "description": "手机浏览器逐帧调用：请求体为 JPEG/PNG 原始字节，返回归一化检测框。\n\n与 `POST /detections` 的关键区别是**不进入业务流水线**：不写 frames 台账、\n不过规则引擎、不建单、不推送。移动端预览按 3~5 fps 连发，若走 /detections\n会在几秒内制造大量工单并触发 VLM 研判，因此单开一条只读推理通道。\n\n返回的 bbox 为 `[x1/W, y1/H, x2/W, y2/H]`，与前端画布尺寸无关，手机横竖屏\n切换后前端只需重算映射，不必重新请求。",
+        "operationId": "live_detect_api_v1_live_detect_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "station_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "站点 ID",
+              "title": "Station Id"
+            },
+            "description": "站点 ID"
+          },
+          {
+            "name": "conf",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "description": "置信度下限，仅过滤响应，不改模型阈值",
+              "default": 0.0,
+              "title": "Conf"
+            },
+            "description": "置信度下限，仅过滤响应，不改模型阈值"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Live Detect Api V1 Live Detect Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/edge/status": {
       "get": {
         "tags": [
@@ -864,7 +931,7 @@
           "感知层"
         ],
         "summary": "Stream Status",
-        "description": "各站点实时拉流状态: state / frames / reader_fps / reconnects / queue_wait_ms / last_frame_age_seconds / stalled / last_error / transport / decode_backend。transport 为 tcp/udp，decode_backend 为 ffmpeg/cv2。",
+        "description": "各站点实时拉流状态: state / frames / reader_fps / reconnects / queue_wait_ms / last_frame_age_seconds / stalled / last_error.",
         "operationId": "stream_status_api_v1_streams_get",
         "responses": {
           "200": {
@@ -1611,7 +1678,7 @@
           "应用层"
         ],
         "summary": "Audit Logs",
-        "description": "操作审计: 谁、何时、对哪个对象、做了什么 (站点写操作/工单流转/账号管理).",
+        "description": "操作审计: 谁, 何时, 对哪个对象, 做了什么 (站点写操作/工单流转/账号管理).",
         "operationId": "audit_logs_api_v1_audit_logs_get",
         "security": [
           {
@@ -1722,6 +1789,7 @@
           "调度层"
         ],
         "summary": "List Plans",
+        "description": "历史清运计划; 计划是站点级路线, 站点范围外的 stops 一律剔除.",
         "operationId": "list_plans_api_v1_dispatch_plans_get",
         "security": [
           {
@@ -1946,7 +2014,6 @@
           "总览"
         ],
         "summary": "Metrics",
-        "description": "运行指标；sensing.active_streams 只统计 state=running 且未 stalled 的站点，avg_queue_wait_ms 把零等待计入均值。",
         "operationId": "metrics_api_v1_metrics_get",
         "responses": {
           "200": {
@@ -2896,6 +2963,16 @@
           "address": {
             "type": "string",
             "title": "Address"
+          },
+          "lat": {
+            "type": "number",
+            "title": "Lat",
+            "default": 0.0
+          },
+          "lng": {
+            "type": "number",
+            "title": "Lng",
+            "default": 0.0
           },
           "camera": {
             "type": "string",

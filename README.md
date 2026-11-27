@@ -9,7 +9,7 @@
 | 控制台 | `/` 与 `/console`（单文件原生 JS，无构建步骤） |
 | 接口 | `/api/v1` 下共 **51** 个操作（47 个路径，含认证和演示接口）；`/docs` 提供可交互的 OpenAPI 文档 |
 | 端口 | `8020` |
-| 测试 | `python -m pytest --collect-only -q tests` 收集 **154** 个用例，其中 `tests/test_flow.py` 52 个；依赖本地权重或样张的用例按条件跳过 |
+| 测试 | `python -m pytest --collect-only -q tests` 收集 **160** 个用例，其中 `tests/test_flow.py` 52 个；依赖本地权重或样张的用例按条件跳过 |
 | 演示数据 | 8 个站点（`ST-A`…`ST-H`）、6 类事件、6 个一键剧本 |
 
 **文档地图**
@@ -136,6 +136,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 打开：
 
 - 控制台 <http://127.0.0.1:8020/>（同内容别名 `/console`）
+- 手机实时识别 <http://127.0.0.1:8020/live>（手机接入需 `.\start.ps1 -Lan -Tls`，见 §4.11）
 - 接口文档 <http://127.0.0.1:8020/docs>（在线调试含演示接口；原始规范见 `/openapi.json`）
 
 首次启动会创建 SQLite 库并播种 8 个站点。默认设置下，在「总览」点「一键：满溢闭环」，打开工单接单，再点「模拟拍照」查看核销结果。
@@ -455,6 +456,49 @@ python -m uvicorn app.main:app --port 8020
 | 工单联调 | `HuitongClient` 封装登录、待办、接单与回传 | 主界面当前是监控节点；入口默认直接启动送帧；开启认证时需先在同一客户端调用 `login` 取得令牌 |
 | 端侧检测 | 工程内有 INT8 ONNX 权重、`YoloDetector` 与 `BoxCluster` | 当前送帧上传图片，由服务端检测立案；[端侧框接入补丁](mobile/server_edge_detections.patch) 尚未应用 |
 
+### 4.11 手机端实时识别（Web 摄像头）
+
+不装 App，手机浏览器直接开摄像头，画面上的检测框逐帧叠加。页面由服务本体托管，无需额外前端工程。
+
+| 环节 | 实现 | 说明 |
+| --- | --- | --- |
+| 页面 | `GET /live` → [`app/templates/live.html`](app/templates/live.html) | 单文件 HTML，无构建链；`<video>` 取景 + `<canvas>` 叠框 |
+| 取帧 | `getUserMedia` → `canvas.toBlob('image/jpeg', 0.72)` | 长边压到 **640**（与 YOLOv8 输入对齐，再大不增精度只增上行耗时） |
+| 推理 | `POST /api/v1/live/detect?station_id=&conf=` | body 为 JPEG 原始字节；**只推理不落库**，不建单、不过规则引擎 |
+| 叠框 | 归一化 `bbox` 按 `object-fit: contain` 内容区映射 | 横竖屏切换只重算映射，不重新请求；用帧序号丢弃过期响应 |
+| 上报 | `POST /api/v1/stations/{id}/frames` | 「上报本帧」把当前画面送入业务闭环，才可能开单/推送 |
+| 节流 | 单请求在飞 + 串行 `setTimeout` | 推理慢时自动降频，不做无界排队；`document.hidden` 时降到 0.6s |
+
+**为什么单开 `/live/detect` 而不复用 `/detections`**：预览按 3~5 fps 连发，`/detections` 会逐帧进规则引擎并写 `frames` 台账，几秒内就能制造大量工单与 VLM 研判。两条通道的边界是「看」与「办」。
+
+**启动（手机同局域网）**：
+
+```powershell
+.\start.ps1 -Lan -Tls          # 监听 0.0.0.0，HTTPS 8443；证书缺失时自动生成
+```
+
+```bash
+python tools/gen_dev_cert.py   # 也可单独生成：certs/ca.pem + certs/server.pem（已 gitignore）
+```
+
+手机访问 `https://<电脑IP>:8443/live`。
+
+**HTTPS 是硬前提**：`getUserMedia` 只在安全上下文可用（`localhost` 或受信任的 HTTPS）。局域网 `http://192.168.x.x` 属不安全来源，浏览器会直接禁用摄像头。
+
+1. 把 `certs/ca.pem` 传到手机安装（iOS：描述文件；Android：用户证书）。
+2. iOS 还需到 **设置 → 通用 → 关于本机 → 证书信任设置** 打开完全信任——iOS 的信任列表只认根证书，直接装自签叶证书不会生效，因此脚本生成的是「本地 CA + 服务端证书」两级链（与 mkcert 同一思路）。
+3. 首次访问点「高级 → 继续访问」。
+
+**降级矩阵**：
+
+| 场景 | 实时模式 | 拍照识别 |
+| --- | --- | --- |
+| HTTPS（证书已信任） | ✅ | ✅ |
+| HTTP 局域网 / 证书未信任 | ❌ 浏览器禁用 `getUserMedia` | ✅ `capture="environment"` 调系统相机，拍完上传同样出框 |
+| 桌面浏览器 | ✅（`localhost` 即安全上下文） | ✅ |
+
+页面会在非安全上下文自动提示，并把「拍照识别」作为兜底入口，答辩现场不必依赖证书配置成功。
+
 ---
 
 ## 5. 主链路时序：一帧从感知到核销
@@ -749,7 +793,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 python -m compileall -q app tools tests
 python tools/check_requirements.py
 python tools/check_business_doc.py
-python -m pytest tests -q     # 全量收集 154 个用例，按本机资源跳过部分视觉用例
+python -m pytest tests -q     # 全量收集 160 个用例，按本机资源跳过部分视觉用例
 ```
 
 > 关于“复检”的口径：`tests/conftest.py` 用 Pillow 生成有效 PNG 作为处置照片。控制台「模拟拍照」生成示意照片；有真实模型时可上传现场照片复检。勾选「模拟未整改」会注入原事件，用于演示回退整改。
