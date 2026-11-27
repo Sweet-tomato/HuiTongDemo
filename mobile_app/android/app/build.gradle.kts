@@ -44,6 +44,13 @@ android {
             // 内部分发沿用 debug 签名：可以让 `flutter run --release` 直接跑，
             // 也免去每次构建都要输 keystore 口令。上架前必须换成自有密钥。
             signingConfig = signingConfigs.getByName("debug")
+
+            // AGP 9 默认给 release 打开 R8，而 onnxruntime 的 JNI 层在
+            // session.run() 里用 GetMethodID 反射取 OnnxTensor 的方法，
+            // 混淆后 java_class 为 null，直接 SIGABRT（JNI DETECTED ERROR）。
+            // 端侧推理是性能与体积的主要矛盾，不靠混淆省那几个 MB。
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
     }
 }

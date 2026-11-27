@@ -79,7 +79,6 @@ flutter build apk --release --target-platform android-arm64
 - release 走 debug 签名，仅用于内部分发；上架需自备 keystore
 
 ### Windows 上的四个坑（都踩过，按顺序处理）
-
 1. **工程路径必须是纯 ASCII。**
    Dart 的 AOT 快照器拿到中文路径会按 GBK 解码成乱码，报
    `Unable to read file: D:\????С??ר?\...\app.dill`，`flutter build` 直接失败。
@@ -102,6 +101,34 @@ flutter build apk --release --target-platform android-arm64
 
 依赖下载走阿里云镜像（`settings.gradle.kts` / `build.gradle.kts`）与腾讯 Gradle 镜像
 （`gradle-wrapper.properties`），国内网络下比直连快一个数量级。
+
+### release 必须关掉 R8（真机验证过的坑）
+
+AGP 9 默认给 release 打开 R8。onnxruntime 的 JNI 层在 `session.run()` 里用
+`GetMethodID` 反射取 `OnnxTensor` 的方法，混淆后 `java_class` 为 `null`，
+应用在首帧推理时直接 `SIGABRT`：
+
+```
+JNI DETECTED ERROR IN APPLICATION: java_class == null
+  ... (convertToTensorInfo+628)
+  ... (Java_ai_onnxruntime_OrtSession_run+836)
+```
+
+已在 `android/app/build.gradle.kts` 的 release 里显式 `isMinifyEnabled = false`。
+若将来要开混淆，必须给 ORT 加 keep 规则并重新做真机验证。
+
+### 真机验证记录（MEY-AN00 / Android 17 / arm64）
+
+| 项 | 实测 |
+| --- | --- |
+| 相机取流 | 正常，1080p 预览下稳定出帧 |
+| 推理帧率 | 4.9–8.3 FPS（受目标数影响，10 FPS 上限内） |
+| 单帧耗时 | 78–176 ms（含预处理与解码） |
+| 叠框 | 位置准确；"合并 N 框"可见，说明 BoxCluster 生效 |
+| 服务端 | `/stations`、`/tasks` 均 200，站点与 16 条工单正常展示 |
+| 上报接口 | `POST /stations/{id}/frames` 返回 200、`image_received: true` |
+
+`/tasks` 按工单归属角色过滤，切错角色会看到空列表——设置页已提供保洁/网格/物业/管理员切换。
 
 ## 接入配置
 

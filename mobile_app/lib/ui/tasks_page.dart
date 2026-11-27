@@ -25,6 +25,7 @@ class _TasksPageState extends State<TasksPage> with AutomaticKeepAliveClientMixi
   bool _loading = false;
   String? _error;
   String _filter = 'all';
+  String? _loadedRole;
 
   @override
   bool get wantKeepAlive => true;
@@ -37,6 +38,7 @@ class _TasksPageState extends State<TasksPage> with AutomaticKeepAliveClientMixi
 
   Future<void> _load() async {
     final state = context.read<AppState>();
+    _loadedRole = state.role;
     if (!state.hasServer) {
       setState(() => _error = '尚未配置服务端');
       return;
@@ -72,6 +74,13 @@ class _TasksPageState extends State<TasksPage> with AutomaticKeepAliveClientMixi
   Widget build(BuildContext context) {
     super.build(context);
     final state = context.watch<AppState>();
+    // 设置页切换「工单视角」后，这里要跟着换数据源，否则会一直显示旧角色的列表
+    if (_loadedRole != null && _loadedRole != state.role) {
+      _loadedRole = state.role;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _load();
+      });
+    }
     return Scaffold(
       body: SafeArea(
         bottom: false,

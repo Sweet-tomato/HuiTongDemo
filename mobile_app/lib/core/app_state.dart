@@ -12,7 +12,10 @@ class AppState extends ChangeNotifier {
     _token = _prefs.getString(_kToken);
     _refreshToken = _prefs.getString(_kRefresh);
     _email = _prefs.getString(_kEmail) ?? '';
-    _role = _prefs.getString(_kRole) ?? 'dev';
+    // 服务端 ROLES 只有 cleaner/property/grid/admin，"dev" 会直接 400；
+    // 而 /tasks 是按工单归属角色过滤的，admin 查不到任何工单。
+    // 手机端主要使用者是保洁员，默认 cleaner；登录后由 /users/me 覆盖。
+    _role = _prefs.getString(_kRole) ?? 'cleaner';
     _displayName = _prefs.getString(_kName) ?? '';
     _stationId = _prefs.getString(_kStationId);
     _minConf = _prefs.getDouble(_kMinConf) ?? 0.10;
@@ -39,7 +42,7 @@ class AppState extends ChangeNotifier {
   String? _token;
   String? _refreshToken;
   String _email = '';
-  String _role = 'dev';
+  String _role = 'admin';
   String _displayName = '';
   String? _stationId;
   double _minConf = 0.10;
@@ -73,7 +76,6 @@ class AppState extends ChangeNotifier {
         'grid' => '网格员',
         'property' => '物业',
         'admin' => '管理员',
-        'dev' => '开发者',
         _ => _role,
       };
 
@@ -116,7 +118,7 @@ class AppState extends ChangeNotifier {
     required String email,
     required String token,
     String? refreshToken,
-    String role = 'dev',
+    String role = 'cleaner',
     String displayName = '',
   }) async {
     _email = email;
@@ -139,6 +141,13 @@ class AppState extends ChangeNotifier {
     await _prefs.remove(_kToken);
     await _prefs.remove(_kRefresh);
     await _prefs.remove(_kName);
+    notifyListeners();
+  }
+
+  /// 工单视角：服务端按 case.role 过滤，切错角色会看到空列表。
+  Future<void> setRole(String role) async {
+    _role = role;
+    await _prefs.setString(_kRole, role);
     notifyListeners();
   }
 

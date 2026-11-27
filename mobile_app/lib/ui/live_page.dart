@@ -134,6 +134,12 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
   }
 
   Future<void> _boot() async {
+    // 冷启动直接进监控页时补一次站点列表，否则会一直显示「未选择站点」，
+    // 上报按钮也会因为拿不到 station_id 而不可用。
+    final state = context.read<AppState>();
+    if (state.hasServer && state.stations.isEmpty) {
+      unawaited(state.refreshStations());
+    }
     await _initEngine();
     await _initCamera();
   }
@@ -334,18 +340,28 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
     return Scaffold(
       body: SafeArea(
         bottom: false,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
+        child: Column(
           children: [
-            _header(state),
-            const SizedBox(height: 16),
-            _cameraCard(state),
-            const SizedBox(height: 16),
-            _metrics(state),
-            const SizedBox(height: 14),
-            _breakdown(state),
-            const SizedBox(height: 16),
-            _controls(state),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
+                children: [
+                  _header(state),
+                  const SizedBox(height: 16),
+                  _cameraCard(state),
+                  const SizedBox(height: 16),
+                  _metrics(state),
+                  const SizedBox(height: 14),
+                  _breakdown(state),
+                ],
+              ),
+            ),
+            // 上报是核心动作，必须常驻可见：目标一多，列表会把按钮挤出屏幕，
+            // 用户得先滚动才能上报，这在巡检场景里是不能接受的。
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+              child: _controls(state),
+            ),
           ],
         ),
       ),

@@ -242,9 +242,36 @@ class _SettingsPageState extends State<SettingsPage> with AutomaticKeepAliveClie
             ),
             const SizedBox(height: 20),
 
+            // ---------------------------------------------------------- 工单视角
+            const SectionHeader(title: '工单视角'),
+            Panel(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      for (final r in const ['cleaner', 'grid', 'property', 'admin'])
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 2),
+                            child: _roleChip(state, r),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    '服务端按工单归属角色过滤，切到没有工单的角色会看到空列表',
+                    style: TextStyle(fontSize: 10.5, color: AppColors.textTertiary),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 20),
+
             // ---------------------------------------------------------- 站点
-            const SectionHeader(title: '当前站点'),
-            if (state.stations.isEmpty)
+            const SectionHeader(title: '当前站点'),            if (state.stations.isEmpty)
               Panel(
                 padding: const EdgeInsets.all(16),
                 child: Row(
@@ -374,6 +401,40 @@ class _SettingsPageState extends State<SettingsPage> with AutomaticKeepAliveClie
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _roleChip(AppState state, String role) {
+    final active = state.role == role;
+    final label = switch (role) {
+      'cleaner' => '保洁',
+      'grid' => '网格',
+      'property' => '物业',
+      'admin' => '管理员',
+      _ => role,
+    };
+    return GestureDetector(
+      onTap: () => state.setRole(role),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        height: 36,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: active ? AppColors.primary.withValues(alpha: 0.16) : AppColors.surfaceAlt,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: active ? AppColors.primary.withValues(alpha: 0.45) : AppColors.border,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+            color: active ? AppColors.primary : AppColors.textSecondary,
+          ),
         ),
       ),
     );
