@@ -19,6 +19,7 @@ MODULE_TO_PACKAGE = {
     "apprise": "apprise",
     "apscheduler": "APScheduler",
     "casbin": "casbin",
+    "cryptography": "cryptography",   # tools/gen_dev_cert.py 生成本地 CA
     "cv2": "opencv-python-headless",
     "fastapi": "fastapi",
     "fastapi_users": "fastapi-users",

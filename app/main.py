@@ -81,6 +81,11 @@ def create_app() -> FastAPI:
     def console_alt() -> str:
         return (TEMPLATE_DIR / "console.html").read_text(encoding="utf-8")
 
+    @app.get("/live", response_class=HTMLResponse, include_in_schema=False)
+    def live_view() -> str:
+        """手机端实时识别页: 浏览器调摄像头, 逐帧请求 /live/detect 并叠加检测框."""
+        return (TEMPLATE_DIR / "live.html").read_text(encoding="utf-8")
+
     return app
 
 
@@ -88,9 +93,14 @@ app = create_app()
 
 
 def main() -> None:
+    import os
+
     import uvicorn
 
-    uvicorn.run("app.main:app", host="127.0.0.1", port=8020, reload=False)
+    # 默认只监听回环; 手机接入时用 HUITONG_HOST=0.0.0.0 或 start.ps1 -Lan 暴露到局域网
+    host = os.environ.get("HUITONG_HOST", "127.0.0.1")
+    port = int(os.environ.get("HUITONG_PORT", "8020"))
+    uvicorn.run("app.main:app", host=host, port=port, reload=False)
 
 
 if __name__ == "__main__":
