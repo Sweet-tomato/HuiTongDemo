@@ -178,11 +178,11 @@
   </div>
 
   <div class="panel">
-    <div class="grid2">
-      <div>
-        <label class="f" for="station">站点</label>
-        <select id="station"></select>
-      </div>
+    <div>
+      <label class="f" for="station">站点</label>
+      <select id="station"></select>
+    </div>
+    <div class="grid2" style="margin-top:10px">
       <div>
         <label class="f" for="rate">识别频率</label>
         <div class="slider">
@@ -190,9 +190,7 @@
           <span class="val" id="rateVal">4 fps</span>
         </div>
       </div>
-    </div>
-    <div class="row" style="margin-top:10px">
-      <div style="flex:1">
+      <div>
         <label class="f" for="conf">置信度下限</label>
         <div class="slider">
           <input type="range" id="conf" min="10" max="90" step="5" value="35" />
@@ -733,7 +731,10 @@ function renderResult() {
   $("hudCount").innerHTML = "<b>" + state.dets.length + "</b> 目标";
   const twin = (r.engine || "").indexOf("twin") === 0;
   $("hudEngine").style.display = twin ? "" : "none";
-  $("detSummary").textContent = state.dets.length ? "推理 " + (r.server_ms != null ? r.server_ms + " ms" : "—") : "本帧无目标";
+  // 无目标时也要给出耗时: 否则"没框"时看不出是模型跑过还是请求没通
+  $("detSummary").textContent = r.server_ms == null
+    ? "等待推理"
+    : ("推理 " + r.server_ms + " ms" + (state.dets.length ? "" : " · 无目标"));
 
   const list = $("detList");
   if (!state.dets.length) {
