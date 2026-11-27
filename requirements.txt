@@ -46,5 +46,6 @@ openai>=1.40
 # ---- 测试与工具 ----
 pytest>=8.0
 Pillow>=10.0                     # tools/acceptance.py 生成合法 PNG、测试构造图片
+cryptography>=42                 # tools/gen_dev_cert.py 生成本地 CA（手机 HTTPS 调试）
 # 截图与界面校验（可选）：pip install playwright && python -m playwright install chromium
 # playwright>=1.40

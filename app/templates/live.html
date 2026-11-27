@@ -1,0 +1,954 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1" />
+<meta name="theme-color" content="#0b1210" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%2312b886'/%3E%3Ctext x='16' y='22' font-size='18' text-anchor='middle' fill='white'%3E慧%3C/text%3E%3C/svg%3E" />
+<title>慧瞳净界 · 手机实时识别</title>
+<style>
+  :root{
+    --bg:#0b1210; --panel:#111b17; --panel-2:#16231e; --line:#23332c;
+    --ink:#e9f3ef; --muted:#8ba49b; --brand:#12b886; --brand-2:#0d8f6a;
+    --warn:#f5a524; --danger:#ff5c5c; --blue:#3b82f6;
+    --shadow:0 8px 30px rgba(0,0,0,.45);
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%}
+  body{
+    background:radial-gradient(1200px 600px at 50% -10%,#14342a 0%,var(--bg) 55%);
+    color:var(--ink); font:14px/1.5 "PingFang SC","Microsoft YaHei",system-ui,-apple-system,"Segoe UI",sans-serif;
+    display:flex; flex-direction:column; min-height:100dvh;
+    padding-bottom:env(safe-area-inset-bottom);
+  }
+  button{font:inherit;color:inherit;cursor:pointer;border:none;background:none}
+  button:disabled{opacity:.45;cursor:not-allowed}
+
+  /* ---------- 顶栏 ---------- */
+  header{
+    display:flex;align-items:center;gap:10px;padding:calc(10px + env(safe-area-inset-top)) 14px 10px;
+    border-bottom:1px solid var(--line);background:rgba(11,18,16,.82);backdrop-filter:blur(12px);
+    position:sticky;top:0;z-index:20;
+  }
+  .logo{width:32px;height:32px;border-radius:9px;background:linear-gradient(140deg,var(--brand),#37d3a2);
+    display:grid;place-items:center;color:#04140f;font-weight:800;font-size:15px;flex:0 0 auto}
+  .ttl{min-width:0}
+  .ttl h1{margin:0;font-size:14px;font-weight:700;letter-spacing:.2px;white-space:nowrap}
+  .ttl p{margin:0;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .spacer{flex:1}
+  .pill{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);
+    border:1px solid var(--line);background:var(--panel);padding:4px 9px;border-radius:999px;white-space:nowrap}
+  .dot{width:6px;height:6px;border-radius:50%;background:var(--muted)}
+  .dot.on{background:var(--brand);box-shadow:0 0 0 3px rgba(18,184,134,.16)}
+  .dot.bad{background:var(--danger)}
+
+  /* ---------- 画面 ---------- */
+  main{flex:1;display:flex;flex-direction:column;gap:10px;padding:10px 12px 14px;max-width:760px;width:100%;margin:0 auto}
+  .stage{
+    position:relative;width:100%;aspect-ratio:4/3;background:#000;border-radius:16px;overflow:hidden;
+    border:1px solid var(--line);box-shadow:var(--shadow);
+  }
+  @media (orientation:landscape){ .stage{aspect-ratio:16/9;max-height:60vh} }
+  .stage video,.stage img{width:100%;height:100%;object-fit:contain;display:block;background:#000}
+  .stage img{display:none}
+  .stage.still video{display:none}
+  .stage.still img{display:block}
+  .stage.mirror video{transform:scaleX(-1)}
+  #overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+  .hud{position:absolute;left:8px;top:8px;display:flex;gap:6px;flex-wrap:wrap;pointer-events:none}
+  .chip{font:11px/1.2 var(--mono);background:rgba(4,16,12,.66);border:1px solid rgba(255,255,255,.12);
+    color:#d8efe6;padding:4px 7px;border-radius:7px;backdrop-filter:blur(6px)}
+  .chip b{color:#fff;font-weight:600}
+  .chip.warn{color:#ffd08a;border-color:rgba(245,165,36,.45)}
+  .placeholder{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;
+    color:var(--muted);font-size:13px;line-height:1.7;pointer-events:none}
+  .placeholder b{display:block;color:var(--ink);font-size:15px;margin-bottom:6px}
+
+  /* ---------- 控件 ---------- */
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px}
+  .row{display:flex;align-items:center;gap:10px}
+  .row + .row{margin-top:10px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  label.f{display:block;font-size:11px;color:var(--muted);margin-bottom:5px}
+  select,input[type=text],input[type=password],input[type=email]{
+    width:100%;background:var(--panel-2);border:1px solid var(--line);color:var(--ink);
+    border-radius:10px;padding:10px 11px;font:inherit;font-size:14px;appearance:none;
+  }
+  select{background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);
+    background-position:calc(100% - 16px) 50%,calc(100% - 11px) 50%;background-size:5px 5px,5px 5px;background-repeat:no-repeat;padding-right:32px}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;border-radius:11px;
+    padding:12px 14px;font-weight:600;font-size:14px;border:1px solid var(--line);background:var(--panel-2);min-height:44px}
+  .btn.primary{background:linear-gradient(160deg,var(--brand),var(--brand-2));border-color:transparent;color:#04140f}
+  .btn.ghost{background:transparent}
+  .btn.danger{border-color:rgba(255,92,92,.4);color:#ffb4b4;background:rgba(255,92,92,.08)}
+  .btn.wide{flex:1}
+  .btn:active{transform:translateY(1px)}
+  .btn .ico{font-size:15px;line-height:1}
+
+  .slider{display:flex;align-items:center;gap:10px}
+  input[type=range]{flex:1;-webkit-appearance:none;height:26px;background:transparent}
+  input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:#2a3d35}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;border-radius:50%;
+    background:var(--brand);margin-top:-8px;box-shadow:0 0 0 4px rgba(18,184,134,.15)}
+  .val{font:12px/1 var(--mono);color:var(--ink);min-width:44px;text-align:right}
+
+  /* ---------- 结果 ---------- */
+  .sec-hd{display:flex;align-items:center;gap:8px;margin:2px 2px -2px}
+  .sec-hd h2{margin:0;font-size:12px;color:var(--muted);font-weight:600;letter-spacing:.4px}
+  .list{display:flex;flex-direction:column;gap:7px}
+  .item{display:flex;align-items:center;gap:9px;background:var(--panel);border:1px solid var(--line);
+    border-radius:11px;padding:9px 11px}
+  .item .bar{width:4px;align-self:stretch;border-radius:2px;background:var(--brand);flex:0 0 auto}
+  .item .nm{font-size:13px;font-weight:600}
+  .item .sub{font-size:11px;color:var(--muted)}
+  .item .cf{margin-left:auto;font:12px/1 var(--mono);color:var(--ink)}
+  .empty{color:var(--muted);font-size:12px;text-align:center;padding:14px;border:1px dashed var(--line);border-radius:11px}
+
+  details.diag{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+  details.diag summary{cursor:pointer;font-size:12px;color:var(--muted);list-style:none}
+  details.diag summary::-webkit-details-marker{display:none}
+  .kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin-top:9px;font:11px/1.6 var(--mono);color:var(--muted)}
+  .kv span:nth-child(2n){color:var(--ink);text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+  .banner{display:none;gap:9px;padding:10px 12px;border-radius:12px;font-size:12px;line-height:1.6;
+    background:rgba(245,165,36,.1);border:1px solid rgba(245,165,36,.34);color:#ffd9a3}
+  .banner.on{display:flex}
+  .banner b{color:#ffe9c7}
+  .banner code{font:11px var(--mono);background:rgba(0,0,0,.3);padding:1px 4px;border-radius:4px;word-break:break-all}
+
+  /* ---------- 登录 ---------- */
+  #login{position:fixed;inset:0;z-index:60;background:rgba(6,12,10,.86);backdrop-filter:blur(6px);
+    display:none;place-items:center;padding:22px}
+  #login.on{display:grid}
+  #login .box{width:100%;max-width:360px;background:var(--panel);border:1px solid var(--line);
+    border-radius:16px;padding:18px;box-shadow:var(--shadow)}
+  #login h3{margin:0 0 4px;font-size:16px}
+  #login p{margin:0 0 14px;font-size:12px;color:var(--muted)}
+  #login .field{margin-bottom:10px}
+  #login .err{color:#ffb4b4;font-size:12px;min-height:16px;margin:6px 0 2px}
+
+  .toast{position:fixed;left:50%;bottom:calc(22px + env(safe-area-inset-bottom));transform:translate(-50%,12px);
+    background:rgba(18,32,27,.96);border:1px solid var(--line);color:var(--ink);font-size:13px;
+    padding:10px 16px;border-radius:12px;box-shadow:var(--shadow);opacity:0;pointer-events:none;
+    transition:.22s;max-width:86vw;text-align:center;z-index:80}
+  .toast.on{opacity:1;transform:translate(-50%,0)}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">慧</div>
+  <div class="ttl">
+    <h1>实时识别 · 手机端</h1>
+    <p id="sub">摄像头取景 → 边缘推理 → 画面叠加检测框</p>
+  </div>
+  <div class="spacer"></div>
+  <span class="pill"><i class="dot" id="dot"></i><span id="statusText">待启动</span></span>
+</header>
+
+<main>
+  <div class="banner" id="secureBanner">
+    <span>⚠️</span>
+    <div>
+      <b>当前不是安全上下文（HTTPS），浏览器会禁用摄像头。</b><br />
+      改用 <code id="httpsHint">https://…/live</code> 打开，或直接使用下方「拍照识别」——
+      系统相机拍完即传，HTTP 下同样可用。
+    </div>
+  </div>
+
+  <div class="stage" id="stage">
+    <video id="video" playsinline webkit-playsinline muted autoplay></video>
+    <img id="still" alt="定格画面" />
+    <canvas id="overlay"></canvas>
+    <div class="hud">
+      <span class="chip" id="hudFps">— FPS</span>
+      <span class="chip" id="hudRtt">— ms</span>
+      <span class="chip" id="hudCount">0 目标</span>
+      <span class="chip warn" id="hudEngine" style="display:none">数字孪生</span>
+    </div>
+    <div class="placeholder" id="placeholder">
+      <div>
+        <b id="phTitle">点击下方「开启摄像头」</b>
+        <span id="phDesc">首次使用需授权相机权限；<br />HTTPS 或 localhost 下才能调用摄像头</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="grid2">
+      <div>
+        <label class="f" for="station">站点</label>
+        <select id="station"></select>
+      </div>
+      <div>
+        <label class="f" for="rate">识别频率</label>
+        <div class="slider">
+          <input type="range" id="rate" min="1" max="8" step="1" value="4" />
+          <span class="val" id="rateVal">4 fps</span>
+        </div>
+      </div>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <div style="flex:1">
+        <label class="f" for="conf">置信度下限</label>
+        <div class="slider">
+          <input type="range" id="conf" min="10" max="90" step="5" value="35" />
+          <span class="val" id="confVal">0.35</span>
+        </div>
+      </div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button class="btn primary wide" id="btnStart">
+        <span class="ico">📷</span><span>开启摄像头</span>
+      </button>
+      <button class="btn ghost" id="btnSwitch" title="切换前后摄像头" disabled>
+        <span class="ico">🔄</span>
+      </button>
+      <button class="btn ghost" id="btnFreeze" title="定格当前画面" disabled>
+        <span class="ico">❄️</span>
+      </button>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button class="btn ghost wide" id="btnShot">
+        <span class="ico">🖼️</span><span>拍照识别</span>
+      </button>
+      <button class="btn ghost wide" id="btnReport" disabled>
+        <span class="ico">📤</span><span>上报本帧</span>
+      </button>
+    </div>
+    <input type="file" id="file" accept="image/*" capture="environment" style="display:none" />
+  </div>
+
+  <div class="sec-hd">
+    <h2>当前画面</h2>
+    <span class="spacer"></span>
+    <span class="pill" id="detSummary">等待推理</span>
+  </div>
+  <div class="list" id="detList">
+    <div class="empty">还没有检测结果</div>
+  </div>
+
+  <details class="diag">
+    <summary>诊断信息 / 接入说明</summary>
+    <div class="kv" id="diagKv"></div>
+    <p style="font-size:12px;color:var(--muted);line-height:1.7;margin:10px 0 0">
+      手机访问需与服务器同一局域网：<br />
+      1) 服务器用 <code style="font:11px var(--mono)">start.ps1 -Lan -Tls</code> 启动；<br />
+      2) 手机打开 <code style="font:11px var(--mono)" id="lanHint">https://服务器IP:8443/live</code>；<br />
+      3) 自签证书首次访问需点「高级 → 继续访问」；iOS 还需在「设置 → 通用 → 关于本机 → 证书信任设置」中开启完全信任。<br />
+      摄像头不可用时，「拍照识别」始终可用。
+    </p>
+  </details>
+</main>
+
+<div id="login">
+  <div class="box">
+    <h3>登录 · 慧瞳净界</h3>
+    <p>服务已开启鉴权，手机端需登录后调用检测接口</p>
+    <div class="field"><input id="email" type="email" value="admin@demo.local" autocomplete="username" placeholder="邮箱" /></div>
+    <div class="field"><input id="password" type="password" value="Admin@12345" autocomplete="current-password" placeholder="密码" /></div>
+    <button class="btn primary wide" id="btnLogin">登录</button>
+    <div class="err" id="loginErr"></div>
+    <p style="margin:8px 0 0">演示账号：admin@demo.local / Admin@12345</p>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+const API = "/api/v1";
+// 与 YOLOv8 的 640 输入对齐: 送更大的图不会提升精度, 只会多付编码与上行耗时
+const CAPTURE_MAX = 640;
+const JPEG_QUALITY = 0.72;
+const REQ_TIMEOUT_MS = 8000;
+
+const CLS_COLOR = {
+  fire: "#ff4d4f", smoke: "#ff8a3d", overflow: "#f76b15",
+  litter: "#f5a524", mixed_waste: "#a855f7", dumping: "#3b82f6", bin: "#22c55e",
+};
+
+const $ = (id) => document.getElementById(id);
+const stage = $("stage"), video = $("video"), still = $("still"), overlay = $("overlay");
+const octx = overlay.getContext("2d");
+const cap = document.createElement("canvas");
+const capCtx = cap.getContext("2d", { willReadFrequently: false });
+
+const state = {
+  token: localStorage.getItem("ht_token") || "",
+  authRequired: false,
+  running: false,
+  mode: "live",            // live | still
+  facing: "environment",
+  rate: Number(localStorage.getItem("ht_live_rate") || 4),
+  conf: Number(localStorage.getItem("ht_live_conf") || 0.35),
+  stationId: localStorage.getItem("ht_live_station") || "",
+  dets: [],
+  lastBlob: null,
+  lastResult: null,
+  // 送检帧尺寸与序号: bbox 是相对"发出去那张图"归一化的, 画框必须用同一基准,
+  // 并用序号丢弃过期响应, 避免横竖屏切换后旧框画在新画面上
+  meta: null,
+  seq: 0,
+  inflight: false,
+  sent: 0, ok: 0, fail: 0,
+  rtts: [], serverMs: [], tsWin: [],
+  timer: null,
+  wakeLock: null,
+  lastError: "",
+};
+
+/* ------------------------------------------------------------------ */
+/* 基础工具                                                            */
+/* ------------------------------------------------------------------ */
+let toastTimer = null;
+function toast(msg) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.classList.add("on");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("on"), 2600);
+}
+
+function setStatus(text, kind) {
+  $("statusText").textContent = text;
+  const dot = $("dot");
+  dot.className = "dot" + (kind === "on" ? " on" : kind === "bad" ? " bad" : "");
+}
+
+function authHeaders(extra) {
+  return Object.assign(state.token ? { Authorization: "Bearer " + state.token } : {}, extra || {});
+}
+
+async function api(path, opts) {
+  opts = opts || {};
+  opts.headers = authHeaders(Object.assign({ "Content-Type": "application/json" }, opts.headers || {}));
+  const res = await fetch(API + path, opts);
+  if (res.status === 401) {
+    state.token = "";
+    localStorage.removeItem("ht_token");
+    showLogin("登录已过期，请重新登录");
+    throw new Error("未登录");
+  }
+  if (!res.ok) {
+    let detail = res.statusText;
+    try { const body = await res.json(); detail = body.detail || body.error || detail; } catch (e) {}
+    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+  }
+  return res.json();
+}
+
+const p50 = (arr) => {
+  if (!arr.length) return 0;
+  const s = arr.slice().sort((a, b) => a - b);
+  return s[Math.floor(s.length / 2)];
+};
+
+/* ------------------------------------------------------------------ */
+/* 登录                                                                */
+/* ------------------------------------------------------------------ */
+function showLogin(msg) {
+  $("login").classList.add("on");
+  if (msg) $("loginErr").textContent = msg;
+}
+
+async function doLogin() {
+  const email = $("email").value.trim();
+  const password = $("password").value;
+  $("loginErr").textContent = "";
+  try {
+    const body = new URLSearchParams({ username: email, password: password });
+    const res = await fetch(API + "/auth/jwt/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: body,
+    });
+    if (!res.ok) throw new Error("邮箱或密码不正确");
+    const data = await res.json();
+    state.token = data.access_token;
+    localStorage.setItem("ht_token", state.token);
+    $("login").classList.remove("on");
+    await loadStations();
+  } catch (e) {
+    $("loginErr").textContent = e.message || "登录失败";
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 站点                                                                */
+/* ------------------------------------------------------------------ */
+async function loadStations() {
+  const list = await api("/stations");
+  const sel = $("station");
+  sel.innerHTML = "";
+  const usable = (list || []).filter((s) => !s.disabled);
+  if (!usable.length) {
+    sel.innerHTML = '<option value="">（无可用站点）</option>';
+    toast("没有可用站点，请先在控制台创建");
+    return;
+  }
+  for (const s of usable) {
+    const opt = document.createElement("option");
+    opt.value = s.id;
+    // 只显示名称: 手机上「名称（ID）」会被下拉框截断, ID 留在 option.value 与诊断里
+    opt.textContent = s.name;
+    sel.appendChild(opt);
+  }
+  if (state.stationId && usable.some((s) => s.id === state.stationId)) {
+    sel.value = state.stationId;
+  } else {
+    state.stationId = usable[0].id;
+    sel.value = state.stationId;
+  }
+  sel.addEventListener("change", () => {
+    state.stationId = sel.value;
+    localStorage.setItem("ht_live_station", state.stationId);
+    clearResult();
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* 摄像头                                                              */
+/* ------------------------------------------------------------------ */
+function cameraSupported() {
+  return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+}
+
+function explainCameraError(err) {
+  const name = (err && err.name) || "";
+  if (name === "NotAllowedError" || name === "SecurityError") {
+    return "摄像头权限被拒绝。请在浏览器地址栏的站点设置里允许相机，或改用「拍照识别」。";
+  }
+  if (name === "NotFoundError" || name === "OverconstrainedError") {
+    return "没有找到可用的摄像头，请改用「拍照识别」。";
+  }
+  if (name === "NotReadableError") {
+    return "摄像头被其他应用占用（微信/相机/会议软件），请关闭后重试。";
+  }
+  if (!window.isSecureContext) {
+    return "浏览器要求 HTTPS 才能调用摄像头，请用 https 地址访问或改用「拍照识别」。";
+  }
+  return "无法启动摄像头：" + (err && err.message ? err.message : name || "未知错误");
+}
+
+async function startCamera() {
+  if (!cameraSupported()) {
+    toast(explainCameraError({ name: "" }));
+    return;
+  }
+  stopLoop();
+  setStatus("启动中", "");
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: {
+        facingMode: state.facing === "user" ? "user" : { ideal: "environment" },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+        frameRate: { ideal: 30, max: 30 },
+      },
+    });
+    video.srcObject = stream;
+    video.classList.remove("hidden");
+    await video.play();
+    // 系统回收/拔出/被其他应用抢占时, 轨道会自行结束; 这里给出明确提示而不是静默黑屏
+    const track = stream.getVideoTracks()[0];
+    if (track) {
+      track.addEventListener("ended", () => {
+        if (!state.running) return;
+        stopCamera();
+        toast("摄像头已断开（可能被其他应用占用），请重新开启");
+      });
+    }
+    stage.classList.remove("still");
+    state.mode = "live";
+    state.running = true;
+    $("placeholder").style.display = "none";
+    $("btnStart").innerHTML = '<span class="ico">⏹</span><span>停止</span>';
+    $("btnStart").classList.remove("primary");
+    $("btnStart").classList.add("danger");
+    $("btnSwitch").disabled = false;
+    $("btnFreeze").disabled = false;
+    stage.classList.toggle("mirror", state.facing === "user");
+    setStatus("识别中", "on");
+    requestWakeLock();
+    resizeOverlay();
+    schedule(0);
+  } catch (err) {
+    state.running = false;
+    setStatus("失败", "bad");
+    state.lastError = (err && err.name) || String(err);
+    toast(explainCameraError(err));
+    console.warn("getUserMedia failed", err);
+  }
+}
+
+function stopCamera() {
+  stopLoop();
+  state.running = false;
+  if (video.srcObject) {
+    video.srcObject.getTracks().forEach((t) => t.stop());
+    video.srcObject = null;
+  }
+  releaseWakeLock();
+  clearResult();
+  setStatus("已停止", "");
+  $("btnStart").innerHTML = '<span class="ico">📷</span><span>开启摄像头</span>';
+  $("btnStart").classList.add("primary");
+  $("btnStart").classList.remove("danger");
+  $("btnSwitch").disabled = true;
+  $("btnFreeze").disabled = true;
+  $("placeholder").style.display = "grid";
+  $("phTitle").textContent = "摄像头已停止";
+  $("phDesc").innerHTML = "点击「开启摄像头」继续，或用「拍照识别」单张检测";
+}
+
+async function switchCamera() {
+  state.facing = state.facing === "user" ? "environment" : "user";
+  if (state.running) await startCamera();
+}
+
+async function requestWakeLock() {
+  try {
+    if ("wakeLock" in navigator) state.wakeLock = await navigator.wakeLock.request("screen");
+  } catch (e) { /* 不支持或被拒绝时忽略 */ }
+}
+function releaseWakeLock() {
+  if (state.wakeLock) { state.wakeLock.release().catch(() => {}); state.wakeLock = null; }
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && state.running) requestWakeLock();
+});
+
+/* ------------------------------------------------------------------ */
+/* 取帧与推理                                                          */
+/* ------------------------------------------------------------------ */
+function stopLoop() {
+  if (state.timer) { clearTimeout(state.timer); state.timer = null; }
+}
+
+function schedule(delay) {
+  stopLoop();
+  if (!state.running) return;
+  state.timer = setTimeout(loop, delay);
+}
+
+async function loop() {
+  if (!state.running) return;
+  if (document.hidden) { schedule(600); return; }
+  const started = performance.now();
+  if (!state.inflight) {
+    try { await detectCurrentFrame(); } catch (e) { console.warn(e); }
+  }
+  const interval = 1000 / Math.max(1, state.rate);
+  schedule(Math.max(0, interval - (performance.now() - started)));
+}
+
+function captureFrame() {
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw || !vh) return Promise.resolve(null);
+  const scale = Math.min(1, CAPTURE_MAX / Math.max(vw, vh));
+  cap.width = Math.max(1, Math.round(vw * scale));
+  cap.height = Math.max(1, Math.round(vh * scale));
+  capCtx.drawImage(video, 0, 0, cap.width, cap.height);
+  // 记录"发出去那张图"的基准尺寸: bbox 相对它归一化, 画框必须用同一基准
+  const meta = { iw: cap.width, ih: cap.height, aspect: cap.width / cap.height };
+  return new Promise((resolve) => {
+    const done = (b) => resolve(b ? { blob: b, meta: meta } : null);
+    if (cap.toBlob) cap.toBlob(done, "image/jpeg", JPEG_QUALITY);
+    else done(dataUrlToBlob(cap.toDataURL("image/jpeg", JPEG_QUALITY)));
+  });
+}
+
+function dataUrlToBlob(url) {
+  const parts = url.split(",");
+  const mime = (parts[0].match(/:(.*?);/) || [])[1] || "image/jpeg";
+  const bin = atob(parts[1]);
+  const buf = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+  return new Blob([buf], { type: mime });
+}
+
+async function detectCurrentFrame() {
+  const shot = await captureFrame();
+  if (!shot) return;
+  await detectBlob(shot.blob, shot.meta);
+}
+
+async function detectBlob(blob, meta) {
+  if (!state.stationId) { toast("请先选择站点"); return; }
+  state.inflight = true;
+  state.sent += 1;
+  state.lastBlob = blob;
+  if (meta) state.meta = meta;
+  const t0 = performance.now();
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), REQ_TIMEOUT_MS);
+  try {
+    const url = API + "/live/detect?station_id=" + encodeURIComponent(state.stationId) +
+      "&conf=" + state.conf.toFixed(2);
+    const res = await fetch(url, {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "image/jpeg" }),
+      body: blob,
+      signal: ctl.signal,
+    });
+    if (res.status === 401) {
+      state.token = "";
+      localStorage.removeItem("ht_token");
+      showLogin("登录已过期，请重新登录");
+      stopCamera();
+      return;
+    }
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || ("HTTP " + res.status));
+    const rtt = performance.now() - t0;
+    state.ok += 1;
+    state.rtts.push(rtt); if (state.rtts.length > 40) state.rtts.shift();
+    state.serverMs.push(data.server_ms || 0); if (state.serverMs.length > 40) state.serverMs.shift();
+    state.lastResult = data;
+    state.dets = data.detections || [];
+    renderResult();
+    draw();
+    $("btnReport").disabled = !state.lastBlob;
+  } catch (err) {
+    state.fail += 1;
+    if (err && err.name === "AbortError") {
+      state.lastError = "请求超时";
+    } else {
+      state.lastError = (err && err.message) || "请求失败";
+    }
+  } finally {
+    clearTimeout(timer);
+    state.inflight = false;
+    updateDiag();
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 叠加绘制                                                            */
+/* ------------------------------------------------------------------ */
+function resizeOverlay() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = stage.clientWidth, h = stage.clientHeight;
+  if (overlay.width !== Math.round(w * dpr) || overlay.height !== Math.round(h * dpr)) {
+    overlay.width = Math.round(w * dpr);
+    overlay.height = Math.round(h * dpr);
+  }
+  draw();
+}
+
+const MIRRORED = () => state.mode === "live" && state.facing === "user";
+
+function draw() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cw = stage.clientWidth, ch = stage.clientHeight;
+  octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  octx.clearRect(0, 0, cw, ch);
+  if (!state.dets.length) return;
+
+  const el = state.mode === "still" ? still : video;
+  const vw = el.videoWidth || el.naturalWidth || 0;
+  const vh = el.videoHeight || el.naturalHeight || 0;
+  if (!vw || !vh) return;
+  // 送检帧与当前画面比例不一致(横竖屏切换/前后摄切换)时先不画, 等下一帧结果,
+  // 否则旧框会按新比例铺开, 看起来"框飘了"
+  if (state.meta && Math.abs(state.meta.aspect - vw / vh) > 0.03) return;
+
+  // object-fit: contain 的内容区：等比缩放到容器内并居中
+  const scale = Math.min(cw / vw, ch / vh);
+  const dw = vw * scale, dh = vh * scale;
+  const dx = (cw - dw) / 2, dy = (ch - dh) / 2;
+  const mirror = MIRRORED();
+
+  for (const d of state.dets) {
+    const b = d.bbox || [0, 0, 0, 0];
+    let x1 = dx + b[0] * dw;
+    let y1 = dy + b[1] * dh;
+    let x2 = dx + b[2] * dw;
+    let y2 = dy + b[3] * dh;
+    if (mirror) { const nx1 = cw - x2; x2 = cw - x1; x1 = nx1; }
+    const w = Math.max(2, x2 - x1), h = Math.max(2, y2 - y1);
+    const color = CLS_COLOR[d.class_key] || "#e9f3ef";
+
+    octx.save();
+    octx.lineWidth = 2;
+    octx.strokeStyle = color;
+    octx.shadowColor = color;
+    octx.shadowBlur = 8;
+    octx.strokeRect(x1, y1, w, h);
+    octx.shadowBlur = 0;
+    octx.fillStyle = hexA(color, 0.12);
+    octx.fillRect(x1, y1, w, h);
+
+    const label = labelOf(d);
+    octx.font = "600 11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace";
+    const tw = octx.measureText(label).width;
+    const padX = 5, bh = 18, bw = tw + padX * 2;
+    let by = y1 - bh - 2;
+    if (by < 2) by = y1 + 2;
+    let bx = Math.min(Math.max(2, x1), cw - bw - 2);
+    octx.fillStyle = color;
+    roundRect(octx, bx, by, bw, bh, 4);
+    octx.fill();
+    octx.fillStyle = "#06120e";
+    octx.textBaseline = "middle";
+    octx.fillText(label, bx + padX, by + bh / 2 + 0.5);
+    octx.restore();
+  }
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function hexA(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return "rgba(" + ((n >> 16) & 255) + "," + ((n >> 8) & 255) + "," + (n & 255) + "," + a + ")";
+}
+
+function labelOf(d) {
+  let name = d.class_name || d.class_key;
+  if (d.bin_type_name) name = d.bin_type_name;
+  const conf = d.confidence != null ? Number(d.confidence).toFixed(2) : "";
+  return name + (conf ? " " + conf : "");
+}
+
+/* ------------------------------------------------------------------ */
+/* 结果面板                                                            */
+/* ------------------------------------------------------------------ */
+function renderResult() {
+  const r = state.lastResult || {};
+  $("hudFps").innerHTML = "<b>" + fpsNow() + "</b> FPS";
+  $("hudRtt").innerHTML = "<b>" + Math.round(p50(state.rtts)) + "</b> ms";
+  $("hudCount").innerHTML = "<b>" + state.dets.length + "</b> 目标";
+  const twin = (r.engine || "").indexOf("twin") === 0;
+  $("hudEngine").style.display = twin ? "" : "none";
+  $("detSummary").textContent = state.dets.length ? "推理 " + (r.server_ms != null ? r.server_ms + " ms" : "—") : "本帧无目标";
+
+  const list = $("detList");
+  if (!state.dets.length) {
+    list.innerHTML = '<div class="empty">本帧未检出目标，试着对准垃圾桶或地面垃圾</div>';
+    return;
+  }
+  const sorted = state.dets.slice().sort((a, b) => b.confidence - a.confidence);
+  list.innerHTML = "";
+  for (const d of sorted) {
+    const color = CLS_COLOR[d.class_key] || "#12b886";
+    const row = document.createElement("div");
+    row.className = "item";
+    const sub = [d.class_key, d.bin_type_name && d.class_key === "bin" ? "" : (d.related_bin_type_name || "")]
+      .filter(Boolean).join(" · ");
+    row.innerHTML =
+      '<i class="bar" style="background:' + color + '"></i>' +
+      '<div><div class="nm">' + esc(d.class_name || d.class_key) + "</div>" +
+      '<div class="sub">' + esc(sub || d.model || "") + "</div></div>" +
+      '<div class="cf">' + Number(d.confidence || 0).toFixed(2) + "</div>";
+    list.appendChild(row);
+  }
+}
+
+function clearResult() {
+  state.dets = [];
+  state.lastResult = null;
+  state.tsWin = [];
+  $("hudFps").innerHTML = "<b>0</b> FPS";
+  $("hudCount").innerHTML = "<b>0</b> 目标";
+  $("hudEngine").style.display = "none";
+  $("detList").innerHTML = '<div class="empty">还没有检测结果</div>';
+  $("detSummary").textContent = "等待推理";
+  draw();
+}
+
+function fpsNow() {
+  const now = performance.now();
+  state.tsWin.push(now);
+  while (state.tsWin.length && now - state.tsWin[0] > 3000) state.tsWin.shift();
+  if (state.tsWin.length < 2) return state.ok ? "—" : "0";
+  return (state.tsWin.length / ((now - state.tsWin[0]) / 1000)).toFixed(1);
+}
+
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+/* ------------------------------------------------------------------ */
+/* 定格 / 拍照                                                         */
+/* ------------------------------------------------------------------ */
+async function freeze() {
+  if (!state.running) return;
+  const shot = await captureFrame();
+  if (!shot) return;
+  showStill(shot.blob);
+  stopLoop();
+  state.running = false;
+  if (video.srcObject) { video.srcObject.getTracks().forEach((t) => t.stop()); video.srcObject = null; }
+  releaseWakeLock();
+  setStatus("已定格", "");
+  $("btnStart").innerHTML = '<span class="ico">📷</span><span>继续识别</span>';
+  $("btnStart").classList.add("primary");
+  $("btnStart").classList.remove("danger");
+  await detectBlob(shot.blob, shot.meta);
+}
+
+function showStill(blob) {
+  const url = URL.createObjectURL(blob);
+  still.onload = () => { resizeOverlay(); };
+  still.src = url;
+  stage.classList.add("still");
+  state.mode = "still";
+  // 静帧模式直接用 naturalWidth/Height 作基准, 不需要上传帧的尺寸守卫
+  state.meta = null;
+  $("placeholder").style.display = "none";
+}
+
+function shootFile(file) {
+  if (!file) return;
+  stopCamera();
+  const url = URL.createObjectURL(file);
+  still.onload = () => resizeOverlay();
+  still.src = url;
+  stage.classList.add("still");
+  state.mode = "still";
+  state.meta = null;
+  state.running = false;
+  $("placeholder").style.display = "none";
+  setStatus("单张识别", "");
+  detectBlob(file);
+}
+
+/* ------------------------------------------------------------------ */
+/* 上报本帧（进入业务流水线）                                           */
+/* ------------------------------------------------------------------ */
+async function reportFrame() {
+  if (!state.lastBlob) { toast("还没有可上报的画面"); return; }
+  if (!state.stationId) { toast("请先选择站点"); return; }
+  $("btnReport").disabled = true;
+  try {
+    const fd = new FormData();
+    fd.append("file", state.lastBlob, "live-" + Date.now() + ".jpg");
+    const res = await fetch(API + "/stations/" + encodeURIComponent(state.stationId) + "/frames", {
+      method: "POST",
+      headers: authHeaders(),
+      body: fd,
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || ("HTTP " + res.status));
+    const cases = data.cases || [];
+    const decisions = data.decisions || [];
+    if (cases.length) {
+      toast("已上报：触发 " + cases.length + " 条工单动作（" + cases.map((c) => c.action).join("/") + "）");
+    } else if (decisions.length) {
+      toast("已上报：规则引擎判定 " + decisions.map((d) => d.action).join("/"));
+    } else {
+      toast("已上报本帧，未触发事件（帧号 " + (data.frame_id || "").slice(-6) + "）");
+    }
+  } catch (e) {
+    toast("上报失败：" + (e.message || "未知错误"));
+  } finally {
+    $("btnReport").disabled = false;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 诊断                                                                */
+/* ------------------------------------------------------------------ */
+function updateDiag() {
+  const r = state.lastResult || {};
+  const rows = [
+    ["safe_context", String(window.isSecureContext)],
+    ["camera_api", cameraSupported() ? "available" : "missing"],
+    ["resolution", video.videoWidth ? video.videoWidth + "x" + video.videoHeight : "—"],
+    ["capture", cap.width ? cap.width + "x" + cap.height : "—"],
+    ["engine", r.engine || "—"],
+    ["detector", r.detector || "—"],
+    ["server_ms_p50", state.serverMs.length ? p50(state.serverMs).toFixed(1) : "—"],
+    ["rtt_p50", state.rtts.length ? p50(state.rtts).toFixed(0) : "—"],
+    ["sent/ok/fail", state.sent + "/" + state.ok + "/" + state.fail],
+    ["last_error", state.lastError || "—"],
+  ];
+  $("diagKv").innerHTML = rows.map((kv) => "<span>" + esc(kv[0]) + "</span><span>" + esc(kv[1]) + "</span>").join("");
+}
+
+/* ------------------------------------------------------------------ */
+/* 启动                                                                */
+/* ------------------------------------------------------------------ */
+async function bootstrap() {
+  $("rate").value = state.rate;
+  $("rateVal").textContent = state.rate + " fps";
+  $("conf").value = Math.round(state.conf * 100);
+  $("confVal").textContent = state.conf.toFixed(2);
+
+  if (!window.isSecureContext) {
+    $("secureBanner").classList.add("on");
+    $("httpsHint").textContent = "https://" + (location.hostname || "服务器IP") + ":8443/live";
+    $("lanHint").textContent = "https://" + (location.hostname || "服务器IP") + ":8443/live";
+  }
+
+  try {
+    const cfg = await fetch(API + "/auth/config").then((r) => r.json());
+    state.authRequired = !!cfg.auth_enabled;
+  } catch (e) { state.authRequired = false; }
+
+  if (state.authRequired && !state.token) { showLogin(""); return; }
+  try {
+    await loadStations();
+  } catch (e) {
+    if (String(e.message).indexOf("未登录") < 0) toast("加载站点失败：" + e.message);
+    return;
+  }
+  if (state.authRequired) {
+    // 校验 token 是否仍然有效
+    try { await api("/auth/me"); } catch (e) { return; }
+  }
+  updateDiag();
+}
+
+$("btnStart").addEventListener("click", () => {
+  if (state.running) { stopCamera(); return; }
+  if (state.mode === "still") {
+    // 定格后继续：回到实时
+    stage.classList.remove("still");
+    state.mode = "live";
+    clearResult();
+  }
+  startCamera();
+});
+$("btnSwitch").addEventListener("click", switchCamera);
+$("btnFreeze").addEventListener("click", freeze);
+$("btnShot").addEventListener("click", () => $("file").click());
+$("file").addEventListener("change", (e) => { shootFile(e.target.files && e.target.files[0]); e.target.value = ""; });
+$("btnReport").addEventListener("click", reportFrame);
+$("btnLogin").addEventListener("click", doLogin);
+$("password").addEventListener("keydown", (e) => { if (e.key === "Enter") doLogin(); });
+
+$("rate").addEventListener("input", (e) => {
+  state.rate = Number(e.target.value);
+  $("rateVal").textContent = state.rate + " fps";
+  localStorage.setItem("ht_live_rate", String(state.rate));
+});
+$("conf").addEventListener("input", (e) => {
+  state.conf = Number(e.target.value) / 100;
+  $("confVal").textContent = state.conf.toFixed(2);
+  localStorage.setItem("ht_live_conf", String(state.conf));
+});
+$("station").addEventListener("change", () => { $("btnReport").disabled = !state.lastBlob; });
+
+new ResizeObserver(() => resizeOverlay()).observe(stage);
+window.addEventListener("orientationchange", () => setTimeout(resizeOverlay, 260));
+video.addEventListener("loadedmetadata", resizeOverlay);
+still.addEventListener("load", resizeOverlay);
+
+bootstrap();
+</script>
+</body>
+</html>

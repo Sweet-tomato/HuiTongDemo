@@ -9,3 +9,6 @@ _*.py
 model/
 samples/*
 !samples/.gitkeep
+
+# ---- 本地开发证书（tools/gen_dev_cert.py 生成, 含私钥, 严禁入库）----
+certs/
