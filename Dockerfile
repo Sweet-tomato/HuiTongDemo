@@ -41,6 +41,9 @@ ARG TORCH_FINDLINKS=""
 # pip 镜像源参数化: 国内服务器构建传 --build-arg PIP_INDEX=https://mirrors.aliyun.com/pypi/simple/
 # (默认空=官方源, CI/境外零影响)
 ARG PIP_INDEX=""
+# apt 镜像源参数化: 国内服务器构建传 --build-arg APT_MIRROR=mirrors.aliyun.com
+# (deb.debian.org 从国内服务器仅 ~24KB/s, 阿里云镜像 23MB/s; 默认空=官方源)
+ARG APT_MIRROR=""
 
 # ---- 环境变量 ------------------------------------------------------------------
 # PYTHONUNBUFFERED: 日志实时输出到 docker logs
@@ -62,7 +65,13 @@ WORKDIR /app
 # ---- 运行期系统库---------------------------------------------------------------
 # opencv-python-headless 需要 libglib2.0(去掉 GUI 依赖后仍要 glib),
 # onnxruntime 的 OpenMP 算子需要 libgomp; tzdata 供日志/时区显示.
-RUN apt-get update \
+RUN if [ -n "${APT_MIRROR}" ]; then \
+        sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR}|g" \
+            /etc/apt/sources.list.d/debian.sources 2>/dev/null || \
+        sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR}|g" \
+            /etc/apt/sources.list 2>/dev/null || true; \
+    fi \
+    && apt-get update \
     && apt-get install -y --no-install-recommends libglib2.0-0 libgomp1 tzdata \
     && rm -rf /var/lib/apt/lists/*
 
