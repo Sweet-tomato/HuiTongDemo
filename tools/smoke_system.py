@@ -70,6 +70,9 @@ def main() -> int:
     models = (data or {}).get("models") or []
     check("detector loaded", code == 200 and data.get("loaded") is True and len(models) >= 1,
           json.dumps(data)[:150] if isinstance(data, dict) else str(code))
+    bin_color = (data or {}).get("bin_color") or {}
+    check("bin_color loaded", bin_color.get("loaded") is True,
+          str(bin_color.get("errors", "?"))[:120])
 
     # 5. 任务接口契约
     code, data = req("GET", "/tasks?role=cleaner", token)

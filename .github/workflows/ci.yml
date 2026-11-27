@@ -193,7 +193,7 @@ jobs:
     if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     env:
-      BIN_COLOR_ENABLED: "0"
+      BIN_COLOR_ENABLED: "1"
       MODEL_ENABLED: "1"
       SIM_ENABLED: "0"
       REQUIRE_MODELS: "1"
@@ -203,16 +203,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: 安装依赖（精简, 无 torch）
+      - name: 安装依赖（无 torch——单独走 CPU 源钉版, PyPI 默认拉 CUDA 版 2GB+）
         run: |
           grep -vE '^(torch|torchvision|grpcio-tools)([<>!=]|$)' requirements.txt > requirements-ci.txt || true
           pip install -r requirements-ci.txt
           pip install pytest
+          pip install torch==2.14.1+cpu torchvision==0.29.1+cpu --index-url https://download.pytorch.org/whl/cpu
       - name: 下载真实模型（Release models-v1）
         run: |
           mkdir -p model/Garbage
           gh release download models-v1 --pattern best.onnx --dir model/Garbage --clobber
           gh release download models-v1 --pattern fire_smoke_p2.onnx --dir model --clobber
+          gh release download models-v1 --pattern bin_color_resnet18.pt --dir model --clobber
           ls -la model model/Garbage
       - name: 集成测试
         run: python -m pytest tests/test_integration_chain.py tests/test_integration_models.py -q
@@ -231,6 +233,7 @@ jobs:
           mkdir -p model/Garbage
           gh release download models-v1 --pattern best.onnx --dir model/Garbage --clobber
           gh release download models-v1 --pattern fire_smoke_p2.onnx --dir model --clobber
+          gh release download models-v1 --pattern bin_color_resnet18.pt --dir model --clobber
       - uses: docker/setup-buildx-action@v3
       - name: 构建镜像（层缓存）
         uses: docker/build-push-action@v6
@@ -238,7 +241,6 @@ jobs:
           context: .
           load: true
           tags: huitong-demo:ci
-          build-args: INSTALL_TORCH=0
           cache-from: type=gha,scope=huitong-system
           # PR 事件的 GITHUB_TOKEN 对 Actions Cache 只读, 导出会直接 build 失败
           # ("cache write denied: token has no writable scopes"). PR 上不写缓存,

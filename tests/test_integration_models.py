@@ -15,6 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 GARBAGE = ROOT / "model" / "Garbage" / "best.onnx"
 FIRE = ROOT / "model" / "fire_smoke_p2.onnx"
+BINCOLOR = ROOT / "model" / "bin_color_resnet18.pt"
 
 # 只有显式声明 REQUIRE_MODELS=1 的 job(集成层)缺失模型才硬挂;
 # 单元层不下载模型, 通用 CI=true 会误伤
@@ -22,7 +23,7 @@ REQUIRE_MODELS = os.environ.get("REQUIRE_MODELS", "") == "1"
 
 
 def _require_models() -> None:
-    missing = [p for p in (GARBAGE, FIRE) if not p.exists()]
+    missing = [p for p in (GARBAGE, FIRE, BINCOLOR) if not p.exists()]
     if missing:
         if REQUIRE_MODELS:
             pytest.fail(f"CI 环境模型缺失: {missing}——release models-v1 下载步骤坏了")
@@ -49,3 +50,21 @@ def test_detector_reports_loaded(api):
     _require_models()
     resp = api.get("/api/v1/health")
     assert resp.status_code == 200
+
+
+def test_bin_color_real_checkpoint():
+    """桶色 ResNet18 真权重: 纯蓝裁片必须分出 blue 系, 链路非降级态."""
+    _require_models()
+    import numpy as np
+
+    from app.perception.bin_color import BinColorService
+
+    service = BinColorService(BINCOLOR)
+    assert service.loaded, f"桶色模型未加载（torch 缺失或权重损坏）: {service.errors}"
+
+    blue = np.zeros((128, 128, 3), dtype=np.uint8)
+    blue[:, :, 0] = 210
+    results = service.classify_crops(blue, [(0.0, 0.0, 1.0, 1.0)])
+    assert results[0] is not None, "蓝桶裁片分类无输出"
+    assert results[0]["label"] == "blue", f"纯蓝裁片分出 {results[0]['label']}, 权重或预处理异常"
+    assert results[0]["bin_type"] == "recyclable"

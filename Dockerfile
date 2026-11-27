@@ -20,14 +20,24 @@
 # -v./samples:/app/samples:ro huitong-demo # 替换示例画面
 # =============================================================================
 
-FROM ghcr.io/astral-sh/uv:python3.11-bookworm-slim
+FROM astral/uv:python3.11-bookworm-slim
 
 # ---- 构建参数 -----------------------------------------------------------------
 # INSTALL_TORCH=1: 装 CPU 版 torch/torchvision(桶体颜色分类 ResNet18 需要).
 # 置 0 可跳过约 200MB 依赖, bin_color 自动降级为"未加载", 不影响主链路.
 ARG INSTALL_TORCH=1
 # torch 必须走 PyTorch 官方 CPU 源, 否则默认 PyPI 拉到的是 CUDA 版 (约 2GB+).
+# 服务器(国内)构建时改指 PyPI 镜像供依赖解析, 配合 TORCH_FINDLINKS 走阿里云 pytorch 镜像站.
 ARG TORCH_INDEX=https://download.pytorch.org/whl/cpu
+# 精确钉版: 阿里云镜像站无 PEP503 索引结构只能 --find-links, 此时 PyPI 的 CUDA 版
+# torch 与 +cpu 轮子同场竞价——不钉版 pip 按版本号选 CUDA 版(2GB+); 钉版后 +cpu
+# 本地版本段只有 find-links 源能满足, 确定性解析. torchvision 小版本与 torch 严格
+# 配对, 升级时两行一起改.
+ARG TORCH_PIN=torch==2.14.1+cpu
+ARG TORCHVISION_PIN=torchvision==0.29.1+cpu
+# 国内服务器构建传 --build-arg TORCH_FINDLINKS=https://mirrors.aliyun.com/pytorch-wheels/cpu/
+# (实测 23MB/s; pytorch.org 从国内服务器仅 195B/s 不可用)
+ARG TORCH_FINDLINKS=""
 # pip 镜像源参数化: 国内服务器构建传 --build-arg PIP_INDEX=https://mirrors.aliyun.com/pypi/simple/
 # (默认空=官方源, CI/境外零影响)
 ARG PIP_INDEX=""
@@ -68,7 +78,7 @@ COPY requirements.txt ./
 # 3) INSTALL_TORCH=0 时用与 CI 相同的方式剔除 torch 行再装其余依赖.
 RUN grep -vE '^grpcio-tools([<>!=]|$)' requirements.txt > /tmp/requirements-runtime.txt \
     && if [ "${INSTALL_TORCH}" = "1" ]; then \
-        uv pip install --system --index-url "${TORCH_INDEX}" torch torchvision \
+        uv pip install --system --index-url "${TORCH_INDEX}" ${TORCH_FINDLINKS:+--find-links "${TORCH_FINDLINKS}"} "${TORCH_PIN}" "${TORCHVISION_PIN}" \
         && uv pip install --system ${PIP_INDEX:+--index-url "$PIP_INDEX"} -r /tmp/requirements-runtime.txt; \
     else \
         grep -vE '^(torch|torchvision)([<>!=]|$)' /tmp/requirements-runtime.txt > /tmp/requirements-slim.txt \
