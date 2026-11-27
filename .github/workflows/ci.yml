@@ -240,7 +240,10 @@ jobs:
           tags: huitong-demo:ci
           build-args: INSTALL_TORCH=0
           cache-from: type=gha,scope=huitong-system
-          cache-to: type=gha,mode=max,scope=huitong-system
+          # PR 事件的 GITHUB_TOKEN 对 Actions Cache 只读, 导出会直接 build 失败
+          # ("cache write denied: token has no writable scopes"). PR 上不写缓存,
+          # 并给写缓存加 ignore-error 兜底, 避免缓存问题拖垮冒烟作业.
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max,scope=huitong-system,ignore-error=true' || '' }}
       - name: 启动容器
         run: |
           echo "JWT_SECRET=$(openssl rand -hex 32)" > /tmp/ht.env
