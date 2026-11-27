@@ -308,15 +308,26 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
         fillRatio: state.station?.fillRatio,
       );
       if (!mounted) return;
-      final cases = (resp['cases'] as List?)?.length ?? 0;
+      // 服务端的 cases 里混着「新建」和「延续已有工单」两类，action 字段区分：
+      // pushed/merged 是本次新产生的，sustain/aggregate 只是给已有工单累加。
+      // 一律说成「新建」会让人以为工单数涨了，实际并没有。
+      final rawCases = (resp['cases'] as List?) ?? const [];
+      int countWhere(Set<String> actions) => rawCases
+          .whereType<Map>()
+          .where((e) => actions.contains(e['action']?.toString()))
+          .length;
+      final created = countWhere({'pushed', 'merged'});
+      final sustained = countWhere({'sustain', 'aggregate'});
       final dets = (resp['detections'] as List?)?.length ?? 0;
       final decisions = (resp['decisions'] as List?)?.length ?? 0;
-      showToast(
-        context,
-        cases > 0
-            ? '已上报：新建 $cases 张工单（命中 $decisions 条规则）'
-            : '已上报：检出 $dets 个目标，本轮未达建单条件',
-      );
+
+      final message = switch ((created, sustained, decisions)) {
+        (> 0, _, _) => '已上报：新建 $created 张工单（命中 $decisions 条规则）',
+        (_, > 0, _) => '已上报：延续 $sustained 张已有工单',
+        (_, _, > 0) => '已上报：命中 $decisions 条规则，未新建工单',
+        _ => '已上报：检出 $dets 个目标，未达建单条件',
+      };
+      showToast(context, message);
     } on ApiException catch (e) {
       if (mounted) showToast(context, e.message, error: true);
     } catch (e) {
