@@ -1,0 +1,49 @@
+name: CD
+
+# 手动触发型部署: Actions 页点 Run workflow 才执行, 节奏完全人工控制.
+# 链路: 源码 rsync 到服务器 → 服务器本地构建(层缓存秒级) → 滚动替换容器 →
+#       黑盒冒烟验收 → 失败自动回滚上一镜像.
+# 不走镜像仓库: ghcr.io 从国内服务器不可达, docker.io 涓流——服务器自构建最快最稳.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "部署的 git 引用(分支/tag/commit)"
+        default: main
+        required: true
+
+jobs:
+  deploy:
+    name: 部署到腾讯云服务器
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: 准备 SSH
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          echo "${{ secrets.DEPLOY_SSH_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "${{ secrets.SERVER_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: 同步源码到服务器
+        run: |
+          SSH="ssh -i ~/.ssh/deploy_key -o BatchMode=yes"
+          rsync -az --delete -e "$SSH" \
+            --exclude '.git' --exclude '.venv' --exclude 'data' --exclude 'model' \
+            --exclude '__pycache__' --exclude '*.pyc' --exclude 'tests' \
+            app/ requirements.txt Dockerfile .dockerignore samples/ tools/ \
+            root@${{ secrets.SERVER_HOST }}:/opt/huitong/src/ 2>/dev/null || {
+            # rsync 可能未装于服务器, 退化 tar+ssh 管道
+            tar czf - app requirements.txt Dockerfile .dockerignore samples tools | \
+              $SSH root@${{ secrets.SERVER_HOST }} \
+              "mkdir -p /opt/huitong/src && tar xzf - -C /opt/huitong/src"
+          }
+
+      - name: 上传并执行远端部署脚本
+        run: |
+          scp -i ~/.ssh/deploy_key -o BatchMode=yes tools/deploy_remote.sh             root@${{ secrets.SERVER_HOST }}:/opt/huitong/deploy_remote.sh
+          ssh -i ~/.ssh/deploy_key -o BatchMode=yes root@${{ secrets.SERVER_HOST }}             "bash /opt/huitong/deploy_remote.sh"

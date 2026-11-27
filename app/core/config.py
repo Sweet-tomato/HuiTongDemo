@@ -243,6 +243,11 @@ class Settings:
     # 自动探测时把过大的源（如 4K）等比压到最长边上限, 避免每帧搬运 20MB+
     rtsp_max_dim: int = _env_int_range("RTSP_MAX_DIM", 1280, 0, 7680)
 
+    # CORS 允许来源 (逗号分隔): 小程序 H5 原型等跨域前端联调用;
+    # 默认 * 是演示口径 -- 认证走 Bearer 头而非 Cookie, 浏览器不会自动带凭据, 风险有限;
+    # 生产部署应收紧为具体前端域名. 同源伺服 (控制台 / /static/miniprogram.html) 不经过 CORS.
+    cors_origins: str = os.environ.get("CORS_ORIGINS", "*")
+
     # 认证与授权 (fastapi-users + Casbin; 默认关闭, 开启后强制登录与数据范围)
     auth_enabled: bool = _env_bool("AUTH_ENABLED", False)
     jwt_secret: str = os.environ.get("JWT_SECRET", "huitong-dev-secret-change-me-in-prod")

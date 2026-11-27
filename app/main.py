@@ -7,6 +7,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -53,6 +55,20 @@ def create_app() -> FastAPI:
         ),
         lifespan=lifespan,
     )
+    # 控制台 2.5s 轮询的 overview/metrics JSON 动辄几十 KB, gzip 后约剩 1/5~1/10;
+    # 公网中转部署下流量就是成本. 1KB 以下小响应不值得压缩
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
+    # 小程序 H5 原型等跨域前端联调; 后注册=最外层, preflight 在进入 gzip/路由前短路.
+    # 认证走 Bearer 头不用 Cookie, allow_credentials 保持 False.
+    origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
+    if origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=origins,
+            allow_credentials=False,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
     settings.upload_dir.mkdir(parents=True, exist_ok=True)
     static_dir = BASE_DIR / "static"
     static_dir.mkdir(parents=True, exist_ok=True)
