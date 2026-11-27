@@ -61,6 +61,32 @@ def limit_image_size(image: Any, max_dim: int) -> Any:
     return cv2.resize(image, target, interpolation=cv2.INTER_AREA)
 
 
+def detection_payload(detection: Any) -> dict[str, Any]:
+    """检测结果的对外 JSON 形状.
+
+    控制台的工单链路与手机端实时预览共用同一份字段定义, 避免两处各写一套
+    导致 class_name/桶体属性在其中一处缺失.
+    """
+    return {
+        "class_key": detection.class_key,
+        "class_name": (
+            "垃圾桶"
+            if detection.class_key == "bin"
+            else taxonomy.EVENT_SPECS.get(detection.class_key, taxonomy.spec("litter")).name
+        ),
+        "confidence": detection.confidence,
+        "bbox": list(detection.bbox),
+        "model": detection.model,
+        "latency_ms": detection.latency_ms,
+        "bin_color": getattr(detection, "bin_color", None),
+        "bin_type": getattr(detection, "bin_type", None),
+        "bin_type_name": getattr(detection, "bin_type_name", None),
+        "track_id": getattr(detection, "track_id", None),
+        "related_bin_type": getattr(detection, "related_bin_type", None),
+        "related_bin_type_name": getattr(detection, "related_bin_type_name", None),
+    }
+
+
 class Pipeline:
     def __init__(self, store: Store) -> None:
         self.store = store
@@ -917,26 +943,9 @@ class Pipeline:
                 break
         return alerts
 
-    @staticmethod
-    def _det_payload(detection: Any) -> dict[str, Any]:
-        return {
-            "class_key": detection.class_key,
-            "class_name": (
-                "垃圾桶"
-                if detection.class_key == "bin"
-                else taxonomy.EVENT_SPECS.get(detection.class_key, taxonomy.spec("litter")).name
-            ),
-            "confidence": detection.confidence,
-            "bbox": list(detection.bbox),
-            "model": detection.model,
-            "latency_ms": detection.latency_ms,
-            "bin_color": getattr(detection, "bin_color", None),
-            "bin_type": getattr(detection, "bin_type", None),
-            "bin_type_name": getattr(detection, "bin_type_name", None),
-            "track_id": getattr(detection, "track_id", None),
-            "related_bin_type": getattr(detection, "related_bin_type", None),
-            "related_bin_type_name": getattr(detection, "related_bin_type_name", None),
-        }
+    # 对外载荷统一由模块级 detection_payload 定义, 这里保留静态方法别名,
+    # 既有的 self._det_payload(...) 调用与测试无需改动
+    _det_payload = staticmethod(detection_payload)
 
     @staticmethod
     def _bin_payload(detection: Any) -> dict[str, Any]:

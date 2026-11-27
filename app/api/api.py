@@ -6,6 +6,7 @@ import base64
 import csv
 import io
 import re
+import time
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
@@ -16,7 +17,7 @@ from fastapi.responses import FileResponse, Response
 
 from app.core import taxonomy
 from app.core.config import settings
-from app.pipeline import taxonomy_payload
+from app.pipeline import detection_payload, limit_image_size, taxonomy_payload
 from app.api.schemas import (    AckRequest,
     CaseDetailOut,
     CaseOut,
@@ -469,6 +470,80 @@ def detect_json(request: Request, payload: FrameIngestRequest, actor: Actor = De
         return ctx.pipeline.ingest_frame(frame)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+# --------------------------------------------------------------------------- #
+# 手机端实时识别: 只做推理, 不进业务流水线
+# --------------------------------------------------------------------------- #
+# 预览帧是逐帧连发的临时数据, 4MB 足够 1280 长边的 JPEG; 再大只会拖慢解码
+LIVE_MAX_BYTES = 4_000_000
+
+
+@router.post("/live/detect", tags=["感知层"])
+async def live_detect(
+    request: Request,
+    station_id: str = Query(..., min_length=1, description="站点 ID"),
+    conf: float = Query(0.0, ge=0.0, le=1.0, description="置信度下限，仅过滤响应，不改模型阈值"),
+    actor: Actor = Depends(require_permission("/detect", "write")),
+) -> dict:
+    """手机浏览器逐帧调用：请求体为 JPEG/PNG 原始字节，返回归一化检测框。
+
+    与 `POST /detections` 的关键区别是**不进入业务流水线**：不写 frames 台账、
+    不过规则引擎、不建单、不推送。移动端预览按 3~5 fps 连发，若走 /detections
+    会在几秒内制造大量工单并触发 VLM 研判，因此单开一条只读推理通道。
+
+    返回的 bbox 为 `[x1/W, y1/H, x2/W, y2/H]`，与前端画布尺寸无关，手机横竖屏
+    切换后前端只需重算映射，不必重新请求。
+    """
+    require_station(actor, station_id)
+    ctx = ctx_of(request)
+    station = ctx.store.get_station(station_id)
+    if station is None:
+        raise HTTPException(status_code=404, detail=f"未知站点 {station_id}")
+
+    raw = await request.body()
+    if not raw:
+        raise HTTPException(status_code=400, detail="请求体为空，请提交 JPEG/PNG 原始字节")
+    if len(raw) > LIVE_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="画面过大，请压缩到 4MB 以内再传")
+
+    started = time.perf_counter()
+    image = await run_in_threadpool(_decode_image_bytes, raw)
+    if image is None:
+        raise HTTPException(status_code=400, detail="无法解析画面，请使用 JPEG/PNG")
+    # 手机原图常见 3~4K, 先按 INGEST_MAX_DIM 收敛长边: 模型侧本来就要 letterbox,
+    # 缩小不改变归一化坐标, 但能省掉一半以上的解码与缩放内存带宽
+    image = limit_image_size(image, settings.ingest_max_dim)
+    height, width = image.shape[:2]
+    frame = FramePacket(
+        station_id=station_id,
+        ts=now(),
+        frame_id=new_frame_id(),
+        width=int(width),
+        height=int(height),
+        # 数字孪生兜底检测器按负荷生成框; 真实模型路径不读这个字段
+        fill_ratio=station.fill_ratio,
+        source="camera",
+        image=image,
+    )
+    detections = await run_in_threadpool(ctx.pipeline.detector.detect, frame)
+    server_ms = round((time.perf_counter() - started) * 1000, 1)
+    kept = [d for d in detections if d.confidence >= conf]
+    engine = frame.meta.get("engine", "twin")
+    return {
+        "station_id": station_id,
+        "station_name": station.name,
+        "ts": ts(now()),
+        "engine": engine,
+        "detector": getattr(ctx.pipeline.detector, "name", "?"),
+        "width": int(width),
+        "height": int(height),
+        "server_ms": server_ms,
+        "count": len(kept),
+        "detections": [detection_payload(d) for d in kept],
+        # 明确告知调用方本接口不落库, 避免被误当成上报通道
+        "committed": False,
+    }
 
 
 @router.get("/edge/status", tags=["边缘层"])
