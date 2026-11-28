@@ -9,7 +9,10 @@ import json
 import sqlite3
 import threading
 import uuid
-from datetime import datetime, timedelta
+from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -67,6 +70,7 @@ CREATE TABLE IF NOT EXISTS cases (
 CREATE INDEX IF NOT EXISTS idx_case_status ON cases(status, created_at);
 -- 按站点拉取近期工单(list_cases / _recent_alerts / open_case_for)的高频路径
 CREATE INDEX IF NOT EXISTS idx_case_station ON cases(station_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_case_created ON cases(created_at);
 
 CREATE TABLE IF NOT EXISTS case_timeline (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -78,7 +82,7 @@ CREATE TABLE IF NOT EXISTS pushes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     case_id TEXT, channel TEXT, role TEXT, recipient TEXT,
     title TEXT, body TEXT, status TEXT, detail TEXT,
-    sent_at TEXT, latency_ms REAL, acked_at TEXT
+    started_at TEXT, sent_at TEXT, latency_ms REAL, sla_ok INTEGER, acked_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_push_case ON pushes(case_id, id);
 
@@ -169,6 +173,8 @@ CASE_LIST_COLS: tuple[str, ...] = (
     "verify", "closed_reason",
 )
 CASE_LIST_SQL: str = "SELECT " + ", ".join(CASE_LIST_COLS) + " FROM cases"
+CASE_BRIEF_SQL = ("SELECT rowid, id, station_id, station_name, event_type, level, status, role, "
+                  "created_at, escalation_due_at FROM cases")
 
 
 class Store:
@@ -190,11 +196,19 @@ class Store:
     # ------------------------------------------------------------------ #
     # 基础
     # ------------------------------------------------------------------ #
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """同一连接上的多次读写一起提交或回滚，期间不做网络调用。"""
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            yield
+
     def _exec(self, sql: str, params: Iterable[Any] = ()) -> sqlite3.Cursor:
         with self._lock:
-            cur = self._conn.execute(sql, tuple(params))
-            self._conn.commit()
-            return cur
+            if self._conn.in_transaction:
+                return self._conn.execute(sql, tuple(params))
+            with self._conn:
+                return self._conn.execute(sql, tuple(params))
 
     def _query(self, sql: str, params: Iterable[Any] = ()) -> list[sqlite3.Row]:
         with self._lock:
@@ -225,7 +239,7 @@ class Store:
         self.seed()
 
     def _migrate(self) -> None:
-        """轻量迁移: 老库里补 stations.rtsp_url / stations.disabled / pushes.acked_at."""
+        """给已有数据库补列；历史推送没有实测开始时间和 SLA，保留 NULL。"""
         columns = {row[1] for row in self._conn.execute("PRAGMA table_info(stations)")}
         if "rtsp_url" not in columns:
             self._conn.execute("ALTER TABLE stations ADD COLUMN rtsp_url TEXT")
@@ -234,6 +248,10 @@ class Store:
         push_cols = {row[1] for row in self._conn.execute("PRAGMA table_info(pushes)")}
         if "acked_at" not in push_cols:
             self._conn.execute("ALTER TABLE pushes ADD COLUMN acked_at TEXT")
+        if "started_at" not in push_cols:
+            self._conn.execute("ALTER TABLE pushes ADD COLUMN started_at TEXT")
+        if "sla_ok" not in push_cols:
+            self._conn.execute("ALTER TABLE pushes ADD COLUMN sla_ok INTEGER")
         fill_cols = {row[1] for row in self._conn.execute("PRAGMA table_info(fill_samples)")}
         if "source" not in fill_cols:
             self._conn.execute("ALTER TABLE fill_samples ADD COLUMN source TEXT DEFAULT 'sim'")
@@ -266,8 +284,9 @@ class Store:
     # ------------------------------------------------------------------ #
     # 站点
     # ------------------------------------------------------------------ #
-    def list_stations(self) -> list[Station]:
-        rows = self._query("SELECT * FROM stations ORDER BY code")
+    def list_stations(self, station_ids: list[str] | None = None) -> list[Station]:
+        scope, params = self._scope_sql("id", station_ids)
+        rows = self._query(f"SELECT * FROM stations{scope} ORDER BY code", params)
         return [self._to_station(r) for r in rows]
 
     def get_station(self, station_id: str) -> Station | None:
@@ -372,11 +391,26 @@ class Store:
         )
 
     def fill_samples(self, station_id: str, limit: int = 40) -> list[tuple[datetime, float]]:
+        return self.fill_samples_by_station([station_id], limit)[station_id]
+
+    def fill_samples_by_station(
+        self, station_ids: list[str], limit: int = 40,
+    ) -> dict[str, list[tuple[datetime, float]]]:
+        samples: dict[str, list[tuple[datetime, float]]] = {sid: [] for sid in station_ids}
+        if not samples:
+            return samples
+        # 每站用 (station_id, id) 索引倒取 N 个主键，只对取回的小窗口排序。
+        values = ",".join("(?)" for _ in samples)
         rows = self._query(
-            "SELECT ts, fill_ratio FROM fill_samples WHERE station_id=? ORDER BY id DESC LIMIT ?",
-            (station_id, limit),
+            f"WITH requested(sid) AS (VALUES {values}) "
+            "SELECT f.station_id, f.ts, f.fill_ratio FROM requested CROSS JOIN fill_samples f "
+            "WHERE f.id IN (SELECT id FROM fill_samples WHERE station_id=requested.sid "
+            "ORDER BY id DESC LIMIT ?) ORDER BY f.id",
+            (*samples, limit),
         )
-        return [(datetime.fromisoformat(r["ts"]), float(r["fill_ratio"])) for r in reversed(rows)]
+        for row in rows:
+            samples[row["station_id"]].append((datetime.fromisoformat(row["ts"]), float(row["fill_ratio"])))
+        return samples
 
     def recent_frames(self, limit: int = 30, station_ids: list[str] | None = None) -> list[dict[str, Any]]:
         # station_ids 为 None 表示不收窄 (内部总览用); 传空列表直接返回空,
@@ -440,8 +474,60 @@ class Store:
         cols = ", ".join(f"{k}=?" for k in data)
         self._exec(f"UPDATE cases SET {cols} WHERE id=?", (*data.values(), case_id))
 
-    def get_case(self, case_id: str) -> dict[str, Any] | None:
-        rows = self._query("SELECT * FROM cases WHERE id=?", (case_id,))
+    @staticmethod
+    def _case_filters(station_ids: list[str] | None, role: str | None, *, station_id: str | None = None,
+                      event_type: str | None = None, q: str = "") -> tuple[list[str], list[Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if station_ids is not None:
+            if not station_ids:
+                return ["1=0"], []
+            marks = ",".join("?" for _ in station_ids)
+            clauses.append(f"cases.station_id IN ({marks})")
+            params.extend(station_ids)
+        if role:
+            clauses.append("cases.role=?")
+            params.append(role)
+        if station_id:
+            clauses.append("cases.station_id=?")
+            params.append(station_id)
+        if event_type:
+            clauses.append("cases.event_type=?")
+            params.append(event_type)
+        term = q.strip().lower()
+        if term:
+            columns = ("id", "station_id", "station_name", "assignee", "event_type")
+            matches = [f"instr(lower({column}), ?) > 0" for column in columns]
+            params.extend([term] * len(columns))
+            events = [key for key, spec in taxonomy.EVENT_SPECS.items() if term in spec.name]
+            if events:
+                matches.append("event_type IN (%s)" % ",".join("?" for _ in events))
+                params.extend(events)
+            clauses.append("(" + " OR ".join(matches) + ")")
+        return clauses, params
+
+    @staticmethod
+    def _status_filter(status: str | None) -> tuple[str, tuple[str, ...]]:
+        if status == "open":
+            return "status IN (%s)" % ",".join("?" for _ in taxonomy.OPEN_CASE_STATUSES), taxonomy.OPEN_CASE_STATUSES
+        if status and status != "all":
+            return "status=?", (status,)
+        return "1=1", ()
+
+    def case_station_id(
+        self, case_id: str, *, station_ids: list[str] | None = None, role: str | None = None,
+    ) -> str | None:
+        clauses, params = self._case_filters(station_ids, role)
+        where = " AND ".join(["id=?", *clauses])
+        rows = self._query(f"SELECT station_id FROM cases WHERE {where}", (case_id, *params))
+        return rows[0]["station_id"] if rows else None
+
+    def get_case(
+        self, case_id: str, *, station_ids: list[str] | None = None, role: str | None = None,
+    ) -> dict[str, Any] | None:
+        clauses, params = self._case_filters(station_ids, role)
+        where = " AND ".join(["id=?", *clauses])
+        rows = self._query(f"SELECT * FROM cases WHERE {where}", (case_id, *params))
         return self._case_row(rows[0]) if rows else None
 
     def list_cases(
@@ -452,35 +538,52 @@ class Store:
         role: str | None = None,
         limit: int = 100,
         station_ids: list[str] | None = None,
+        q: str = "",
     ) -> list[dict[str, Any]]:
-        clauses: list[str] = []
-        params: list[Any] = []
-        if status == "open":
-            clauses.append("status IN (%s)" % ",".join("?" for _ in taxonomy.OPEN_CASE_STATUSES))
-            params.extend(taxonomy.OPEN_CASE_STATUSES)
-        elif status:
-            clauses.append("status=?")
-            params.append(status)
-        if station_id:
-            clauses.append("station_id=?")
-            params.append(station_id)
-        if station_ids is not None:
-            if not station_ids:
-                return []
-            clauses.append("station_id IN (%s)" % ",".join("?" for _ in station_ids))
-            params.extend(station_ids)
-        if event_type:
-            clauses.append("event_type=?")
-            params.append(event_type)
-        if role:
-            clauses.append("role=?")
-            params.append(role)
-        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        clauses, params = self._case_filters(station_ids, role, station_id=station_id, event_type=event_type, q=q)
+        status_sql, values = self._status_filter(status)
+        where = " AND ".join([*clauses, status_sql])
         rows = self._query(
-            f"{CASE_LIST_SQL}{where} ORDER BY created_at DESC, rowid DESC LIMIT ?",
-            (*params, limit),
+            f"{CASE_LIST_SQL} WHERE {where} ORDER BY created_at DESC, rowid DESC LIMIT ?",
+            (*params, *values, limit),
         )
         return [self._case_row(r) for r in rows]
+
+    def _brief_cases(self, clauses: list[str], params: list[Any], limit: int) -> list[dict[str, Any]]:
+        where = " AND ".join(clauses)
+        rows = self._query(
+            f"{CASE_BRIEF_SQL} WHERE {where} "
+            "ORDER BY created_at DESC, rowid DESC LIMIT ?", (*params, limit),
+        )
+        return [dict(r, event_name=taxonomy.EVENT_SPECS.get(r["event_type"], taxonomy.spec("litter")).name) for r in rows]
+
+    def case_ledger(self, *, station_ids: list[str], role: str | None, status: str, q: str,
+                    station_id: str | None, event_type: str | None, limit: int,
+                    cursor: tuple[str, int] | None, case_id: str | None) -> dict[str, Any]:
+        clauses, params = self._case_filters(station_ids, role, station_id=station_id, event_type=event_type, q=q)
+        where = " AND ".join(clauses)
+        status_sql, values = self._status_filter(status)
+        with self._lock:
+            counts = {r['status']: r['n'] for r in self._query(
+                f"SELECT status, COUNT(*) n FROM cases WHERE {where} GROUP BY status", params)}
+            clauses.append(status_sql)
+            params.extend(values)
+            if case_id:
+                clauses.append("id=?")
+                params.append(case_id)
+            if cursor:
+                clauses.append("(created_at, rowid) < (?, ?)")
+                params.extend(cursor)
+            rows = self._brief_cases(clauses, params, limit + 1)
+        counts['all'] = sum(counts.values())
+        counts['open'] = sum(counts.get(s, 0) for s in taxonomy.OPEN_CASE_STATUSES)
+        next_cursor = None
+        if len(rows) > limit:
+            rows.pop()
+            next_cursor = f"{rows[-1]['created_at']}|{rows[-1]['rowid']}"
+        for row in rows:
+            del row['rowid']
+        return {"cases": rows, "counts": counts, "total": counts.get(status, 0), "next_cursor": next_cursor}
 
     def open_case_for(self, station_id: str, event_type: str) -> dict[str, Any] | None:
         rows = self._query(
@@ -499,16 +602,18 @@ class Store:
         )[0]
         return int(row["c"])
 
-    def pending_escalation(self) -> list[dict[str, Any]]:
+    def pending_escalation(self, case_id: str | None = None) -> list[dict[str, Any]]:
+        case_filter = " AND id=?" if case_id is not None else ""
+        params = (ts(now()),) if case_id is None else (ts(now()), case_id)
         rows = self._query(
-            f"{CASE_LIST_SQL} WHERE status IN ('pushed','acked','escalated','rejected')"
+            f"{CASE_LIST_SQL} WHERE status IN ('reviewed','pushed','acked','escalated','rejected')"
             " AND escalation_due_at IS NOT NULL AND escalation_due_at<=? AND escalated<2"
-            " ORDER BY escalation_due_at LIMIT 20",  # 最逾期的先升, 积压时新到期工单不被老工单饿着
-            (ts(now()),),
+            f"{case_filter} ORDER BY escalation_due_at LIMIT 20",  # 最逾期的先升
+            params,
         )
         return [self._case_row(r) for r in rows]
 
-    def open_case_top_per_station(self) -> dict[str, dict[str, Any]]:
+    def open_case_top_per_station(self, station_ids: list[str] | None = None, role: str | None = None) -> dict[str, dict[str, Any]]:
         """每站最新一条未闭环工单 + 该站未闭环总数 (一次查询, 不随总量截断).
 
  stations_payload 曾用"全库 limit 再按站点分组": 未闭环工单超过上限时,
@@ -518,6 +623,8 @@ class Store:
  """
         cols = ", ".join(CASE_LIST_COLS)
         statuses = ",".join("?" for _ in taxonomy.OPEN_CASE_STATUSES)
+        clauses, params = self._case_filters(station_ids, role)
+        where = " AND ".join([f"status IN ({statuses})", *clauses])
         rows = self._query(
             f"""
             SELECT {cols}, open_cases FROM (
@@ -527,10 +634,10 @@ class Store:
                            PARTITION BY station_id
                            ORDER BY created_at DESC, rowid DESC
                        ) AS rn
-                FROM cases WHERE status IN ({statuses})
+                FROM cases WHERE {where}
             ) WHERE rn = 1
             """,
-            taxonomy.OPEN_CASE_STATUSES,
+            (*taxonomy.OPEN_CASE_STATUSES, *params),
         )
         return {item["station_id"]: item for item in (self._case_row(r) for r in rows)}
 
@@ -573,18 +680,24 @@ class Store:
     def add_push(
         self, case_id: str, channel: str, role: str, recipient: str,
         title: str, body: str, status: str, detail: str, latency_ms: float,
+        *, started_at: str | None = None, sent_at: str | None = None, sla_ok: bool | None = None,
     ) -> None:
-        self._exec(
-            "INSERT INTO pushes(case_id, channel, role, recipient, title, body, status, detail, sent_at, latency_ms)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (case_id, channel, role, recipient, title, body, status, detail, ts(now()), latency_ms),
-        )
+        finished_at = sent_at or ts(now())
+        with self.transaction():
+            self._exec(
+                "INSERT INTO pushes(case_id, channel, role, recipient, title, body, status, detail,"
+                " started_at, sent_at, latency_ms, sla_ok) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (case_id, channel, role, recipient, title, body, status, detail,
+                 started_at, finished_at, latency_ms, sla_ok),
+            )
+            if status == "sent":
+                self._exec("UPDATE cases SET pushed_at=? WHERE id=? AND pushed_at IS NULL", (finished_at, case_id))
 
     def push_latencies(self, limit: int = 500, station_ids: list[str] | None = None) -> list[float]:
         """只取推送时延一列, 给 /metrics 算 p95 -- 避免整行 (含推送正文) 往返."""
         if station_ids is None:
             rows = self._query(
-                "SELECT latency_ms FROM pushes WHERE status='sent' ORDER BY id DESC LIMIT ?",
+                "SELECT latency_ms FROM pushes WHERE status IN ('sent','delivered','read') ORDER BY id DESC LIMIT ?",
                 (limit,),
             )
         elif not station_ids:
@@ -593,7 +706,7 @@ class Store:
             marks = ",".join("?" for _ in station_ids)
             rows = self._query(
                 "SELECT p.latency_ms FROM pushes p JOIN cases c ON c.id = p.case_id"
-                f" WHERE p.status='sent' AND c.station_id IN ({marks}) ORDER BY p.id DESC LIMIT ?",
+                f" WHERE p.status IN ('sent','delivered','read') AND c.station_id IN ({marks}) ORDER BY p.id DESC LIMIT ?",
                 (*station_ids, limit),
             )
         return [float(r["latency_ms"] or 0.0) for r in rows]
@@ -621,20 +734,18 @@ class Store:
         limit: int = 40,
         case_id: str | None = None,
         station_ids: list[str] | None = None,
+        case_role: str | None = None,
     ) -> list[dict[str, Any]]:
+        clauses, params = self._case_filters(station_ids, case_role)
+        sql = "SELECT p.* FROM pushes p"
+        if clauses:
+            sql += " JOIN cases ON cases.id = p.case_id"
         if case_id:
-            rows = self._query("SELECT * FROM pushes WHERE case_id=? ORDER BY id DESC LIMIT ?", (case_id, limit))
-        elif station_ids is not None:
-            if not station_ids:
-                return []
-            marks = ",".join("?" for _ in station_ids)
-            rows = self._query(
-                "SELECT p.* FROM pushes p JOIN cases c ON c.id = p.case_id"
-                f" WHERE c.station_id IN ({marks}) ORDER BY p.id DESC LIMIT ?",
-                (*station_ids, limit),
-            )
-        else:
-            rows = self._query("SELECT * FROM pushes ORDER BY id DESC LIMIT ?", (limit,))
+            clauses.append("p.case_id=?")
+            params.append(case_id)
+        if clauses:
+            sql += " WHERE " + " AND ".join(clauses)
+        rows = self._query(sql + " ORDER BY p.id DESC LIMIT ?", (*params, limit))
         out = []
         for r in rows:
             item = dict(r)
@@ -646,12 +757,14 @@ class Store:
         rows = self._query("SELECT * FROM pushes WHERE id=?", (push_id,))
         return dict(rows[0]) if rows else None
 
-    def ack_push(self, push_id: int, status: str, detail: str) -> None:
+    def ack_push(self, push_id: int, status: str, detail: str) -> bool:
         """外部通道回执: 回写送达状态 + 回执时间 + 通道返回的细节."""
-        self._exec(
-            "UPDATE pushes SET status=?, detail=?, acked_at=? WHERE id=?",
-            (status, detail, ts(now()), push_id),
+        updated = self._exec(
+            "UPDATE pushes SET status=?, detail=?, acked_at=?,"
+            " sla_ok=CASE WHEN ?='failed' THEN 0 ELSE sla_ok END WHERE id=? AND acked_at IS NULL",
+            (status, detail, ts(now()), status, push_id),
         )
+        return updated.rowcount == 1
 
     def add_audit(
         self, actor_id: str, actor_name: str, role: str, action: str,
@@ -708,19 +821,55 @@ class Store:
     # ------------------------------------------------------------------ #
     # 统计
     # ------------------------------------------------------------------ #
+    def _hourly_cases(self, scope: str, params: list[Any], day: date) -> list[int]:
+        where = scope + (" AND " if scope else " WHERE ") + "created_at >= ? AND created_at < ?"
+        rows = self._query(
+            f"SELECT substr(created_at,12,2) AS hour, COUNT(*) n FROM cases{where} GROUP BY hour",
+            (*params, day.isoformat(), (day + timedelta(days=1)).isoformat()),
+        )
+        hourly = [0] * 24
+        for row in rows:
+            hour = row["hour"] or "00"
+            if hour.isdigit() and int(hour) < 24:
+                hourly[int(hour)] += row["n"]
+        return hourly
+
+    def dashboard_data(self, station_ids: list[str], day: date) -> dict[str, Any]:
+        scope, params = self._scope_sql("station_id", station_ids)
+        statuses: Counter[str] = Counter()
+        open_by_station: Counter[str] = Counter()
+        with self._lock:
+            for row in self._query(f"SELECT station_id, status, COUNT(*) n FROM cases{scope} "
+                                   "GROUP BY station_id, status", params):
+                statuses[row["status"]] += row["n"]
+                if row["status"] in taxonomy.OPEN_CASE_STATUSES:
+                    open_by_station[row["station_id"]] += row["n"]
+            hourly = self._hourly_cases(scope, params, day)
+            push_stats = self._push_stats_query(station_ids, max_latency=False)
+            clauses, values = self._case_filters(station_ids, None)
+            open_sql, open_values = self._status_filter("open")
+            cases = self._brief_cases([*clauses, open_sql], [*values, *open_values], limit=8)
+            pushes = self.list_pushes(limit=6, station_ids=station_ids)
+        for case in cases:
+            del case["rowid"]
+        verified, rejected = statuses["verified"], statuses["rejected"]
+        return {
+            "date": day.isoformat(), "hourly_cases": hourly, "open_by_station": open_by_station,
+            "stats": {
+                "open_cases": sum(open_by_station.values()), "total_cases": sum(statuses.values()),
+                "today_cases": sum(hourly), "suppressed": statuses["suppressed"],
+                "push_avg_ms": round(float(push_stats["avg_ms"] or 0), 1),
+                "verify_pass": verified, "verify_fail": rejected,
+                "verify_rate": round(verified / (verified + rejected), 3) if verified + rejected else None,
+            },
+            "cases": cases, "pushes": pushes,
+        }
+
     def report_summary(self, station_ids: list[str] | None = None) -> dict[str, Any]:
         """台账报表 (24h 分布 + 按类统计). station_ids 为 None 时全量, 传列表按行级范围收窄."""
         scope, params = self._scope_sql("station_id", station_ids)
-        today = now().strftime("%Y-%m-%d")
-        hourly = [0] * 24
-        today_cond = (scope + " AND created_at LIKE ?") if scope else " WHERE created_at LIKE ?"
-        for row in self._query(
-            f"SELECT created_at FROM cases{today_cond}", (*params, today + "%")
-        ):
-            try:
-                hourly[datetime.fromisoformat(row["created_at"]).hour] += 1
-            except ValueError:
-                continue
+        today = now().date()
+        hourly = self._hourly_cases(scope, params, today)
         class_stats = [
             {
                 "event_type": r["event_type"],
@@ -744,7 +893,7 @@ class Store:
         }
         push_row = self._push_stats_query(station_ids, max_latency=False)
         return {
-            "date": today,
+            "date": today.isoformat(),
             "hourly_cases": hourly,
             "class_stats": class_stats,
             "status_counts": status_counts,
@@ -763,7 +912,7 @@ class Store:
         sql = f"SELECT COUNT(*) c, AVG(p.latency_ms) avg_ms{extra_col} FROM pushes p"
         params: list[Any] = []
         if station_ids is not None:
-            sql += " JOIN cases c ON c.id = p.case_id WHERE p.status='sent'"
+            sql += " JOIN cases c ON c.id = p.case_id WHERE p.status IN ('sent','delivered','read')"
             if station_ids:
                 marks = ",".join("?" for _ in station_ids)
                 sql += f" AND c.station_id IN ({marks})"
@@ -771,7 +920,7 @@ class Store:
             else:
                 sql += " AND 1=0"
         else:
-            sql += " WHERE p.status='sent'"
+            sql += " WHERE p.status IN ('sent','delivered','read')"
         return self._query(sql, params)[0]
 
     def stats(self, station_ids: list[str] | None = None) -> dict[str, Any]:

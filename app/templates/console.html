@@ -485,11 +485,15 @@ async function bootstrapAuth(){
   }
   showLogin();
 }
-let pollTimer = null;
+let pollingStarted = false;
 function startPolling(){
-  if(pollTimer) return;
-  tick();
-  pollTimer = setInterval(tick, 2500);
+  if(pollingStarted) return;
+  pollingStarted = true;
+  async function poll(){
+    try { await tick(); }
+    finally { setTimeout(poll, 2500); }
+  }
+  poll();
 }
 function fmtTime(s){ if(!s) return "—"; return String(s).replace("T"," ").slice(5,19); }
 function fmtEta(m){ if(m===null||m===undefined) return "不计"; if(m<=0) return "已满溢"; if(m<60) return Math.round(m)+" 分"; return (m/60).toFixed(1)+" 小时"; }
@@ -564,7 +568,7 @@ async function refreshOverview(){
   renderCaseTable(data.cases||[], "ov-cases");
   fillStationSelect(data.stations);
   renderStationTable();
-  refreshTrend();
+  await refreshTrend();
 }
 
 /* ---------------- ECharts ---------------- */

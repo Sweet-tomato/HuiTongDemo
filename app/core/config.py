@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import warnings
 from dataclasses import dataclass, field
@@ -21,6 +22,14 @@ def _env_float(name: str, default: float) -> float:
         return float(os.environ.get(name, default))
     except (TypeError, ValueError):
         return default
+
+
+def _env_positive_float(name: str, default: float) -> float:
+    value = _env_float(name, default)
+    if math.isfinite(value) and value > 0:
+        return value
+    warnings.warn(f"{name} 必须是有限正数，已回退为 {default}", RuntimeWarning, stacklevel=2)
+    return default
 
 
 def _env_int(name: str, default: int) -> int:
@@ -175,6 +184,8 @@ class Settings:
     )
     model_conf_threshold: float = _env_float("MODEL_CONF", 0.35)
     model_iou_threshold: float = _env_float("MODEL_IOU", 0.45)
+    model_nms_mode: str = _env_choice("MODEL_NMS", "hard", frozenset({"hard", "soft-gaussian", "soft-linear", "diou"}))
+    model_nms_sigma: float = _env_positive_float("MODEL_NMS_SIGMA", 0.5)
     # ONNX Runtime 线程预算: 多个模型各自持有一个 session, 默认按 CPU/模型数均分,
     # 避免每个 session 都开满线程导致端侧严重超卖
     ort_intra_op_threads: int = _env_int_range("ORT_INTRA_OP_THREADS", 0, 0, 64)

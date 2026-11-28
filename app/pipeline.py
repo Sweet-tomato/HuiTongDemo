@@ -10,17 +10,19 @@ from __future__ import annotations
 import json
 import threading
 from collections import deque
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta
 from typing import Any
 
 from app.core import taxonomy
 from app.core.config import settings
-from app.core.contracts import (    Detection,
+from app.core.contracts import (
+    Detection,
+    FillPrediction,
     FillSample,
     FramePacket,
-    PushMessage,
     ReviewRequest,
-    ReviewVerdict,
     RuleContext,
     Station,
     VerifyRequest,
@@ -112,10 +114,11 @@ class Pipeline:
         )
         self.forecaster = EmaForecaster()
         self.planner = GrpcRoutePlanner(build_route_planner())
-        self._lock = threading.RLock()
+        self._locks_guard = threading.Lock()
+        self._station_locks: dict[str, threading.RLock] = {}
         self._station_bins: dict[str, list[dict[str, Any]]] = {}
         # 采集时间戳 -> 工单生成的端到端延迟 (最近 500 单), 供 /metrics 输出 p50/p95
-        self._case_latencies: deque[float] = deque(maxlen=500)
+        self._case_latencies: deque[tuple[str, float]] = deque(maxlen=500)
         self.started_at = now()
 
     @staticmethod
@@ -159,15 +162,13 @@ class Pipeline:
     # ------------------------------------------------------------------ #
     # 感知 -> 边缘 -> 智能 -> 应用
     # ------------------------------------------------------------------ #
-    def ingest_frame(self, frame: FramePacket) -> dict[str, Any]:
-        station = self.store.get_station(frame.station_id)
-        if station is None:
-            raise KeyError(f"未知站点 {frame.station_id}")
-        frame.fill_ratio = station.fill_ratio if frame.fill_ratio is None else frame.fill_ratio
-        # 帧未显式指定时段时按钟点回填 (RTSP/上传帧 phase 默认为空);
-        frame.phase = frame.phase or current_phase()
-        station.phase = frame.phase
+    def _station_lock(self, station_id: str) -> threading.RLock:
+        with self._locks_guard:
+            if station_id not in self._station_locks:
+                self._station_locks[station_id] = threading.RLock()
+            return self._station_locks[station_id]
 
+    def ingest_frame(self, frame: FramePacket) -> dict[str, Any]:
         # 手机/上传帧可能 3~4K; RTSP 帧已在 ffmpeg 侧 scale, 不重复缩放
         if frame.source == "upload" and getattr(frame, "image", None) is not None:
             limited = limit_image_size(frame.image, settings.ingest_max_dim)
@@ -175,17 +176,22 @@ class Pipeline:
                 frame.image = limited
                 frame.height, frame.width = limited.shape[:2]
 
-        # 不上站点锁, 同站并发帧的跟踪/统计不保序属可接受代价.
-        # 全局锁只守规则引擎去抖与工单/台账写入 (µs 级),
-        result = self.edge.infer(frame)
-        with self._lock:
+        # 同站送帧、补传与核销串行；慢研判或外部推送不占其他站的锁。
+        with self._station_lock(frame.station_id):
+            station = self.store.get_station(frame.station_id)
+            if station is None:
+                raise KeyError(f"未知站点 {frame.station_id}")
+            frame.fill_ratio = station.fill_ratio if frame.fill_ratio is None else frame.fill_ratio
+            frame.phase = frame.phase or current_phase()
+            station.phase = frame.phase
+            result = self.edge.infer(frame)
             self._enrich_detections(result.detections)
             fill_estimate = self._update_fill_from_vision(station, result, frame)
             self.store.add_frame(result)
             # 只刷新心跳与时段, 不把帧里的负荷率写回站点: 站点负荷的唯一写入方是模拟器/清运动作
             self.store.touch_station(station.id, phase=frame.phase)
 
-            if not self.edge.state_of(station.id)["online"]:
+            if result.cached:
                 return {
                     "station_id": station.id,
                     "frame_id": result.frame_id,
@@ -236,11 +242,11 @@ class Pipeline:
 
         续报(sustain)、聚合(aggregate)与关闭(close)都复用既有工单, 计入会拉低均值、
         掩盖首次开单的真实时延, 因此只统计本轮真正新建工单的帧:
-        `pushed`(开单并推送) 与 `suppressed`(开单后被研判抑制) 都已完成落库,
+        `pushed`、`reviewed`(派单失败) 与 `suppressed`(开单后被研判抑制) 都已完成落库,
         都能代表"采集 → 工单"的真实耗时。
         RTSP 帧的 ts 取自解码线程, 上传帧取自请求体, 该指标覆盖感知层到开单的完整耗时。
         """
-        if not any(case.get("action") in {"pushed", "suppressed"} for case in cases):
+        if not any(case.get("action") in {"pushed", "reviewed", "suppressed"} for case in cases):
             return
         try:
             delta_ms = (now() - frame.ts).total_seconds() * 1000
@@ -248,7 +254,7 @@ class Pipeline:
             return
         if delta_ms < 0:
             return
-        self._case_latencies.append(delta_ms)
+        self._case_latencies.append((frame.station_id, delta_ms))
 
     def _apply_decision(self, station: Station, decision: Any) -> dict[str, Any] | None:
         if decision.action == "open" and decision.event_type:
@@ -360,7 +366,7 @@ class Pipeline:
             )
 
         if verdict.decision == "merge" and verdict.merged_into and verdict.merged_into != case["id"]:
-            target = self.store.get_case(verdict.merged_into)
+            target = self.store.get_case(verdict.merged_into, station_ids=[station.id])
             if target and target["status"] in taxonomy.OPEN_CASE_STATUSES:
                 self.store.update_case(
                     target["id"],
@@ -412,7 +418,7 @@ class Pipeline:
         push_summary = self.dispatcher.dispatch(case, verdict)
         return {
             "case_id": case["id"],
-            "action": "pushed",
+            "action": "pushed" if push_summary["first_success_at"] else "reviewed",
             "level": verdict.level,
             "verdict": {
                 "decision": verdict.decision,
@@ -426,13 +432,29 @@ class Pipeline:
     # ------------------------------------------------------------------ #
     # 应用层: 接单, 处置回传, 核销
     # ------------------------------------------------------------------ #
-    def ack_case(self, case_id: str, operator: str | None = None) -> dict[str, Any]:
-        case = self._require_case(case_id)
-        if case["status"] in ("verified", "closed", "suppressed"):
-            raise ValueError(f"工单 {case_id} 已结束，无法接单")
-        self.store.update_case(case_id, status="acked", ack_at=ts(now()))
-        self.store.add_timeline(case_id, "ack", f"{operator or case['assignee']} 已接单，赶赴现场")
-        return self.store.get_case(case_id) or case
+    @contextmanager
+    def _locked_case(
+        self, case_id: str, station_ids: list[str] | None, role: str | None,
+    ) -> Iterator[dict[str, Any]]:
+        station_id = self.store.case_station_id(case_id)
+        if station_id is None or (station_ids is not None and station_id not in station_ids):
+            raise KeyError("工单不存在或无权限")
+        with self._station_lock(station_id):
+            case = self.store.get_case(case_id, station_ids=[station_id], role=role)
+            if case is None:
+                raise KeyError("工单不存在或无权限")
+            yield case
+
+    def ack_case(
+        self, case_id: str, operator: str | None = None, *,
+        station_ids: list[str] | None = None, role: str | None = None,
+    ) -> dict[str, Any]:
+        with self._locked_case(case_id, station_ids, role) as case, self.store.transaction():
+            if case["status"] in ("verified", "closed", "suppressed"):
+                raise ValueError(f"工单 {case_id} 已结束，无法接单")
+            self.store.update_case(case_id, status="acked", ack_at=ts(now()))
+            self.store.add_timeline(case_id, "ack", f"{operator or case['assignee']} 已接单，赶赴现场")
+            return self.store.get_case(case_id) or case
 
     def handle_case(
         self,
@@ -442,8 +464,16 @@ class Pipeline:
         operator: str | None = None,
         simulate_unresolved: bool = False,
         photo_url: str | None = None,
+        *, station_ids: list[str] | None = None, role: str | None = None,
     ) -> dict[str, Any]:
-        case = self._require_case(case_id)
+        with self._locked_case(case_id, station_ids, role) as case:
+            return self._verify_disposition(case, photo_b64, note, operator, simulate_unresolved, photo_url)
+
+    def _verify_disposition(
+        self, case: dict[str, Any], photo_b64: str | None, note: str, operator: str | None,
+        simulate_unresolved: bool, photo_url: str | None,
+    ) -> dict[str, Any]:
+        case_id = case["id"]
         if case["status"] in ("verified", "closed", "suppressed"):
             raise ValueError(f"工单 {case_id} 已结束，无法再次处置")
         station = self.store.get_station(case["station_id"])
@@ -451,8 +481,8 @@ class Pipeline:
             raise KeyError("站点不存在")
 
         event_type = case["event_type"]
-        resolved = event_type in ("overflow", "litter")
-        after_fill = station.fill_ratio if simulate_unresolved else (0.18 if resolved else station.fill_ratio)
+        cleanup = event_type in ("overflow", "litter") and not simulate_unresolved
+        after_fill = 0.18 if cleanup else station.fill_ratio
         forced: tuple[str, ...] = (event_type,) if simulate_unresolved else ()
 
         after_frame = FramePacket(
@@ -479,47 +509,31 @@ class Pipeline:
             )
         )
 
-        if not simulate_unresolved and resolved:
-            self.store.update_station(station.id, fill_ratio=after_fill)
-            self.store.add_fill_sample(station.id, after_fill)
-
-        if outcome.passed:
-            self.engine.resolve(station.id, event_type)
-        self.store.update_case(
-            case_id,
-            status="verified" if outcome.passed else "rejected",
-            resolved_at=ts(now()),
-            verified_at=ts(now()) if outcome.passed else None,
-            # 走对象存储直传时只落 URL, 不把 base64 大图写进工单表
-            photo_after=photo_url or photo_b64,
-            verify=json.dumps(
-                {
-                    "passed": outcome.passed,
-                    "score": outcome.score,
-                    "reason": outcome.reason,
-                    "checker": outcome.checker,
-                },
-                ensure_ascii=False,
-            ),
-            closed_reason=outcome.reason if outcome.passed else None,
-        )
-        self.store.add_timeline(
-            case_id,
-            "verify",
-            f"{operator or case['assignee']} 回传处置照片（{'含备注：' + note if note else '无备注'}）；"
-            f"自动核销{ '通过' if outcome.passed else '未通过' }：{outcome.reason}",
-            {"passed": outcome.passed, "score": outcome.score, "checker": outcome.checker},
-        )
-        if not outcome.passed:
-            # 回退整改: 重新计时并再次推送本角色
+        completed = now()
+        result = {"passed": outcome.passed, "score": outcome.score, "checker": outcome.checker}
+        with self.store.transaction():
+            if outcome.passed and cleanup:
+                self.store.update_station(station.id, fill_ratio=after_fill)
+                self.store.add_fill_sample(station.id, after_fill, at=completed, source="cleanup")
             self.store.update_case(
                 case_id,
-                escalation_due_at=ts(now() + timedelta(seconds=settings.escalation_seconds)),
-                hit_frames=int(case["hit_frames"]),
+                status="verified" if outcome.passed else "rejected",
+                resolved_at=ts(completed),
+                verified_at=ts(completed) if outcome.passed else None,
+                escalation_due_at=None if outcome.passed else ts(completed + timedelta(seconds=settings.escalation_seconds)),
+                photo_after=photo_url or photo_b64,
+                verify=json.dumps({**result, "reason": outcome.reason}, ensure_ascii=False),
+                closed_reason=outcome.reason if outcome.passed else None,
             )
-            refreshed = self.store.get_case(case_id)
-            if refreshed:
-                self._repush(refreshed, refreshed["level"], "复检未通过，回退整改并再次提醒")
+            self.store.add_timeline(
+                case_id, "verify",
+                f"{operator or case['assignee']} 回传处置照片（{'含备注：' + note if note else '无备注'}）；"
+                f"自动核销{'通过' if outcome.passed else '未通过'}：{outcome.reason}", result,
+            )
+        if outcome.passed:
+            self.engine.resolve(station.id, event_type)
+        else:
+            self._repush(case, case["level"], "复检未通过，回退整改并再次提醒")
         return {
             "case_id": case_id,
             "passed": outcome.passed,
@@ -533,96 +547,51 @@ class Pipeline:
     # ------------------------------------------------------------------ #
     def sweep_escalations(self) -> list[dict[str, Any]]:
         escalated: list[dict[str, Any]] = []
-        for case in self.store.pending_escalation():
-            current = case["level"]
-            target = taxonomy.next_level(current)
-            role_chain = taxonomy.roles_for(target, case["event_type"])
+        for candidate in self.store.pending_escalation():
+            with self._station_lock(candidate["station_id"]):
+                # 等待核销或另一轮扫描期间，此单可能已结束或重新计时。
+                due = self.store.pending_escalation(candidate["id"])
+                if due:
+                    reason = f"超时未处置（>{int(settings.escalation_seconds)}s）"
+                    escalated.append(self._escalate(due[0], reason))
+        return escalated
+
+    def manual_escalate(
+        self, case_id: str, reason: str = "人工升级", *,
+        station_ids: list[str] | None = None, role: str | None = None,
+    ) -> dict[str, Any]:
+        with self._locked_case(case_id, station_ids, role) as case:
+            if case["status"] in ("verified", "closed", "suppressed"):
+                raise ValueError(f"工单 {case_id} 已结束（{case['status']}），无法升级")
+            if case["level"] not in taxonomy.LEVELS:
+                raise ValueError(f"工单 {case_id} 等级数据异常（{case['level']}），无法升级")
+            if int(case["escalated"]) >= 2 or case["level"] == "P0":
+                raise ValueError(f"工单 {case_id} 已到最高等级 {case['level']}，无法继续升级")
+            return self._escalate(case, reason)
+
+    def _escalate(self, case: dict[str, Any], reason: str) -> dict[str, Any]:
+        case_id = case["id"]
+        target = taxonomy.next_level(case["level"])
+        roles = taxonomy.roles_for(target, case["event_type"])
+        with self.store.transaction():
             self.store.update_case(
-                case["id"],
-                level=target,
-                status="escalated",
-                escalated=int(case["escalated"]) + 1,
-                role=role_chain[0],
-                assignee=self._assignee(case["station_id"], role_chain[0]),
+                case_id, level=target, status="escalated", escalated=int(case["escalated"]) + 1,
+                role=roles[0], assignee=self._assignee(case["station_id"], roles[0]),
                 escalation_due_at=ts(now() + timedelta(seconds=settings.escalation_seconds)),
             )
             self.store.add_timeline(
-                case["id"],
-                "escalate",
-                f"超时未处置（>{int(settings.escalation_seconds)}s），等级 {current} -> {target}，"
-                f"转派 {'/'.join(taxonomy.ROLES[r]['name'] for r in role_chain)}",
+                case_id, "escalate", f"{reason}：{case['level']} -> {target}，"
+                f"转派 {'/'.join(taxonomy.ROLES[r]['name'] for r in roles)}",
             )
-            refreshed = self.store.get_case(case["id"])
-            if refreshed:
-                self._repush(refreshed, target, f"超时未处置，自动升级至 {target}")
-                escalated.append(refreshed)
-        return escalated
-
-    def manual_escalate(self, case_id: str, reason: str = "人工升级") -> dict[str, Any]:
-        case = self._require_case(case_id)
-        # 与 ack/handle 同样的终态保护: 已结束的工单不能再升级, 再推送
-        if case["status"] in ("verified", "closed", "suppressed"):
-            raise ValueError(f"工单 {case_id} 已结束（{case['status']}），无法升级")
-        # 等级字段本应只由钳制后的路径写入; 万一库里有脏数据先拦下,
-        if case["level"] not in taxonomy.LEVELS:
-            raise ValueError(f"工单 {case_id} 等级数据异常（{case['level']}），无法升级")
-        # 与自动升级扫描 (pending_escalation 的 escalated<2) 保持同一上限
-        if int(case["escalated"]) >= 2 or case["level"] == "P0":
-            raise ValueError(f"工单 {case_id} 已到最高等级 {case['level']}，无法继续升级")
-        target = taxonomy.next_level(case["level"])
-        self.store.update_case(
-            case_id,
-            level=target,
-            status="escalated",
-            escalated=int(case["escalated"]) + 1,
-            escalation_due_at=ts(now() + timedelta(seconds=settings.escalation_seconds)),
-        )
-        self.store.add_timeline(case_id, "escalate", f"{reason}：{case['level']} -> {target}")
-        refreshed = self.store.get_case(case_id) or case
-        self._repush(refreshed, target, reason)
-        return refreshed
+        self._repush(case, target, reason)
+        return self.store.get_case(case_id) or case
 
     def _repush(self, case: dict[str, Any], level: str, reason: str) -> None:
-        verdict = ReviewVerdict(
-            decision="confirm",
-            level=level,
-            false_positive_risk=float((case.get("verdict") or {}).get("false_positive_risk", 0.2)),
-            suggestion=case.get("suggestion") or taxonomy.spec(case["event_type"]).suggestion,
-            workorder_title=f"【升级】{case['title']}",
-            workorder_body=(case.get("workorder_body") or "") + f"\n升级原因：{reason}",
-            reason=reason,
-            model="escalator",
+        summary = self.dispatcher.notify(
+            case, level, f"【提醒】{case['title']}",
+            (case.get("workorder_body") or "") + f"\n提醒原因：{reason}", now(),
         )
-        roles = taxonomy.roles_for(level, case["event_type"])
-        spec = taxonomy.spec(case["event_type"])
-        channels = self.dispatcher.channels_for(level, case["event_type"])
-        for role in roles:
-            recipient = self._assignee(case["station_id"], role)
-            message = PushMessage(
-                case_id=case["id"],
-                station_name=case["station_name"],
-                event_type=case["event_type"],
-                event_name=spec.name,
-                level=level,
-                role=role,
-                recipient=recipient,
-                title=verdict.workorder_title,
-                body=verdict.workorder_body,
-                urgent=level == "P0",
-            )
-            for channel_name in channels:
-                receipt = self.dispatcher.channels[channel_name].send(message)
-                self.store.add_push(
-                    case_id=case["id"],
-                    channel=receipt.channel,
-                    role=role,
-                    recipient=recipient,
-                    title=message.title,
-                    body=message.body,
-                    status="sent" if receipt.ok else "failed",
-                    detail=f"升级推送：{receipt.detail}",
-                    latency_ms=receipt.latency_ms,
-                )
+        self.store.add_timeline(case["id"], "repush", reason, summary)
 
     def _assignee(self, station_id: str, role: str) -> str:
         station = self.store.get_station(station_id)
@@ -638,52 +607,52 @@ class Pipeline:
     # 边缘补传
     # ------------------------------------------------------------------ #
     def set_edge_online(self, station_id: str, online: bool) -> dict[str, Any]:
-        self.edge.set_online(station_id, online)
-        self.store.update_station(station_id, online=1 if online else 0)
-        return {
-            "station_id": station_id,
-            "online": online,
-            "backlog": self.edge.status([station_id])[station_id]["backlog"],
-        }
+        with self._station_lock(station_id):
+            self.edge.set_online(station_id, online)
+            self.store.update_station(station_id, online=1 if online else 0)
+            return {
+                "station_id": station_id, "online": online,
+                "backlog": self.edge.status([station_id])[station_id]["backlog"],
+            }
 
     def flush_station(self, station_id: str) -> dict[str, Any]:
-        backlog = self.edge.flush(station_id)
-        processed = 0
-        for result in backlog:
-            station = self.store.get_station(result.station_id)
+        with self._station_lock(station_id):
+            backlog = self.edge.flush(station_id)
+            station = self.store.get_station(station_id)
             if station is None:
-                continue
-            ctx = RuleContext(
-                station_id=station.id, station_name=station.name, ts=result.ts,
-                phase=station.phase, lat=station.lat, lng=station.lng,
-            )
-            decisions = self.engine.feed(ctx, result.detections)
-            for decision in decisions:
-                self._apply_decision(station, decision)
-            processed += 1
-        return {"station_id": station_id, "replayed_frames": processed}
+                return {"station_id": station_id, "replayed_frames": 0}
+            for result in backlog:
+                ctx = RuleContext(
+                    station_id=station.id, station_name=station.name, ts=result.ts,
+                    phase=station.phase, lat=station.lat, lng=station.lng,
+                )
+                for decision in self.engine.feed(ctx, result.detections):
+                    self._apply_decision(station, decision)
+            return {"station_id": station_id, "replayed_frames": len(backlog)}
 
     # ------------------------------------------------------------------ #
     # 调度层
     # ------------------------------------------------------------------ #
+    def _predict_stations(self, stations: list[Station]) -> dict[str, FillPrediction]:
+        active = [s for s in stations if not s.disabled]
+        history = self.store.fill_samples_by_station([s.id for s in active])
+        return {
+            s.id: self.forecaster.predict(s, [FillSample(t, v) for t, v in history[s.id]])
+            for s in active
+        }
+
     def predictions(self, station_ids: list[str] | None = None) -> list[dict[str, Any]]:
-        stations = {s.id: s for s in self.store.list_stations()}
+        stations = self.store.list_stations(station_ids)
+        predictions = self._predict_stations(stations)
         out = []
-        for station in stations.values():
-            if station.disabled or (station_ids is not None and station.id not in station_ids):
+        for station in stations:
+            if station.disabled:
                 continue
-            samples = [FillSample(ts=t, fill_ratio=v) for t, v in self.store.fill_samples(station.id)]
-            prediction = self.forecaster.predict(station, samples)
+            prediction = predictions[station.id]
             out.append(
                 {
-                    "station_id": prediction.station_id,
-                    "station_name": prediction.station_name,
-                    "current_fill": prediction.current_fill,
-                    "slope_per_hour": prediction.slope_per_hour,
-                    "eta_minutes": prediction.eta_minutes,
+                    **as_dict(prediction),
                     "predicted_full_at": ts(prediction.predicted_full_at) if prediction.predicted_full_at else None,
-                    "confidence": prediction.confidence,
-                    "method": prediction.method,
                     "lat": station.lat,
                     "lng": station.lng,
                 }
@@ -692,17 +661,9 @@ class Pipeline:
         return out
 
     def build_plan(self, station_ids: list[str] | None = None) -> dict[str, Any]:
-        stations = {
-            s.id: s for s in self.store.list_stations()
-            if station_ids is None or s.id in station_ids
-        }
-        preds = []
-        for station in stations.values():
-            if station.disabled:
-                continue
-            samples = [FillSample(ts=t, fill_ratio=v) for t, v in self.store.fill_samples(station.id)]
-            preds.append(self.forecaster.predict(station, samples))
-        plan = self.planner.plan(preds, stations)
+        stations = self.store.list_stations(station_ids)
+        preds = self._predict_stations(stations)
+        plan = self.planner.plan(list(preds.values()), {s.id: s for s in stations})
         payload = {
             "created_at": ts(plan.created_at),
             "solver": getattr(self.planner, "name", "?"),
@@ -723,7 +684,7 @@ class Pipeline:
     # ------------------------------------------------------------------ #
     # 总览与指标
     # ------------------------------------------------------------------ #
-    def stations_payload(self, station_ids: list[str] | None = None) -> list[dict[str, Any]]:
+    def stations_payload(self, station_ids: list[str] | None = None, case_role: str | None = None) -> list[dict[str, Any]]:
         """站点卡片载荷: /stations 与 /overview 共用.
 
  刻意只查三类数据: 站点表 + 边缘状态 (内存)+ 预测/未闭环工单 (各一次聚合查询),
@@ -731,17 +692,14 @@ class Pipeline:
  避免为一个站点清单接口付出整页总览的代价.
  station_ids 收窄后, 预测/工单聚合也只在可见站点上计算.
  """
-        stations = self.store.list_stations()
-        if station_ids is not None:
-            scope = set(station_ids)
-            stations = [s for s in stations if s.id in scope]
+        stations = self.store.list_stations(station_ids)
         edge_status = self.edge.status([s.id for s in stations])
-        predictions = {p["station_id"]: p for p in self.predictions(station_ids=station_ids)}
+        predictions = self._predict_stations(stations)
         # 一次查询拿回每站最新未闭环工单与总数 (窗口函数按站分区取 top-1,
-        open_map = self.store.open_case_top_per_station()
+        open_map = self.store.open_case_top_per_station(station_ids, role=case_role)
         payload = []
         for station in stations:
-            prediction = predictions.get(station.id, {})
+            prediction = predictions.get(station.id)
             top_case = open_map.get(station.id)
             open_count = int(top_case.pop("open_cases")) if top_case else 0
             payload.append(
@@ -762,8 +720,8 @@ class Pipeline:
                     "cleaner": station.cleaner,
                     "grid_member": station.grid_member,
                     "property_owner": station.property_owner,
-                    "eta_minutes": prediction.get("eta_minutes"),
-                    "confidence": prediction.get("confidence"),
+                    "eta_minutes": prediction.eta_minutes if prediction else None,
+                    "confidence": prediction.confidence if prediction else None,
                     "disabled": station.disabled,
                     "open_cases": open_count,
                     "top_case": top_case,
@@ -772,17 +730,33 @@ class Pipeline:
             )
         return payload
 
+    def dashboard(self, station_ids: list[str]) -> dict[str, Any]:
+        at = now()
+        data = self.store.dashboard_data(station_ids, at.date())
+        open_by_station = data.pop("open_by_station")
+        stations = self.store.list_stations(station_ids)
+        names = {s.id: s.name for s in stations}
+        edge = self.edge.status(list(names))
+        return {
+            **data, "server_time": ts(at),
+            "stations": [{"id": s.id, "code": s.code, "name": s.name, "lat": s.lat, "lng": s.lng,
+                          "fill_ratio": s.fill_ratio, "online": s.online and edge.get(s.id, {}).get("online", True),
+                          "open_cases": open_by_station.get(s.id, 0)} for s in stations],
+            "active_events": [dict(event, station_name=names[event["station_id"]])
+                              for event in self.engine.snapshot() if event["station_id"] in names],
+        }
+
     def overview(self, station_ids: list[str] | None = None) -> dict[str, Any]:
         """总览载荷; station_ids 收窄后所有聚合与列表都只在可见站点内计算 (行级隔离)."""
         stats = self.store.stats(station_ids=station_ids)
-        cases = self.store.list_cases(limit=40, station_ids=station_ids)
+        cases = self.store.list_cases(limit=12, station_ids=station_ids)
         scope = set(station_ids) if station_ids is not None else None
         return {
             "server_time": ts(now()),
             "started_at": ts(self.started_at),
             "stations": self.stations_payload(station_ids=station_ids),
             "stats": stats,
-            "cases": cases[:12],
+            "cases": cases,
             "active_events": [
                 e for e in self.engine.snapshot() if scope is None or e["station_id"] in scope
             ],
@@ -813,10 +787,7 @@ class Pipeline:
 
     def metrics(self, station_ids: list[str] | None = None) -> dict[str, Any]:
         stats = self.store.stats(station_ids=station_ids)
-        stations = [
-            s for s in self.store.list_stations()
-            if station_ids is None or s.id in station_ids
-        ]
+        stations = self.store.list_stations(station_ids)
         edge_status = self.edge.status([s.id for s in stations])
         latencies = [v["infer_ms_avg"] for v in edge_status.values() if v["infer_ms_avg"]]
         fps_values = [v["fps"] for v in edge_status.values() if v["fps"]]
@@ -829,7 +800,8 @@ class Pipeline:
         detector = (
             self.detector.describe() if hasattr(self.detector, "describe") else {"engine": getattr(self.detector, "name", "?")}
         )
-        case_latencies = sorted(self._case_latencies)
+        visible = {s.id for s in stations}
+        case_latencies = sorted(ms for sid, ms in self._case_latencies.copy() if sid in visible)
         return {
             "edge": {
                 "stations": len(stations),
@@ -885,17 +857,17 @@ class Pipeline:
         }
 
     # ------------------------------------------------------------------ #
-    def reset_runtime(self) -> None:
-        """清空内存态: 事件状态机, 边缘运行时, 站点桶体缓存. 演示重置时统一调用."""
-        self.engine.reset()
-        self.edge.reset()
-        self._station_bins.clear()
-
-    def _require_case(self, case_id: str) -> dict[str, Any]:
-        case = self.store.get_case(case_id)
-        if case is None:
-            raise KeyError(f"工单 {case_id} 不存在")
-        return case
+    def reset_runtime(self, *, reset_store: bool = False) -> None:
+        """等正在处理的站点完成，再统一重置，避免旧研判回写到新一轮演示。"""
+        with self._locks_guard, ExitStack() as locks:
+            for lock in self._station_locks.values():
+                locks.enter_context(lock)
+            if reset_store:
+                self.store.reset()
+            self.engine.reset()
+            self.edge.reset()
+            self._station_bins.clear()
+            self._case_latencies.clear()
 
     def _update_fill_from_vision(self, station: Station, result: Any, frame: Any) -> Any:
         """按 FILL_SOURCE 决定是否用视觉估计更新站点负荷率 (有证据才更新)."""

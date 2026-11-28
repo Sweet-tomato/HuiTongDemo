@@ -131,3 +131,64 @@ def test_preprocess_returns_contiguous_blob_for_dynamic_size():
     blob, *_ = backend.preprocess(np.zeros((480, 640, 3), dtype=np.uint8))
     assert blob.shape == (1, 3, 640, 640)
     assert blob.flags["C_CONTIGUOUS"]
+
+
+def test_slow_review_serializes_only_the_same_station(api, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from conftest import feed
+
+    ctx = api.app.state.ctx
+    review = ctx.pipeline.reviewer.review
+    entered, release = Event(), Event()
+
+    def held_review(request):
+        if request.station_id == "ST-A":
+            entered.set()
+            assert release.wait(timeout=10)
+        return review(request)
+
+    monkeypatch.setattr(ctx.pipeline.reviewer, "review", held_review)
+    for sid in ("ST-A", "ST-B"):
+        ctx.store.update_station(sid, fill_ratio=0.95)
+        feed(api, sid, ["overflow"], frames=2)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        slow = pool.submit(feed, api, "ST-A", ["overflow"], 1)
+        try:
+            assert entered.wait(timeout=5)
+            same = pool.submit(feed, api, "ST-A", ["overflow"], 1)
+            other = pool.submit(feed, api, "ST-B", ["overflow"], 1)
+            assert other.result(timeout=5)[0]["cases"][0]["action"] == "pushed"
+            assert not slow.done() and not same.done()
+        finally:
+            release.set()
+        assert slow.result()[0]["cases"][0]["action"] == "pushed"
+        same.result()
+    cases = ctx.store.list_cases(station_id="ST-A")
+    assert len(cases) == 1 and len(ctx.store.list_pushes(case_id=cases[0]["id"])) == 1
+
+
+def test_station_cards_batch_each_stations_recent_window(api):
+    from datetime import datetime, timedelta
+
+    ctx = api.app.state.ctx
+    store = ctx.store
+    ids = [s.id for s in store.list_stations()]
+    start = datetime(2025, 1, 1)
+    for i in range(45):
+        store.add_fill_sample("ST-A", i / 100, at=start + timedelta(minutes=i))
+        store.add_fill_sample("ST-B", (i + 1) / 100, at=start + timedelta(minutes=i))
+    history = store.fill_samples_by_station(["ST-A", "ST-B", "missing"])
+    for sid, offset in (("ST-A", 0), ("ST-B", 1)):
+        assert history[sid] == [(start + timedelta(minutes=i), (i + offset) / 100) for i in range(5, 45)]
+    assert history["missing"] == [] and store.fill_samples_by_station([]) == {}
+    for count in (1, 4, 8):
+        queries = []
+        store._conn.set_trace_callback(queries.append)
+        try:
+            cards = ctx.pipeline.stations_payload(ids[:count])
+        finally:
+            store._conn.set_trace_callback(None)
+        assert [card["id"] for card in cards] == ids[:count]
+        assert len(queries) <= 4 and sum("FROM fill_samples" in query for query in queries) == 1

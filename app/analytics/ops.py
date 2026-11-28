@@ -14,14 +14,15 @@ from typing import Any
 
 from app.core import taxonomy
 from app.core.config import settings
-from app.core.contracts import (    Detection,
+from app.core.contracts import (
+    Detection,
     PushMessage,
     PushReceipt,
     ReviewVerdict,
     VerifyOutcome,
 )
 from app.storage.db import Store
-from app.core.utils import as_dict, now, ts
+from app.core.utils import now, ts
 
 class InAppChannel:
     """站内消息: Web 后台 + 微信小程序红点 (同一份推送表)."""
@@ -34,7 +35,7 @@ class InAppChannel:
             ok=True,
             channel=self.name,
             detail="站内消息已投递（后台/小程序）",
-            latency_ms=round((time.perf_counter() - started) * 1000 + 18.0, 1),
+            latency_ms=round((time.perf_counter() - started) * 1000, 1),
         )
 
 
@@ -81,60 +82,72 @@ class DispatchService:
             names.append("apprise")
         return names
 
-    def dispatch(self, case: dict[str, Any], verdict: ReviewVerdict) -> dict[str, Any]:
+    def notify(
+        self, case: dict[str, Any], level: str, title: str, body: str, origin: datetime,
+        notifications: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """逐通道记回执；首次派单从立案计时，整改/升级从本轮提醒计时。"""
         station = self.store.get_station(case["station_id"])
-        roles = taxonomy.roles_for(verdict.level, case["event_type"])
+        roles = taxonomy.roles_for(level, case["event_type"])
         spec = taxonomy.spec(case["event_type"])
-        primary_role = roles[0]
         recipients = self._recipients(station, roles) if station else {r: r for r in roles}
-        channels = self.channels_for(verdict.level, case["event_type"])
-
-        created_at = datetime.fromisoformat(case["created_at"])
-        pushed_at = now()
-        receipts: list[PushReceipt] = []
+        channels = self.channels_for(level, case["event_type"])
+        receipts = []
         for role in roles:
-            recipient = recipients.get(role, role)
-            # 面向不同角色的提示语由 VLM 生成 (notifications), 缺省回落到工单正文
-            body = verdict.notifications.get(role) or verdict.workorder_body
-            message = PushMessage(
-                case_id=case["id"],
-                station_name=case["station_name"],
-                event_type=case["event_type"],
-                event_name=spec.name,
-                level=verdict.level,
-                role=role,
-                recipient=recipient,
-                title=f"【{taxonomy.LEVELS[verdict.level]['name']}】"
-                f"{verdict.incident_category + '·' if verdict.incident_category else ''}{verdict.workorder_title}",
-                body=body,
-                urgent=verdict.level == "P0",
-            )
-            for channel_name in channels:
-                receipt = self.channels[channel_name].send(message)
-                receipts.append(receipt)
-                latency = round((pushed_at - created_at).total_seconds() * 1000 + receipt.latency_ms, 1)
-                self.store.add_push(
-                    case_id=case["id"],
-                    channel=receipt.channel,
-                    role=role,
-                    recipient=recipient,
-                    title=message.title,
-                    body=message.body,
-                    status="sent" if receipt.ok else "failed",
-                    detail=receipt.detail,
-                    latency_ms=latency,
+            for channel in channels:
+                message = PushMessage(
+                    case_id=case["id"], station_name=case["station_name"], event_type=case["event_type"],
+                    event_name=spec.name, level=level, role=role, recipient=recipients[role],
+                    title=title, body=(notifications or {}).get(role) or body, channel=channel, urgent=level == "P0",
                 )
+                receipts.append(self._send(message, origin, spec.push_sla_seconds))
 
-        elapsed = round((pushed_at - created_at).total_seconds(), 3)
-        latency_text = f"{elapsed * 1000:.0f}ms" if elapsed < 1 else f"{elapsed:.1f}s"
+        successes = [r for r in receipts if r["ok"]]
+        status = "sent" if len(successes) == len(receipts) else "partial" if successes else "failed"
+        return {
+            "roles": list(roles), "channels": channels, "receipts": receipts,
+            "status": status, "first_success_at": successes[0]["sent_at"] if successes else None,
+            "end_to_end_seconds": round(receipts[-1]["end_to_end_ms"] / 1000, 3),
+            "sla_seconds": spec.push_sla_seconds, "sla_ok": all(r["sla_ok"] for r in receipts),
+        }
+
+    def _send(self, message: PushMessage, origin: datetime, sla_seconds: float) -> dict[str, Any]:
+        started = now()
+        try:
+            receipt = self.channels[message.channel].send(message)
+        except Exception as exc:  # 一个通道异常不应跳过其他接收人或通道
+            receipt = PushReceipt(False, message.channel, f"{type(exc).__name__}: {exc}")
+        finished = now()
+        elapsed = (finished - origin).total_seconds()
+        end_to_end_ms = round(elapsed * 1000, 1)
+        sla_ok = receipt.ok and 0 <= elapsed <= sla_seconds
+        self.store.add_push(
+            message.case_id, message.channel, message.role, message.recipient, message.title, message.body,
+            "sent" if receipt.ok else "failed", receipt.detail, end_to_end_ms,
+            started_at=ts(started), sent_at=ts(finished), sla_ok=sla_ok,
+        )
+        return {
+            "channel": message.channel, "role": message.role, "recipient": message.recipient,
+            "ok": receipt.ok, "detail": receipt.detail, "started_at": ts(started), "sent_at": ts(finished),
+            "latency_ms": round((finished - started).total_seconds() * 1000, 1),
+            "end_to_end_ms": end_to_end_ms, "sla_ok": sla_ok,
+        }
+
+    def dispatch(self, case: dict[str, Any], verdict: ReviewVerdict) -> dict[str, Any]:
+        title = (f"【{taxonomy.LEVELS[verdict.level]['name']}】"
+                 f"{verdict.incident_category + '·' if verdict.incident_category else ''}{verdict.workorder_title}")
+        summary = self.notify(case, verdict.level, title, verdict.workorder_body,
+                              datetime.fromisoformat(case["created_at"]), verdict.notifications)
+        primary = summary["receipts"][0]
+        completed = datetime.fromisoformat(summary["receipts"][-1]["sent_at"])
+
         self.store.update_case(
             case["id"],
-            status="pushed",
+            status="pushed" if summary["first_success_at"] else "reviewed",
             level=verdict.level,
-            role=primary_role,
-            assignee=recipients.get(primary_role, primary_role),
-            pushed_at=ts(pushed_at),
-            escalation_due_at=ts(pushed_at + timedelta(seconds=settings.escalation_seconds)),
+            role=primary["role"],
+            assignee=primary["recipient"],
+            escalation_due_at=ts(completed + timedelta(seconds=settings.escalation_seconds)),
             verdict=json.dumps(
                 {
                     "decision": verdict.decision,
@@ -155,27 +168,17 @@ class DispatchService:
             suggestion=verdict.suggestion,
             workorder_body=verdict.workorder_body,
         )
+        label = {"sent": "成功", "partial": "部分成功", "failed": "失败"}[summary["status"]]
         self.store.add_timeline(
             case["id"],
             "push",
-            f"已按 {taxonomy.LEVELS[verdict.level]['name']} 级推送给"
-            f"{'/'.join(taxonomy.ROLES[r]['name'] for r in roles)}"
-            f"（通道 {'+'.join(channels)}，端到端 {latency_text}，SLA {spec.push_sla_seconds:.0f}s）",
-            {
-                "roles": list(roles),
-                "channels": channels,
-                "latency_seconds": elapsed,
-                "sla": spec.push_sla_seconds,
-            },
+            f"按 {taxonomy.LEVELS[verdict.level]['name']} 级推送{label}："
+            f"{'/'.join(taxonomy.ROLES[r]['name'] for r in summary['roles'])}"
+            f"（通道 {'+'.join(summary['channels'])}，端到端 {summary['end_to_end_seconds']}s，"
+            f"SLA {summary['sla_seconds']:.0f}s {'达标' if summary['sla_ok'] else '未达标'}）",
+            {**summary, "latency_seconds": summary["end_to_end_seconds"], "sla": summary["sla_seconds"]},
         )
-        return {
-            "roles": list(roles),
-            "channels": channels,
-            "receipts": [as_dict(r) for r in receipts],
-            "end_to_end_seconds": elapsed,
-            "sla_seconds": spec.push_sla_seconds,
-            "sla_ok": elapsed <= spec.push_sla_seconds,
-        }
+        return summary
 
     @staticmethod
     def _recipients(station: Any, roles: tuple[str, ...]) -> dict[str, str]:
