@@ -12,7 +12,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api.api import router
+from app.api.api import photo_router, router
 from app.api.auth import auth_backend, fastapi_users, init_auth
 from app.core.config import settings
 from app.context import build_context
@@ -72,7 +72,7 @@ def create_app() -> FastAPI:
     settings.upload_dir.mkdir(parents=True, exist_ok=True)
     static_dir = BASE_DIR / "static"
     static_dir.mkdir(parents=True, exist_ok=True)
-    app.mount("/uploads", StaticFiles(directory=settings.upload_dir), name="uploads")
+    app.include_router(photo_router)
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
     app.include_router(router, prefix=settings.api_prefix)
     # fastapi-users: JWT 登录/登出 (用户 CRUD 不暴露, 账号由 seed/管理端创建)

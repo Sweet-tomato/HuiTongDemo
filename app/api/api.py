@@ -47,6 +47,7 @@ from app.api.auth import (    Actor,
 from app.core.contracts import FramePacket
 from app.core.utils import new_frame_id, now, ts
 router = APIRouter()
+photo_router = APIRouter()
 
 # 入站图像体积上限 (base64 字符数): 与 /cases/{id}/handle 的照片上限保持一致,
 MAX_IMAGE_B64 = 8_000_000
@@ -76,10 +77,25 @@ def _decode_data_url(value: str | None):
 
 def _require_case_in_scope(request: Request, case_id: str, actor: Actor) -> dict:
     """越权时按 404 处理, 避免探测其他站点的工单是否存在."""
-    case = ctx_of(request).store.get_case(case_id)
-    if case is None or case["station_id"] not in actor.station_ids:
+    case = ctx_of(request).store.get_case(case_id, station_ids=actor.station_ids, role=actor.case_role)
+    if case is None:
         raise HTTPException(status_code=404, detail="工单不存在或无权限")
     return case
+
+
+def _visible_frame_result(request: Request, actor: Actor, result: dict) -> dict:
+    """一线人员可以送帧，但响应只能带出其有权访问的工单。"""
+    if actor.case_role and result["cases"]:
+        store = ctx_of(request).store
+
+        def visible(case_id: str) -> bool:
+            return store.case_station_id(case_id, station_ids=actor.station_ids, role=actor.case_role) is not None
+
+        result["cases"] = [c for c in result["cases"] if visible(c["case_id"])]
+        for case in result["cases"]:
+            if case.get("merged_from") and not visible(case["merged_from"]):
+                del case["merged_from"]
+    return result
 
 
 def _audit(request: Request, actor: Actor, action: str, target_type: str, target_id: str,
@@ -91,7 +107,7 @@ def _audit(request: Request, actor: Actor, action: str, target_type: str, target
     )
 
 
-_PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+_PHOTO_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
 _PHOTO_NAME = re.compile(r"[A-Za-z0-9._-]+")
 
 
@@ -103,11 +119,21 @@ def _case_photo_path(case_id: str, url: str) -> Path | None:
     name = url[len(prefix):]
     if "/" in name or ".." in name or not _PHOTO_NAME.fullmatch(name):
         return None
-    path = (settings.upload_dir / "cases" / case_id / name).resolve()
-    base = (settings.upload_dir / "cases" / case_id).resolve()
-    if path.parent != base or not path.is_file():
+    root = (settings.upload_dir / "cases").resolve()
+    folder = root / case_id
+    path = (folder / name).resolve()
+    if folder.parent != root or path.parent != folder or path.suffix.lower() not in _PHOTO_TYPES or not path.is_file():
         return None
     return path
+
+
+@photo_router.api_route("/uploads/cases/{case_id}/{name}", methods=["GET", "HEAD"], include_in_schema=False)
+def download_case_photo(request: Request, case_id: str, name: str, actor: Actor = Depends(require_permission("/cases", "read"))) -> FileResponse:
+    _require_case_in_scope(request, case_id, actor)
+    path = _case_photo_path(case_id, f"/uploads/cases/{case_id}/{name}")
+    if path is None:
+        raise HTTPException(status_code=404, detail="照片不存在")
+    return FileResponse(path, headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
 
 # --------------------------------------------------------------------------- #
@@ -255,7 +281,7 @@ def meta() -> dict[str, object]:
 def list_stations(request: Request, actor: Actor = Depends(require_permission("/stations", "read"))) -> list[dict]:
     # 走轻量载荷而非完整 overview(): 站点列表不需要 stats/工单/帧/推送;
     # 范围下推给 payload, 越界站点连预测/工单聚合都不必计算
-    return ctx_of(request).pipeline.stations_payload(station_ids=actor.station_ids)
+    return ctx_of(request).pipeline.stations_payload(station_ids=actor.station_ids, case_role=actor.case_role)
 
 
 @router.post("/stations", response_model=StationOut, tags=["感知层"])
@@ -274,7 +300,7 @@ def create_station(request: Request, payload: StationCreate, actor: Actor = Depe
         fill_ratio=payload.fill_ratio,
     )
     _audit(request, actor, "station.create", "station", station.id, station.id, station.name)
-    return next(s for s in ctx.pipeline.stations_payload() if s["id"] == station.id)
+    return _station_payload(request, station.id)
 
 
 def _station_in_scope(request: Request, station_id: str, actor: Actor) -> bool:
@@ -283,16 +309,17 @@ def _station_in_scope(request: Request, station_id: str, actor: Actor) -> bool:
     return station is not None and station.id in actor.station_ids
 
 
-def _station_payload(request: Request, station_id: str) -> dict | None:
-    # stations_payload 内含预测+工单聚合, 调用方应先用 _station_in_scope 判过再取
-    return next((s for s in ctx_of(request).pipeline.stations_payload() if s["id"] == station_id), None)
+def _station_payload(request: Request, station_id: str, case_role: str | None = None) -> dict:
+    rows = ctx_of(request).pipeline.stations_payload(station_ids=[station_id], case_role=case_role)
+    if not rows:
+        raise HTTPException(status_code=404, detail="站点不存在或无权限")
+    return rows[0]
 
 
 @router.get("/stations/{station_id}", response_model=StationOut, tags=["感知层"])
 def get_station(request: Request, station_id: str, actor: Actor = Depends(require_permission("/stations", "read"))) -> dict:
-    if not _station_in_scope(request, station_id, actor):
-        raise HTTPException(status_code=404, detail="站点不存在或无权限")
-    return _station_payload(request, station_id)
+    require_station(actor, station_id)
+    return _station_payload(request, station_id, actor.case_role)
 
 
 @router.patch("/stations/{station_id}", response_model=StationOut, tags=["感知层"])
@@ -383,7 +410,7 @@ def detect_sample(request: Request, station_id: str, name: str, actor: Actor = D
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     result["sample"] = path.name
     result["image_received"] = True
-    return result
+    return _visible_frame_result(request, actor, result)
 
 
 @router.post("/stations/{station_id}/frames", tags=["感知层"])
@@ -436,7 +463,7 @@ async def ingest_frame(
         if result["image_received"]
         else result.get("note", "无画面，按站点实时状态推理")
     )
-    return result
+    return _visible_frame_result(request, actor, result)
 
 
 @router.post("/detections", tags=["边缘层"])
@@ -467,7 +494,7 @@ def detect_json(request: Request, payload: FrameIngestRequest, actor: Actor = De
         meta={"forced_conf": payload.forced_confidence if payload.forced_confidence is not None else 0.86},
     )
     try:
-        return ctx.pipeline.ingest_frame(frame)
+        return _visible_frame_result(request, actor, ctx.pipeline.ingest_frame(frame))
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -640,15 +667,11 @@ def list_cases(
     actor: Actor = Depends(require_permission("/cases", "read")),
 ) -> dict:
     ctx = ctx_of(request)
-    # 非管理员只能看"派给自己角色"的工单; 数据行范围由 station_ids 强制收窄
-    scoped_role = role
-    if not actor.is_dev and actor.role in ("cleaner", "grid"):
-        scoped_role = actor.role
     rows = ctx.store.list_cases(
         status=None if status in (None, "", "all") else status,
         station_id=station_id,
         event_type=event_type,
-        role=scoped_role,
+        role=actor.case_role or role,
         limit=limit,
         station_ids=actor.station_ids,
     )
@@ -662,11 +685,48 @@ def _csv_safe(value: object) -> object:
     return value
 
 
+def _ledger_scope(actor: Actor, role: str | None) -> tuple[list[str], str | None]:
+    if actor.case_role and role and role != actor.case_role:
+        return [], actor.case_role
+    return actor.station_ids, actor.case_role or role
+
+
+@router.get("/cases/ledger", tags=["应用层"])
+def case_ledger(request: Request, status: str = "open", station_id: str | None = None,
+                event_type: str | None = None, role: str | None = None, q: str = Query("", max_length=160),
+                cursor: str | None = Query(None, max_length=128), limit: int = Query(40, ge=1, le=200),
+                case_id: str | None = None, include_stations: bool = False,
+                actor: Actor = Depends(require_permission("/cases", "read"))) -> dict:
+    """工单台账：按筛选范围统计标签，按游标翻页；case_id 可用于单行刷新，不截断标签计数。"""
+    position = None
+    if cursor is not None:
+        try:
+            stamp, key = cursor.split("|")
+            datetime.fromisoformat(stamp)
+            rowid = int(key)
+            if not 0 < rowid < 2**63:
+                raise ValueError
+            position = stamp, rowid
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="无效的翻页游标") from exc
+    store = ctx_of(request).store
+    station_ids, effective_role = _ledger_scope(actor, role)
+    result = store.case_ledger(station_ids=station_ids, role=effective_role, station_id=station_id,
+                               event_type=event_type, q=q, status=status, limit=limit, cursor=position, case_id=case_id)
+    if include_stations:
+        result["stations"] = [{"id": s.id, "name": s.name} for s in store.list_stations(actor.station_ids)]
+    return result
+
+
 @router.get("/cases/export", tags=["应用层"])
-def export_cases(request: Request, limit: int = Query(2000, ge=1, le=10000), actor: Actor = Depends(require_permission("/cases", "read"))) -> Response:
+def export_cases(request: Request, limit: int = Query(2000, ge=1, le=10000), status: str = "all",
+                 station_id: str | None = None, event_type: str | None = None, role: str | None = None,
+                 q: str = Query("", max_length=160), actor: Actor = Depends(require_permission("/cases", "read"))) -> Response:
     """台账导出 CSV (物业月度考核用): UTF-8 BOM 头让 Excel 直接识别中文;
     行级范围与 /cases 列表同口径, 照片等大字段不进导出."""
-    rows = ctx_of(request).store.list_cases(limit=limit, station_ids=actor.station_ids)
+    station_ids, effective_role = _ledger_scope(actor, role)
+    rows = ctx_of(request).store.list_cases(status=status, station_id=station_id, event_type=event_type,
+                                            limit=limit, station_ids=station_ids, role=effective_role, q=q)
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(["工单号", "站点", "站点名称", "事件类型", "事件名称", "等级", "状态", "状态名称",
@@ -688,11 +748,8 @@ def export_cases(request: Request, limit: int = Query(2000, ge=1, le=10000), act
 
 @router.get("/cases/{case_id}", response_model=CaseDetailOut, tags=["应用层"])
 def case_detail(request: Request, case_id: str, actor: Actor = Depends(require_permission("/cases", "read"))) -> dict:
-    _require_case_in_scope(request, case_id, actor)
+    case = _require_case_in_scope(request, case_id, actor)
     ctx = ctx_of(request)
-    case = ctx.store.get_case(case_id)
-    if case is None:
-        raise HTTPException(status_code=404, detail="工单不存在")
     case["timeline"] = ctx.store.timeline(case_id)
     case["pushes"] = ctx.store.list_pushes(case_id=case_id, limit=30)
     return case
@@ -707,10 +764,13 @@ async def upload_case_photo(request: Request, case_id: str, file: UploadFile = F
     """
     case = _require_case_in_scope(request, case_id, actor)
     suffix = Path(file.filename or "").suffix.lower()
-    if suffix not in _PHOTO_EXTS or not (file.content_type or "").startswith("image/"):
+    if suffix not in _PHOTO_TYPES or not (file.content_type or "").startswith("image/"):
         raise HTTPException(status_code=400, detail="仅接受 jpg/jpeg/png/webp 图片")
-    raw = await file.read()
-    if len(raw) > MAX_IMAGE_B64 * 3 // 4:
+    max_bytes = MAX_IMAGE_B64 * 3 // 4
+    raw = await file.read(max_bytes + 1)
+    if not raw:
+        raise HTTPException(status_code=400, detail="照片不能为空")
+    if len(raw) > max_bytes:
         raise HTTPException(status_code=413, detail="照片过大，请压缩后重传")
     folder = settings.upload_dir / "cases" / case_id
     folder.mkdir(parents=True, exist_ok=True)
@@ -723,15 +783,15 @@ async def upload_case_photo(request: Request, case_id: str, file: UploadFile = F
 
 @router.post("/cases/{case_id}/ack", response_model=CaseOut, tags=["应用层"])
 def ack_case(request: Request, case_id: str, payload: AckRequest | None = None, actor: Actor = Depends(require_permission("/cases", "write"))) -> dict:
-    case = _require_case_in_scope(request, case_id, actor)
     ctx = ctx_of(request)
     try:
-        out = ctx.pipeline.ack_case(case_id, (payload.operator if payload else None))
+        out = ctx.pipeline.ack_case(case_id, payload.operator if payload else None,
+                                    station_ids=actor.station_ids, role=actor.case_role)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    _audit(request, actor, "case.ack", "case", case_id, case["station_id"], (payload.operator if payload else "") or "")
+    _audit(request, actor, "case.ack", "case", case_id, out["station_id"], (payload.operator if payload else "") or "")
     return out
 
 
@@ -746,10 +806,13 @@ def handle_case(request: Request, case_id: str, payload: HandleRequest, actor: A
         path = _case_photo_path(case_id, payload.photo_url)
         if path is None:
             raise HTTPException(status_code=400, detail="photo_url 无效：必须是本工单经 /photos 直传返回的地址")
-        photo_b64 = "data:image/jpeg;base64," + base64.b64encode(path.read_bytes()).decode()
-    if not photo_b64:
+        if path.stat().st_size > MAX_IMAGE_B64 * 3 // 4:
+            raise HTTPException(status_code=413, detail="照片过大，请压缩后重传")
+        mime = _PHOTO_TYPES[path.suffix.lower()]
+        photo_b64 = f"data:{mime};base64," + base64.b64encode(path.read_bytes()).decode("ascii")
+    elif not photo_b64:
         raise HTTPException(status_code=400, detail="处置回传必须携带现场照片（photo_base64 或 photo_url）")
-    if len(photo_b64) > MAX_IMAGE_B64:
+    elif len(photo_b64) > MAX_IMAGE_B64:
         raise HTTPException(status_code=413, detail="照片过大，请压缩后重传")
     try:
         out = ctx.pipeline.handle_case(
@@ -759,6 +822,7 @@ def handle_case(request: Request, case_id: str, payload: HandleRequest, actor: A
             operator=payload.operator,
             simulate_unresolved=payload.simulate_unresolved,
             photo_url=payload.photo_url,
+            station_ids=actor.station_ids, role=actor.case_role,
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -771,16 +835,16 @@ def handle_case(request: Request, case_id: str, payload: HandleRequest, actor: A
 
 @router.post("/cases/{case_id}/escalate", response_model=CaseOut, tags=["应用层"])
 def escalate_case(request: Request, case_id: str, payload: EscalateRequest | None = None, actor: Actor = Depends(require_permission("/cases", "write"))) -> dict:
-    case = _require_case_in_scope(request, case_id, actor)
     ctx = ctx_of(request)
     try:
-        out = ctx.pipeline.manual_escalate(case_id, payload.reason if payload else "人工升级")
+        out = ctx.pipeline.manual_escalate(case_id, payload.reason if payload else "人工升级",
+                                           station_ids=actor.station_ids, role=actor.case_role)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         # 终态/已到最高等级: 与 ack/handle 一致用 409 表达状态冲突
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    _audit(request, actor, "case.escalate", "case", case_id, case["station_id"],
+    _audit(request, actor, "case.escalate", "case", case_id, out["station_id"],
            payload.reason if payload else "人工升级")
     return out
 
@@ -790,8 +854,7 @@ def role_tasks(request: Request, role: str = Query("cleaner"), actor: Actor = De
     if role not in taxonomy.ROLES:
         raise HTTPException(status_code=400, detail=f"未知角色 {role}，可选 {sorted(taxonomy.ROLES)}")
     # 保洁员/网格员只能看自己的待办; 管理员与物业可指定角色
-    if not actor.is_dev and actor.role in ("cleaner", "grid"):
-        role = actor.role
+    role = actor.case_role or role
     ctx = ctx_of(request)
     rows = ctx.store.list_cases(
         status="open", role=role, limit=50, station_ids=actor.station_ids
@@ -810,7 +873,7 @@ def pushes(request: Request, limit: int = Query(50, ge=1, le=200), case_id: str 
         _require_case_in_scope(request, case_id, actor)
     return {
         "pushes": ctx_of(request).store.list_pushes(
-            limit=limit, case_id=case_id, station_ids=None if case_id else actor.station_ids
+            limit=limit, case_id=case_id, station_ids=actor.station_ids, case_role=actor.case_role
         )
     }
 
@@ -828,9 +891,8 @@ def push_ack(request: Request, payload: PushAckRequest, actor: Actor = Depends(r
     case = store.get_case(push["case_id"])
     if case is None or case["station_id"] not in actor.station_ids:
         raise HTTPException(status_code=404, detail="推送记录不存在或无权限")
-    if push["acked_at"]:
+    if not store.ack_push(payload.push_id, payload.status, payload.detail):
         raise HTTPException(status_code=409, detail="该推送已有回执，不允许重复回写")
-    store.ack_push(payload.push_id, payload.status, payload.detail)
     _audit(request, actor, "push.ack", "push", str(payload.push_id), case["station_id"], payload.status)
     return store.get_push(payload.push_id)
 
@@ -880,16 +942,15 @@ def fill_series(request: Request, limit: int = Query(40, ge=5, le=200), actor: A
     """各站点最近 N 个负荷率采样, 用于控制台画趋势图."""
     ctx = ctx_of(request)
     series = []
-    for station in ctx.store.list_stations():
-        if station.disabled or station.id not in actor.station_ids:
-            continue
-        samples = ctx.store.fill_samples(station.id, limit=limit)
+    stations = [s for s in ctx.store.list_stations(actor.station_ids) if not s.disabled]
+    history = ctx.store.fill_samples_by_station([s.id for s in stations], limit)
+    for station in stations:
         series.append(
             {
                 "station_id": station.id,
                 "station_name": station.name,
                 "samples": [
-                    {"t": t.strftime("%H:%M:%S"), "v": round(v, 3)} for t, v in samples
+                    {"t": t.strftime("%H:%M:%S"), "v": round(v, 3)} for t, v in history[station.id]
                 ],
             }
         )
@@ -972,6 +1033,12 @@ def report_digest(request: Request, actor: Actor = Depends(require_permission("/
 @router.get("/overview", tags=["总览"])
 def overview(request: Request, actor: Actor = Depends(require_permission("/dashboard", "read"))) -> dict:
     return ctx_of(request).pipeline.overview(station_ids=actor.station_ids)
+
+
+@router.get("/overview/dashboard", tags=["总览"])
+def dashboard(request: Request, actor: Actor = Depends(require_permission("/dashboard", "read"))) -> dict:
+    """Web 首页：可见站点、状态总数、小时分布、活动事件和最近待处理工单。"""
+    return ctx_of(request).pipeline.dashboard(actor.station_ids)
 
 
 @router.get("/metrics", tags=["总览"])

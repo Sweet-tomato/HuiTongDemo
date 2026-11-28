@@ -167,6 +167,11 @@ class Actor:
     station_ids: list[str]
     is_dev: bool = False
 
+    @property
+    def case_role(self) -> str | None:
+        """一线角色只能访问派给本角色的工单；社区级角色仅按站点收窄。"""
+        return self.role if not self.is_dev and self.role in ("cleaner", "grid") else None
+
 
 def _dev_actor(request: Request | None = None) -> Actor:
     stations: list[str] = []

@@ -102,6 +102,57 @@ def test_verify_rejects_unresolved_photo(api):
     assert any(item["kind"] == "verify" for item in timeline)
 
 
+def test_rejected_photo_preserves_fill_until_successful_retry(api, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.core.contracts import VerifyOutcome
+
+    ctx = api.app.state.ctx
+    store = ctx.store
+    store.update_station("ST-A", fill_ratio=0.90)
+    case_id = feed(api, "ST-A", ["overflow"])[-1]["cases"][0]["case_id"]
+    before = store.fill_samples("ST-A")
+    pushes = store.list_pushes(case_id=case_id)
+    monkeypatch.setattr(ctx.pipeline.verifier, "verify", lambda request: VerifyOutcome(False, 0.9, "仍有满溢"))
+
+    def handle():
+        return api.post(f"/api/v1/cases/{case_id}/handle", json={"photo_base64": PHOTO})
+
+    rejected = handle().json()
+    assert not rejected["passed"] and rejected["case"]["status"] == "rejected"
+    assert rejected["case"]["escalation_due_at"] and len(store.list_pushes(case_id=case_id)) > len(pushes)
+    assert store.get_station("ST-A").fill_ratio == 0.90 and store.fill_samples("ST-A") == before
+
+    monkeypatch.setattr(ctx.pipeline.verifier, "verify", lambda request: VerifyOutcome(True, 1.0, "已清运"))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        retries = [pool.submit(handle) for _ in range(2)]
+    assert sorted(f.result().status_code for f in retries) == [200, 409]
+    assert store.get_case(case_id)["status"] == "verified" and store.get_station("ST-A").fill_ratio == 0.18
+    assert [v for _, v in store.fill_samples("ST-A")] == [v for _, v in before] + [0.18]
+
+
+def test_cleanup_rolls_back_if_timeline_write_fails(api, monkeypatch):
+    import sqlite3
+
+    import pytest
+
+    from app.core.contracts import VerifyOutcome
+
+    ctx = api.app.state.ctx
+    case_id = feed(api, "ST-A", ["overflow"])[-1]["cases"][0]["case_id"]
+    before = ctx.store.get_station("ST-A").fill_ratio, ctx.store.fill_samples("ST-A")
+    monkeypatch.setattr(ctx.pipeline.verifier, "verify", lambda request: VerifyOutcome(True, 1.0, "已清运"))
+
+    def fail(*args):
+        raise sqlite3.OperationalError("timeline write failed")
+
+    monkeypatch.setattr(ctx.store, "add_timeline", fail)
+    with pytest.raises(sqlite3.OperationalError, match="timeline write failed"):
+        ctx.pipeline.handle_case(case_id, PHOTO)
+    assert ctx.store.get_case(case_id)["status"] == "pushed"
+    assert (ctx.store.get_station("ST-A").fill_ratio, ctx.store.fill_samples("ST-A")) == before
+
+
 def test_fire_is_p0_and_dual_channel_when_configured(api):
     feed(api, "ST-B", ["fire"], frames=2, confidence=0.93)
     case = next(
@@ -238,10 +289,12 @@ def test_normalize_strips_escaped_bom():
     assert _normalize("﻿Fire") == "fire"  # 真 BOM 字符 (显式 \ufeff)
 
 
-def test_onnx_detector_runs_on_sample(api):
+def test_onnx_detector_runs_on_sample(api, tmp_path, monkeypatch):
     """真实 YOLOv8 ONNX 推理: 示例画面 -> 结构化检测结果."""
+    import base64
+
     info = api.get("/api/v1/detector").json()
-    if not info.get("loaded"):
+    if not info.get("onnx_loaded"):
         import pytest
 
         pytest.skip("未加载 ONNX 模型（缺少 model/ 权重或 onnxruntime）")
@@ -249,10 +302,15 @@ def test_onnx_detector_runs_on_sample(api):
     assert "engine" in info
 
     samples = api.get("/api/v1/samples").json()["samples"]
+    if not samples:
+        (tmp_path / "frame.png").write_bytes(base64.b64decode(PHOTO.split(",", 1)[1]))
+        monkeypatch.setattr(settings, "samples_dir", tmp_path)
+        samples = api.get("/api/v1/samples").json()["samples"]
     assert samples, "应至少有一张示例画面"
     resp = api.post(f"/api/v1/stations/ST-A/samples/{samples[0]['name']}")
     assert resp.status_code == 200, resp.text
     body = resp.json()
+    assert body["engine"] == "onnx"
     assert body["image_received"] is True
     assert isinstance(body["detections"], list)
     for det in body["detections"]:
