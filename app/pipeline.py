@@ -125,7 +125,8 @@ class Pipeline:
     def _build_reviewer() -> Any:
         """REVIEWER=mock(规则)/ agent(强制用智能体, ecoscout 为旧别名)/ auto(配了真 LLM 才用)."""
         mode = settings.reviewer_mode
-        if mode in ("ecoscout", "agent", "auto"):
+        has_llm = bool(settings.llm_api_key and settings.llm_model and (settings.llm_base_url or settings.agent_provider == "openai"))
+        if mode in ("ecoscout", "agent") or (mode == "auto" and has_llm):
             reviewer = AgentReviewer()
             if reviewer.available and (mode in ("ecoscout", "agent") or reviewer.provider_name != "stub"):
                 return reviewer

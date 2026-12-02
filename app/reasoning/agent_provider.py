@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from typing import Any
 
 from app.core.config import settings
@@ -154,17 +155,27 @@ class OpenAIProvider:
     name = "openai"
 
     def __init__(self) -> None:
-        from openai import OpenAI
-
         self._rule = RuleProvider()
-        self._client = OpenAI(
-            base_url=settings.llm_base_url or "https://api.openai.com/v1",
-            api_key=settings.llm_api_key,
-            timeout=settings.llm_timeout,
-        )
+        self._client: Any = None
+        self._client_lock = threading.Lock()
+
+    @property
+    def client(self) -> Any:
+        """首次调用 LLM 时才创建 SDK client, 避免启动期加载 openai 依赖。"""
+        if self._client is None:
+            with self._client_lock:
+                if self._client is None:
+                    from openai import OpenAI
+
+                    self._client = OpenAI(
+                        base_url=settings.llm_base_url or "https://api.openai.com/v1",
+                        api_key=settings.llm_api_key,
+                        timeout=settings.llm_timeout,
+                    )
+        return self._client
 
     def _chat(self, model: str, messages: list[dict[str, Any]]) -> str:
-        resp = self._client.chat.completions.create(
+        resp = self.client.chat.completions.create(
             model=model,
             temperature=settings.llm_temperature,
             max_tokens=settings.llm_max_tokens,

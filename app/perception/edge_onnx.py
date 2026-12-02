@@ -13,11 +13,10 @@ import base64
 import logging
 import os
 import re
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
-
-import numpy as np
 
 from app.core.config import settings
 from app.core.contracts import Detection, FramePacket
@@ -82,47 +81,60 @@ class OnnxDetector:
             settings.ort_intra_op_threads,
         )
         self._pool: ThreadPoolExecutor | None = None
-        for filename in settings.model_files:
-            path = self.model_dir / filename
-            if not path.exists():
-                self.errors.append(f"{filename}: 文件不存在")
-                continue
-            try:
-                backend = YoloOnnxBackend(
-                    path,
-                    intra_op_threads=self.intra_op_threads,
-                    inter_op_threads=settings.ort_inter_op_threads,
-                )
-                names = backend.names
-                class_map = {
-                    cid: _NAME_TO_KEY.get(_normalize(name)) for cid, name in names.items()
-                }
-                class_map = {cid: key for cid, key in class_map.items() if key}
-                if not backend.loaded or not class_map:
-                    self.errors.append(f"{filename}: 加载失败或类别无法映射")
+        self.pool_workers = 0
+        self._attempted = False
+        self._lock = threading.Lock()
+
+    def _ensure_models(self) -> None:
+        """首次真正需要真实推理时才创建 ORT session 与线程池（带双重检查锁）。"""
+        if self._attempted:
+            return
+        with self._lock:
+            if self._attempted:
+                return
+            self._attempted = True
+            for filename in settings.model_files:
+                path = self.model_dir / filename
+                if not path.exists():
+                    self.errors.append(f"{filename}: 文件不存在")
                     continue
-                self.models.append(
-                    {"file": filename, "backend": backend, "classes": class_map, "names": names}
+                try:
+                    backend = YoloOnnxBackend(
+                        path,
+                        intra_op_threads=self.intra_op_threads,
+                        inter_op_threads=settings.ort_inter_op_threads,
+                    )
+                    names = backend.names
+                    class_map = {
+                        cid: _NAME_TO_KEY.get(_normalize(name)) for cid, name in names.items()
+                    }
+                    class_map = {cid: key for cid, key in class_map.items() if key}
+                    if not backend.loaded or not class_map:
+                        self.errors.append(f"{filename}: 加载失败或类别无法映射")
+                        continue
+                    self.models.append(
+                        {"file": filename, "backend": backend, "classes": class_map, "names": names}
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("加载检测模型 %s 失败: %s", path, exc, exc_info=True)
+                    self.errors.append(f"{filename}: {type(exc).__name__}: {exc}")
+            # 池大小按"模型数 × 并发站点容量"计算: 站点数取配置,
+            # 为 0(不限)时按 4 路估算, 上限 32
+            streams = int(getattr(settings, "rtsp_max_streams", 0) or 0)
+            capacity = max(1, min(streams or 4, 16))
+            self.pool_workers = max(1, min(32, len(self.models) * capacity))
+            if len(self.models) > 1:
+                self._pool = ThreadPoolExecutor(
+                    max_workers=self.pool_workers, thread_name_prefix="onnx-model"
                 )
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("加载检测模型 %s 失败: %s", path, exc, exc_info=True)
-                self.errors.append(f"{filename}: {type(exc).__name__}: {exc}")
-        # 池大小按"模型数 × 并发站点容量"计算: 原先仅用模型数做上限, 多路 RTSP
-        # 站点并发时推理会被串行化; 站点数取配置, 为 0(不限)时按 4 路估算, 上限 32
-        streams = int(getattr(settings, "rtsp_max_streams", 0) or 0)
-        capacity = max(1, min(streams or 4, 16))
-        self.pool_workers = max(1, min(32, len(self.models) * capacity))
-        if len(self.models) > 1:
-            # 每帧复用一个池: 避免 10fps 下每秒创建/销毁多线程池
-            self._pool = ThreadPoolExecutor(
-                max_workers=self.pool_workers, thread_name_prefix="onnx-model"
-            )
 
     @property
     def loaded(self) -> bool:
+        self._ensure_models()
         return bool(self.models)
 
     def describe(self) -> dict[str, Any]:
+        self._ensure_models()
         return {
             "engine": self.name,
             "loaded": self.loaded,
@@ -141,6 +153,7 @@ class OnnxDetector:
         }
 
     def detect(self, frame: FramePacket) -> list[Detection]:
+        self._ensure_models()
         image = self._image(frame)
         if image is None:
             return []
@@ -195,6 +208,7 @@ class OnnxDetector:
         if not image_b64:
             return None
         import cv2
+        import numpy as np
 
         payload = image_b64.split(",", 1)[-1]
         try:
@@ -206,6 +220,8 @@ class OnnxDetector:
 
     def _merge(self, batches: list[Candidates | None], orig_hw: tuple[int, int]) -> list[Detection]:
         """同一业务类（含不同模型、别名）共用一轮 NMS。只对保留框归一化。"""
+        import numpy as np
+
         groups: dict[str, list[tuple[str, np.ndarray, np.ndarray]]] = {}
         for model, batch in zip(self.models, batches):
             if batch is None:
