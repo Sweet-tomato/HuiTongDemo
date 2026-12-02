@@ -18,9 +18,13 @@ from collections import deque
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
 from ..core.config import settings
+
+if TYPE_CHECKING:
+    import numpy as np
+
 from ..core.options import NO_HWACCEL, validate_hwaccel
 
 _WINDOWS = sys.platform == "win32"
