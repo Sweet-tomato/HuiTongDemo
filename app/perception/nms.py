@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-import cv2
-import numpy as np
-
 
 def select_boxes(
     boxes: np.ndarray, scores: np.ndarray, conf: float, iou: float,
     *, mode: str = "hard", sigma: float = 0.5, limit: int | None = None,
 ) -> list[tuple[int, float]]:
     """Return (input index, final score) in selection order. Inputs are valid, prefiltered boxes."""
+    import cv2
+    import numpy as np
+
     if limit == 0 or scores.size == 0:
         return []
     if mode == "hard":

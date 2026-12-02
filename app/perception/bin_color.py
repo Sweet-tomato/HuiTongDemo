@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -105,25 +106,41 @@ class BinColorService:
 
     def __init__(self, checkpoint: str | Path | None = None) -> None:
         self.checkpoint = Path(checkpoint or settings.bin_color_model)
-        self.loaded = False
+        self._loaded = False
         self.errors: list[str] = []
         self.labels: list[str] = []
         self.service: Any = None
+        self._attempted = False
+        self._lock = threading.Lock()
 
-        if not self.checkpoint.exists():
-            self.errors.append(f"权重不存在：{self.checkpoint}")
+    def _ensure_loaded(self) -> None:
+        """首次真正需要桶体颜色分类时才导入 torch 并反序列化权重。"""
+        if self._attempted:
             return
-        try:
-            self.service = _ResNet18Classifier(self.checkpoint)
-            self.loaded = True
-            self.labels = sorted(self.service.idx_to_class.values())
-        except Exception as exc:  # noqa: BLE001 - torch 未安装或权重损坏时静默降级
-            self.errors.append(f"{type(exc).__name__}: {exc}")
+        with self._lock:
+            if self._attempted:
+                return
+            self._attempted = True
+            if not self.checkpoint.exists():
+                self.errors.append(f"权重不存在：{self.checkpoint}")
+                return
+            try:
+                self.service = _ResNet18Classifier(self.checkpoint)
+                self._loaded = True
+                self.labels = sorted(self.service.idx_to_class.values())
+            except Exception as exc:  # noqa: BLE001 - torch 未安装或权重损坏时静默降级
+                self.errors.append(f"{type(exc).__name__}: {exc}")
+
+    @property
+    def loaded(self) -> bool:
+        self._ensure_loaded()
+        return self._loaded
 
     def describe(self) -> dict[str, Any]:
+        self._ensure_loaded()
         return {
             "engine": self.name,
-            "loaded": self.loaded,
+            "loaded": self._loaded,
             "checkpoint": str(self.checkpoint),
             "labels": self.labels,
             "errors": self.errors,
@@ -134,7 +151,8 @@ class BinColorService:
     ) -> list[dict[str, Any] | None]:
         """批量给多个归一化 bbox 分类; 返回与 bboxes 对齐的 list, 无效/失败槽位为 None."""
         results: list[dict[str, Any] | None] = [None] * len(bboxes)
-        if not self.loaded or image_bgr is None or not bboxes:
+        self._ensure_loaded()
+        if not self._loaded or image_bgr is None or not bboxes:
             return results
         height, width = image_bgr.shape[:2]
         crops: list[Any] = []
