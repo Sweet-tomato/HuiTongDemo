@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import numpy as np
+
 
 def select_boxes(
     boxes: np.ndarray, scores: np.ndarray, conf: float, iou: float,
