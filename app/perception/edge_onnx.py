@@ -133,11 +133,14 @@ class OnnxDetector:
         self._ensure_models()
         return bool(self.models)
 
-    def describe(self) -> dict[str, Any]:
-        self._ensure_models()
+    def describe(self, *, initialize: bool = False) -> dict[str, Any]:
+        """自述状态; 默认只报告是否已初始化, 不触发模型加载 (看板轮询零成本)."""
+        if initialize:
+            self._ensure_models()
         return {
             "engine": self.name,
-            "loaded": self.loaded,
+            "loaded": bool(self.models),
+            "lazy": not self._attempted,
             "models": [
                 {"file": m["file"], "names": m["names"], "mapped": {str(k): v for k, v in m["classes"].items()}}
                 for m in self.models
@@ -303,7 +306,7 @@ class HybridDetector:
             info = {"loaded": False, "models": [], "errors": ["未启用真实模型"]}
         info["engine"] = self.name
         info["mode"] = self.mode
-        info["onnx_loaded"] = bool(self.onnx and self.onnx.loaded)
+        info["onnx_loaded"] = bool(info.get("loaded"))
         info["bin_color"] = (
             self.onnx.bin_color.describe() if self.onnx is not None and self.onnx.bin_color else info.get("bin_color")
         )

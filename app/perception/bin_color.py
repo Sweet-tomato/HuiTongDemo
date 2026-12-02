@@ -136,11 +136,14 @@ class BinColorService:
         self._ensure_loaded()
         return self._loaded
 
-    def describe(self) -> dict[str, Any]:
-        self._ensure_loaded()
+    def describe(self, *, initialize: bool = False) -> dict[str, Any]:
+        """自述状态; 默认只报告是否已初始化, 不触发权重加载 (看板轮询零成本)."""
+        if initialize:
+            self._ensure_loaded()
         return {
             "engine": self.name,
             "loaded": self._loaded,
+            "lazy": not self._attempted,
             "checkpoint": str(self.checkpoint),
             "labels": self.labels,
             "errors": self.errors,
