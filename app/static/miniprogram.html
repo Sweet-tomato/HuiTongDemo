@@ -486,7 +486,7 @@ textarea:focus{outline:none;border-color:#B9C9BB;box-shadow:0 0 0 3px rgba(31,74
             <h3 id="acTitle">—</h3>
             <ul>
               <li><b>一</b>接单后状态转 acked，未处置会在升级时限到期后升级到更高角色。</li>
-              <li><b>二</b>回传照片必填，服务端复检 + 图文核验；核验不可用时转人工复核，不会因有照片自动放行。</li>
+              <li><b>二</b>回传照片必填，服务端复检 + 图文核验；图文核验不可用时按复检结论核销并标记降级，不会仅凭有照片自动放行。</li>
               <li><b>三</b>现场无法处置时走升级接口，等级 +1 并重新推送。</li>
             </ul>
             <p class="lead" id="acDue">—</p>
@@ -1025,7 +1025,7 @@ textarea:focus{outline:none;border-color:#B9C9BB;box-shadow:0 0 0 3px rgba(31,74
       }
 
       html += '<div class="note-block"><h4>处置要求</h4>' +
-              '<p>清运完成后拍摄桶位照片回传。服务端先复检、再做图文核验；核验不可用时转人工复核，不会因为提交了照片自动放行。</p></div>' +
+              '<p>清运完成后拍摄桶位照片回传。服务端先复检、再做图文核验；图文核验不可用时按复检结论核销并标记降级，不会仅凭提交照片自动放行。</p></div>' +
               '<div class="api"><b>GET /api/v1/cases/{case_id}</b><span>含 timeline[] 与 pushes[]</span></div>' +
               '<p class="footnote">'+(API.mode === "live" ? "数据来自 " + API.base : "演示数据，站点与人员为示例")+'</p>';
 
@@ -1139,12 +1139,13 @@ textarea:focus{outline:none;border-color:#B9C9BB;box-shadow:0 0 0 3px rgba(31,74
       }
     }).then(function(res){
       var passed = !!res.passed;
+      var degraded = !!res.degraded;
       $("#doneTick").setAttribute("class", "tick" + (passed ? "" : " fail"));
-      $("#doneTitle").textContent = passed ? "已核销" : "回退整改";
+      $("#doneTitle").textContent = passed ? (degraded ? "按复检结论核销" : "已核销") : "回退整改";
       $("#doneScore").textContent = res.score != null ? Number(res.score).toFixed(2) : "—";
       $("#doneReason").textContent = res.reason || (passed ? "复检通过。" : "复检未通过。");
       $("#doneSub").textContent = passed
-        ? "工单转 verified，事件状态机同步关闭。"
+        ? (degraded ? "VLM 图文核验不可用，已按复检结论核销并标记降级。" : "工单转 verified，事件状态机同步关闭。")
         : "工单转 rejected，重新计时并再次推送，需继续整改后重新回传。";
       show("done");
     }).catch(function(e){

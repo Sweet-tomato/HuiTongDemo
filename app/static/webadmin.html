@@ -3168,7 +3168,7 @@ async function viewFrames(el) {
   try {
     const r = await Promise.all([API.get('/frames?limit=12'), API.get('/stations')]);
     if (!el.isConnected) return;
-    frames = r[0];
+    frames = Array.isArray(r[0]) ? r[0] : ((r[0] && r[0].frames) || []);
     FRAMES.stations = Array.isArray(r[1]) ? r[1] : (r[1].items || []);
   } catch (e) {
     el.innerHTML = pageHead({ eyebrow: '04 / 送帧验证', title: '逐帧检测与研判' }) + errorPanel(e, 'reload');
@@ -3281,7 +3281,7 @@ ACT['lab-submit'] = async () => {
         '<li>' + levelTag(d.level || (EVENT[d.event_type] && EVENT[d.event_type].level) || '—') +
         '<span>' + esc(d.action || '') + (d.reason ? ' · ' + esc(d.reason) : '') + '</span></li>').join('') + '</ul>'
         : '<p class="muted" style="font-size:12px">无决策输出。</p>') +
-      ((r.cases || []).length ? '<p class="foot-note">本次生成工单：' + r.cases.map(c => '<code>' + esc(c.id) + '</code>').join('、') + '</p>' : '') +
+      ((r.cases || []).length ? '<p class="foot-note">本次生成工单：' + r.cases.map(c => '<code>' + esc(c.case_id || c.id) + '</code>').join('、') + '</p>' : '') +
       jsonBlock(r);
   } catch (e) {
     box.innerHTML = errorPanel(e);
@@ -3291,8 +3291,9 @@ ACT['lab-submit'] = async () => {
 /* ---------------- 事件中心 ---------------- */
 
 const CASE_TABS = [
-  ['open', '未闭环'], ['all', '全部'], ['new', '待研判'], ['pushed', '已推送'],
-  ['acked', '已接单'], ['verified', '已核销'], ['rejected', '回退整改'],
+  ['open', '未闭环'], ['all', '全部'], ['new', '待研判'], ['reviewed', '已研判'],
+  ['pushed', '已推送'], ['acked', '已接单'], ['resolved', '待核销'],
+  ['verified', '已核销'], ['rejected', '回退整改'],
   ['suppressed', '误报抑制'], ['escalated', '已升级']
 ];
 const OPEN_STATES = ['new', 'reviewed', 'pushed', 'acked', 'resolved', 'rejected', 'escalated'];
@@ -3478,7 +3479,7 @@ function renderCaseDetail(c) {
   const notes = verdict.notifications || {};
   const canAck = !['acked', 'verified', 'rejected', 'suppressed', 'closed'].includes(c.status);
   const canHandle = !['verified', 'suppressed', 'closed'].includes(c.status);
-  const canEscalate = !['verified', 'suppressed', 'closed'].includes(c.status);
+  const canEscalate = !['verified', 'suppressed', 'closed'].includes(c.status) && c.level !== 'P0' && Number(c.escalated) < 2;
   const due = toDate(c.escalation_due_at);
   const overdue = due && due.getTime() < Date.now() && OPEN_STATES.includes(c.status);
   const tlp = (c.timeline || []).map(t =>
@@ -3644,7 +3645,7 @@ ACT['handle-submit'] = async (d) => {
     }
     const r = await API.post(path + '/handle', { photo_url: input.dataset.photoUrl, note, operator: App.me.name });
     if (input.isConnected) closeModal();
-    toast((r.passed ? '核销通过' : '退回整改') + ' · ' + r.reason, !r.passed);
+    toast((r.passed ? (r.degraded ? '按复检结论核销（VLM 降级）' : '核销通过') : '退回整改') + ' · ' + (r.reason || '—'), !r.passed);
     reloadCase(d.id);
   } catch (e) {
     if (input.isConnected) toast(apiErrorText(e), true);
@@ -3677,6 +3678,9 @@ ACT['export-cases'] = async () => {
    ============================================================ */
 
 const DP = { plan: null, predictions: null, plans: [], series: [], loaded: false };
+const normalizePlan = p => Object.assign({}, p || {}, (p && p.payload) || {}, {
+  id: p && p.id, created_at: p && p.created_at
+});
 
 async function viewDispatch(el) {
   el.innerHTML = loading('正在读取 /dispatch/predictions、/dispatch/plans、/dispatch/series');
@@ -3688,7 +3692,7 @@ async function viewDispatch(el) {
     ]);
     if (!el.isConnected) return;
     DP.predictions = r[0];
-    DP.plans = Array.isArray(r[1]) ? r[1] : (r[1].items || []);
+    DP.plans = (Array.isArray(r[1]) ? r[1] : ((r[1] && r[1].plans) || [])).map(normalizePlan);
     DP.series = (r[2] && r[2].series) || [];
     DP.loaded = true;
   } catch (e) {
@@ -3779,7 +3783,7 @@ ACT['plan'] = async () => {
     toast('已生成路线：' + ((DP.plan.stops || []).length) + ' 站 · 节省 ' + num(DP.plan.saved_minutes) + ' 分钟');
     const r = await API.get('/dispatch/plans?limit=8');
     if (!view.isConnected) return;
-    DP.plans = Array.isArray(r) ? r : (r.items || []);
+    DP.plans = (Array.isArray(r) ? r : ((r && r.plans) || [])).map(normalizePlan);
     paintDispatch(view);
   } catch (e) {
     if (btn) btn.setAttribute('aria-busy', 'false');
@@ -3904,12 +3908,12 @@ async function rpMetrics() {
       ['核销通过率', pct(ops.verify_rate), 'mono'],
       ['SLA 目标', 'P0 ' + num((m.sla_targets || {}).P0) + 's · P1/P2 ' + num((m.sla_targets || {}).P1) + 's', 'mono']
     ]) + '</section></div>' +
-    '<p class="foot-note">指标定义见接口文档 §3.6；核销为 fail-closed：VLM 不可用或输出不可解析一律转人工复核。</p>';
+    '<p class="foot-note">指标定义见接口文档 §3.6；VLM 不可用或输出不可解析时回落复检结论并标记降级，不推翻已通过的复检。</p>';
 }
 
 async function rpAudit() {
   const logs = await API.get('/audit/logs?limit=50');
-  const list = Array.isArray(logs) ? logs : (logs.items || []);
+  const list = Array.isArray(logs) ? logs : ((logs && logs.logs) || []);
   if (!list.length) return emptyPanel('暂无审计记录');
   return '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">A</span>操作审计</h2>' +
     '<span class="panel-note">按站点范围收窄 · admin/property</span></div>' +
@@ -3936,16 +3940,29 @@ async function rpUsers() {
       '<tr><td class="mono">' + esc(og(u, ['email', 'username', 'id'])) + '</td>' +
       '<td>' + esc(u.role_name || ROLE[u.role] || og(u, ['role'])) + '</td>' +
       '<td class="typeset">' + esc((u.station_ids || []).join(' / ') || '—') + '</td>' +
-      '<td>' + (u.disabled ? '<span class="state" data-tone="muted"><i></i>已停用</span>' : '<span class="state" data-tone="ok"><i></i>正常</span>') + '</td>' +
+      '<td>' + (u.is_active === false ? '<span class="state" data-tone="muted"><i></i>已停用</span>' : '<span class="state" data-tone="ok"><i></i>正常</span>') + '</td>' +
       '<td class="right"><button class="btn small ghost" data-act="user-edit" data-id="' + esc(u.id || '') + '" data-email="' + esc(u.email || '') + '">改绑定</button></td></tr>').join('') +
     '</tbody></table></div>' +
     '<p class="foot-note">新建 / 更新走 <code>POST /users</code>、<code>PATCH /users/{id}</code>，仅 admin 且限本社区；' +
-    '原型演示不落库，勾选后仅提示将提交的字段。</p></section>';
+    (App.mode === 'live' ? '保存后即时写入接口。' : '原型演示不落库，勾选后仅提示将提交的字段。') + '</p></section>';
 }
 
-ACT['user-edit'] = d => {
-  const u = (DEMO.users || []).find(x => x.id === d.id);
-  const stations = (DEMO.stations || []).map(s => s.id);
+ACT['user-edit'] = async d => {
+  let u, stations;
+  if (App.mode === 'live') {
+    try {
+      const [users, rows] = await Promise.all([API.get('/users'), API.get('/stations')]);
+      const userList = Array.isArray(users) ? users : (users.items || []);
+      u = userList.find(x => x.id === d.id);
+      stations = (Array.isArray(rows) ? rows : (rows.stations || [])).map(s => s.id);
+    } catch (e) {
+      toast(apiErrorText(e), true);
+      return;
+    }
+  } else {
+    u = (DEMO.users || []).find(x => x.id === d.id);
+    stations = (DEMO.stations || []).map(s => s.id);
+  }
   openModal({
     title: '改绑定站点',
     body: '<p class="foot-note" style="margin-top:0">写入 <code>PATCH /users/' + esc(d.id || '{id}') + '</code>，body <code>{station_ids}</code>。仅 admin 且限本社区。</p>' +
@@ -3958,10 +3975,20 @@ ACT['user-edit'] = d => {
   });
 };
 
-ACT['user-save'] = (d) => {
+ACT['user-save'] = async (d) => {
   const checked = $$('#modalWrap input[type="checkbox"]:checked').map(x => x.value);
   closeModal();
-  toast('演示模式不落库：将提交 PATCH /users/' + d.id + ' station_ids=' + JSON.stringify(checked));
+  if (App.mode !== 'live') {
+    toast('演示模式不落库：将提交 PATCH /users/' + d.id + ' station_ids=' + JSON.stringify(checked));
+    return;
+  }
+  try {
+    await API.patch('/users/' + encodeURIComponent(d.id), { station_ids: checked });
+    toast('已更新绑定站点');
+    route(true);
+  } catch (e) {
+    toast(apiErrorText(e), true);
+  }
 };
 
 /* ---- 60-shell.js ---- */
