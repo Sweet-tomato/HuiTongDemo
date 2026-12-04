@@ -9,7 +9,7 @@
 | Web 管理端 | `/static/webadmin.html`（可选择演示数据或连接真实接口）；旧版演示控制台为 `/` 与 `/console` |
 | 接口 | `/api/v1` 下共 **54** 个操作（50 个路径，含认证和演示接口）；`/docs` 提供可交互的 OpenAPI 文档 |
 | 端口 | `8020` |
-| 测试 | `python -m pytest --collect-only -q tests` 收集 **183** 个用例，其中 `tests/test_flow.py` 54 个；依赖本地权重或样张的用例按条件跳过 |
+| 测试 | `python -m pytest --collect-only -q tests` 收集 **190** 个用例，其中 `tests/test_flow.py` 56 个；依赖本地权重或样张的用例按条件跳过 |
 | 演示数据 | 8 个站点（`ST-A`…`ST-H`）、6 类事件、6 个一键剧本 |
 
 **文档地图**
@@ -607,9 +607,11 @@ python tools/gen_dev_cert.py   # 也可单独生成：certs/ca.pem + certs/serve
 
 **真实 VLM（`LlmReviewer`，`name` 取 `LLM_MODEL`）**
 
-- 用 `openai.OpenAI(base_url=LLM_BASE_URL, api_key=LLM_API_KEY, timeout=LLM_TIMEOUT)`，`temperature=LLM_TEMPERATURE`（默认 0.2）、`max_tokens=LLM_MAX_TOKENS`（默认 1024），System Prompt 要求**只输出 JSON**（`decision/level/false_positive_risk/reason/suggestion/workorder_title/workorder_body`）；
+- 用 `openai.OpenAI(base_url=LLM_BASE_URL, api_key=LLM_API_KEY, timeout=LLM_TIMEOUT, max_retries=LLM_MAX_RETRIES)`，`temperature=LLM_TEMPERATURE`（默认 0.2）、`max_tokens=LLM_MAX_TOKENS`（默认 1024），System Prompt 要求**只输出 JSON**（`decision/level/false_positive_risk/reason/suggestion/workorder_title/workorder_body`）；
 - 输入简报字段：`event_type/event_name/station/phase/hit_frames/duration_seconds/avg_confidence/station_fill_ratio/recent_same_type_cases`；
 - 自动剥离 Markdown 的 JSON 代码围栏；任何异常 → 回退 Mock 并在 `reason` 前加 `LLM 调用失败(Type)，回退规则研判：`；
+- `LLM_MAX_RETRIES` 默认 `0`：一次超时立刻降级，不在 SDK 里重试拖住研判；
+- 连续失败 `LLM_BREAKER_THRESHOLD` 次后熔断，冷却 `LLM_BREAKER_COOLDOWN` 秒期间直接跳过调用（`GET /reviewer` 的 `provider_state.breaker` 可见 `failures/trips/open`）；
 - `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` **三者齐全**才启用。
 
 **VLM 的三段业务价值（对应申报表“语义聚合 / 等级评定 / 面向不同角色的处置提示语”）**
@@ -621,7 +623,7 @@ python tools/gen_dev_cert.py   # 也可单独生成：certs/ca.pem + certs/serve
 | 分角色提示语 | VLM 生成 `notifications{cleaner,property,grid}`，推送按角色取文案（不再全员同一段） | `/pushes` 的 `body`、小程序待办 |
 | 当日总结 | `GET /reports/digest` 汇总当日统计，输出总结 + 问题 + 建议（无 LLM 走规则化） | 控制台「指标 → 今日总结」 |
 
-> 开启图文核验后，真实 provider 可用时先做检测复检，再把事件上下文和处置照片交给 VLM；VLM 调用降级或失败会退回整改。未配置可用 provider 时以检测复检为准。
+> 开启图文核验后，真实 provider 可用时先做检测复检，再把事件上下文和处置照片交给 VLM。**"判为不合格"（`passed=false, degraded=false`）才退回整改**；VLM 调用异常/超时/未配置（`degraded=true`）属于"没法判"，按复检结论核销，响应里带 `degraded=true` 供前端提示。
 
 ### 6.4 自动核销语义（复检照片）
 
@@ -633,10 +635,10 @@ python tools/gen_dev_cert.py   # 也可单独生成：certs/ca.pem + certs/serve
    - `simulate_unresolved=true`（演示开关）：保留站点原负荷，并把 `event_type` 作为强制命中注入 → 复检必然"仍检出目标"。
 3. `ReDetectVerifier.verify`：把复检帧送进 `HybridDetector`（与检测同一套代码），取 `class_key == event_type` 且 `confidence ≥ SUPPRESS_MIN_CONFIDENCE(0.55)` 的检测为目标残留。
 4. **通过**：`passed=true`，`score = 1 - 其他类最高置信度`，`status=verified`、写 `verified_at`、`engine.resolve()` 关闭状态机。
-5. **不通过**：`passed=false`，`score=目标最高置信度`，`status=rejected`，重置 `escalation_due_at` 并**按原等级重新推送**（回退整改），可继续走升级链路。
+5. **不通过**：`passed=false`、`degraded=false`，`score=目标最高置信度`，`status=rejected`，重置 `escalation_due_at` 并**按原等级重新推送**（回退整改），可继续走升级链路。
 6. 已结束工单（`verified`/`closed`/`suppressed`）再次处置 → 409。
 
-> 开启 `VLM_VERIFY=1` 后，`ChainedVerifier` 在检测复检通过且 VLM 可用时追加图文核验；可通过 `GET /reviewer` 查看当前核销器。
+> 开启 `VLM_VERIFY=1` 后，`ChainedVerifier` 在检测复检通过且 VLM 可用时追加图文核验；**VLM 不可用时 `degraded=true`，按复检结论核销且不重复派单**——否则一次网络抖动会把全站已完成的处置批量判成 `rejected`。可通过 `GET /reviewer` 查看当前核销器与熔断状态。
 
 ### 6.5 调度层算法
 
@@ -729,6 +731,9 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 | `LLM_API_KEY` | 空 | API Key |
 | `LLM_MODEL` | 空 | 模型名（同时作为研判器 `model` 字段） |
 | `LLM_TIMEOUT` | `8.0` | OpenAI 客户端超时（秒），构造 `openai.OpenAI(timeout=...)` 时使用 |
+| `LLM_MAX_RETRIES` | `0` | OpenAI SDK 层重试次数；默认 `0` 保证失败即降级，不让一次网络抖动拖住研判 |
+| `LLM_BREAKER_THRESHOLD` | `3` | 连续失败达此次数后熔断，后续调用直接跳过并走规则兜底 |
+| `LLM_BREAKER_COOLDOWN` | `60` | 熔断冷却秒数；期满放行一次试探，成功即清零 |
 | `RETENTION_HOURS` | `24.0` | `edge_frames` / `fill_samples` / `audit_logs` 的保留窗口（小时），`0` = 不清理 |
 | `RTSP_OPEN_TIMEOUT_MS` | `5000` | RTSP/视频源打开超时（毫秒，FFmpeg 后端），防止死地址阻塞拉流线程 |
 | `FRAME_SOURCE` / `RTSP_URLS` | `sim` / 空 | `rtsp` 按站点拉流，URL 格式见 §4.8 |
@@ -799,7 +804,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 python -m compileall -q app tools tests
 python tools/check_requirements.py
 python tools/check_business_doc.py
-python -m pytest tests -q     # 全量收集 183 个用例，按本机资源跳过部分视觉用例
+python -m pytest tests -q     # 全量收集 190 个用例，按本机资源跳过部分视觉用例
 ```
 
 > 关于“复检”的口径：`tests/conftest.py` 用 Pillow 生成有效 PNG 作为处置照片。控制台「模拟拍照」生成示意照片；有真实模型时可上传现场照片复检。勾选「模拟未整改」会注入原事件，用于演示回退整改。

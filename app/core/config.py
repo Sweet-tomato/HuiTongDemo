@@ -287,6 +287,12 @@ class Settings:
     llm_temperature: float = _env_float("LLM_TEMPERATURE", 0.2)
     llm_max_tokens: int = _env_int("LLM_MAX_TOKENS", 1024)
     llm_timeout: float = _env_float("LLM_TIMEOUT", 8.0)
+    # 在线链路不叠加重试: openai SDK 默认 max_retries=2, 一次失败要 3×timeout 才回落规则,
+    # 会把"研判不可用"的感知延迟放大到分钟级. 需要重试时显式配大.
+    llm_max_retries: int = _env_int("LLM_MAX_RETRIES", 0)
+    # 连续失败到阈值后直接走规则, 冷却期结束再放行一次试探, 避免每次都等满 timeout
+    llm_breaker_threshold: int = _env_int("LLM_BREAKER_THRESHOLD", 3)
+    llm_breaker_cooldown: float = _env_float("LLM_BREAKER_COOLDOWN", 60.0)
 
 
 settings = Settings()
