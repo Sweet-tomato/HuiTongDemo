@@ -239,6 +239,7 @@ class LlmReviewer:
             base_url=settings.llm_base_url,
             api_key=settings.llm_api_key,
             timeout=settings.llm_timeout,
+            max_retries=settings.llm_max_retries,
         )
 
     def review(self, request: ReviewRequest) -> ReviewVerdict:
