@@ -133,7 +133,12 @@ def test_preprocess_returns_contiguous_blob_for_dynamic_size():
     assert blob.flags["C_CONTIGUOUS"]
 
 
-def test_slow_review_serializes_only_the_same_station(api, monkeypatch):
+def test_slow_review_blocks_neither_station(api, monkeypatch):
+    """慢研判在锁外执行: 同站送帧与别站送帧都不再被它挡住, 但仍只产一单、只推一次.
+
+    研判是秒级网络调用, 不能占站点锁 —— 占锁会把该站的接单/处置回传/核销一起卡住.
+    并发保护改为: 开单仍在站点锁内完成, 研判结论回写前会复查工单状态.
+    """
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
@@ -160,11 +165,12 @@ def test_slow_review_serializes_only_the_same_station(api, monkeypatch):
             same = pool.submit(feed, api, "ST-A", ["overflow"], 1)
             other = pool.submit(feed, api, "ST-B", ["overflow"], 1)
             assert other.result(timeout=5)[0]["cases"][0]["action"] == "pushed"
-            assert not slow.done() and not same.done()
+            # 同站后续帧只等锁内的落库与去抖, 不再等研判
+            assert same.result(timeout=5)[0]["cases"][0]["action"] in ("sustain", "aggregate")
+            assert not slow.done()
         finally:
             release.set()
         assert slow.result()[0]["cases"][0]["action"] == "pushed"
-        same.result()
     cases = ctx.store.list_cases(station_id="ST-A")
     assert len(cases) == 1 and len(ctx.store.list_pushes(case_id=cases[0]["id"])) == 1
 

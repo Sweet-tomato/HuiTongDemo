@@ -116,6 +116,11 @@ class Pipeline:
         self.planner = GrpcRoutePlanner(build_route_planner())
         self._locks_guard = threading.Lock()
         self._station_locks: dict[str, threading.RLock] = {}
+        # 研判闸门: VLM/外部推送是秒级网络调用, 不能占站点锁 (会连带阻塞该站的
+        # 接单/处置回传/核销); 它只保证 reset_runtime 能等到"研判已回写"再重置演示,
+        # 因此必须与站点锁一样按站粒度, 否则别站的慢研判会串行化本站研判.
+        # 加锁顺序恒为 研判闸门 -> 站点锁, 避免与 reset_runtime 交叉死锁.
+        self._review_locks: dict[str, threading.RLock] = {}
         self._station_bins: dict[str, list[dict[str, Any]]] = {}
         # 采集时间戳 -> 工单生成的端到端延迟 (最近 500 单), 供 /metrics 输出 p50/p95
         self._case_latencies: deque[tuple[str, float]] = deque(maxlen=500)
@@ -168,6 +173,12 @@ class Pipeline:
                 self._station_locks[station_id] = threading.RLock()
             return self._station_locks[station_id]
 
+    def _review_lock(self, station_id: str) -> threading.RLock:
+        with self._locks_guard:
+            if station_id not in self._review_locks:
+                self._review_locks[station_id] = threading.RLock()
+            return self._review_locks[station_id]
+
     def ingest_frame(self, frame: FramePacket) -> dict[str, Any]:
         # 手机/上传帧可能 3~4K; RTSP 帧已在 ffmpeg 侧 scale, 不重复缩放
         if frame.source == "upload" and getattr(frame, "image", None) is not None:
@@ -215,27 +226,38 @@ class Pipeline:
             if bins:
                 self._station_bins[station.id] = bins
             cases: list[dict[str, Any]] = []
+            # 开单在锁内只完成"落库 + 备好研判请求"; VLM 研判与分级推送放到锁外.
+            # 一次真实研判可达 LLM_TIMEOUT (且带 SDK 重试), 持站点锁会连带卡住该站的
+            # 接单/处置回传/核销 与后续送帧, 却挡不住别站的帧 —— 锁的时间尺度必须留在 µs 级.
+            pending: list[dict[str, Any]] = []
             for decision in decisions:
                 payload = self._apply_decision(station, decision)
-                if payload:
+                if not payload:
+                    continue
+                if payload.pop("_pending_review", False):
+                    pending.append(payload)
+                else:
                     cases.append(payload)
-            if cases:
-                self._record_case_latency(frame, cases)
 
-            return {
-                "station_id": station.id,
-                "station_name": station.name,
-                "frame_id": result.frame_id,
-                "cached": False,
-                "infer_ms": result.infer_ms,
-                "engine": frame.meta.get("engine", "twin"),
-                "bins": bins,
-                "fill_estimate": as_dict(fill_estimate) if fill_estimate else None,
-                "station_fill_ratio": round(station.fill_ratio, 3),
-                "detections": [self._det_payload(d) for d in result.detections],
-                "decisions": [as_dict(d) for d in decisions],
-                "cases": cases,
-            }
+        for item in pending:
+            cases.append(self._review_and_dispatch(item["case"], item["request"]))
+        if cases:
+            self._record_case_latency(frame, cases)
+
+        return {
+            "station_id": station.id,
+            "station_name": station.name,
+            "frame_id": result.frame_id,
+            "cached": False,
+            "infer_ms": result.infer_ms,
+            "engine": frame.meta.get("engine", "twin"),
+            "bins": bins,
+            "fill_estimate": as_dict(fill_estimate) if fill_estimate else None,
+            "station_fill_ratio": round(station.fill_ratio, 3),
+            "detections": [self._det_payload(d) for d in result.detections],
+            "decisions": [as_dict(d) for d in decisions],
+            "cases": cases,
+        }
 
     def _record_case_latency(self, frame: FramePacket, cases: list[dict[str, Any]]) -> None:
         """记录"帧采集 → 工单生成"的端到端延迟, 只统计真正新建工单的帧。
@@ -336,13 +358,55 @@ class Pipeline:
                 "recent_alerts": self._recent_alerts(station.id, exclude_id=case["id"]),
             },
         )
-        verdict = self.reviewer.review(request)
+        return {"_pending_review": True, "case": case, "request": request}
+
+    def _review_and_dispatch(self, case: dict[str, Any], request: ReviewRequest) -> dict[str, Any]:
+        """锁外执行: VLM 研判 -> 状态落定 -> 分级推送.
+
+        LLM 与 Apprise 都是秒级网络调用, 不能持站点锁; "工单是否已存在" 仍由
+        _open_case 在锁内判定, 因此这里只补研判结论与推送, 不做二次去重.
+        研判闸门只用于让 reset_runtime 等到研判回写完成, 不与站点锁争用.
+        """
+        with self._review_lock(case["station_id"]):
+            verdict = self.reviewer.review(request)
+            with self._station_lock(case["station_id"]):
+                return self._finalize_case(case, verdict)
+
+    def _finalize_case(self, case: dict[str, Any], verdict: Any) -> dict[str, Any]:
+        """研判结论写回工单并分级推送: 钳制 -> 时间线 -> 聚合/抑制 -> 派单."""
+        station_id = case["station_id"]
+        spec = taxonomy.spec(case["event_type"])
         # 兜底钳制: LLM/外部研判可能返回非法等级 (下游 taxonomy.LEVELS[level] 会 KeyError)
         # 或非法 decision(会静默落入 confirm 分支). 两个真实 Reviewer 已各自白名单化,
         if verdict.level not in taxonomy.LEVELS:
             verdict.level = spec.level
         if verdict.decision not in ("confirm", "suppress", "merge"):
             verdict.decision = "confirm"
+
+        # 研判在锁外, 期间工单可能已被接单/处置. 状态已不是 new 时只补研判留痕,
+        # 不再改状态也不再推送, 否则会把 verified/rejected 覆写成 pushed 并重复派单.
+        current = self.store.get_case(case["id"], station_ids=[station_id])
+        if current is None or current["status"] != "new":
+            self.store.add_timeline(
+                case["id"],
+                "review",
+                f"VLM 研判完成（{verdict.model}），但工单已流转至"
+                f"「{taxonomy.CASE_STATUS.get(current['status'], current['status']) if current else '已删除'}」，"
+                f"研判结论仅留痕不改变状态 —— {verdict.reason}",
+                {"decision": verdict.decision, "level": verdict.level, "model": verdict.model},
+            )
+            return {
+                "case_id": case["id"],
+                "action": "stale",
+                "level": verdict.level,
+                "verdict": {
+                    "decision": verdict.decision,
+                    "level": verdict.level,
+                    "reason": verdict.reason,
+                    "model": verdict.model,
+                },
+            }
+
         self.store.add_timeline(
             case["id"],
             "review",
@@ -366,7 +430,7 @@ class Pipeline:
             )
 
         if verdict.decision == "merge" and verdict.merged_into and verdict.merged_into != case["id"]:
-            target = self.store.get_case(verdict.merged_into, station_ids=[station.id])
+            target = self.store.get_case(verdict.merged_into, station_ids=[station_id])
             if target and target["status"] in taxonomy.OPEN_CASE_STATUSES:
                 self.store.update_case(
                     target["id"],
@@ -510,7 +574,12 @@ class Pipeline:
         )
 
         completed = now()
-        result = {"passed": outcome.passed, "score": outcome.score, "checker": outcome.checker}
+        result = {
+            "passed": outcome.passed,
+            "score": outcome.score,
+            "checker": outcome.checker,
+            "degraded": outcome.degraded,
+        }
         with self.store.transaction():
             if outcome.passed and cleanup:
                 self.store.update_station(station.id, fill_ratio=after_fill)
@@ -539,6 +608,7 @@ class Pipeline:
             "passed": outcome.passed,
             "score": outcome.score,
             "reason": outcome.reason,
+            "degraded": outcome.degraded,
             "case": self.store.get_case(case_id),
         }
 
@@ -858,9 +928,18 @@ class Pipeline:
 
     # ------------------------------------------------------------------ #
     def reset_runtime(self, *, reset_store: bool = False) -> None:
-        """等正在处理的站点完成，再统一重置，避免旧研判回写到新一轮演示。"""
-        with self._locks_guard, ExitStack() as locks:
-            for lock in self._station_locks.values():
+        """等正在处理的站点与在飞研判完成，再统一重置，避免旧研判回写到新一轮演示。"""
+        # 加锁顺序: 研判闸门 -> 站点锁, 与 _review_and_dispatch 一致.
+        # 研判已移出站点锁, 因此必须显式等它落地, 否则旧研判会在重置后改写新工单.
+        # 先在不持锁时快照锁对象, 避免与 _station_lock/_review_lock 里对 _locks_guard
+        # 的短暂持有形成"持 A 求 B / 持 B 求 A"的交叉.
+        with self._locks_guard:
+            review_locks = list(self._review_locks.values())
+            station_locks = list(self._station_locks.values())
+        with ExitStack() as locks:
+            for lock in review_locks:
+                locks.enter_context(lock)
+            for lock in station_locks:
                 locks.enter_context(lock)
             if reset_store:
                 self.store.reset()
