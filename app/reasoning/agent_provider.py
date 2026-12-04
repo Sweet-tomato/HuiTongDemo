@@ -227,23 +227,33 @@ class OpenAIProvider:
     name = "openai"
 
     def __init__(self) -> None:
-        from openai import OpenAI
-
         self._rule = RuleProvider()
         self._breaker = LlmBreaker(settings.llm_breaker_threshold, settings.llm_breaker_cooldown)
-        self._client = OpenAI(
-            base_url=settings.llm_base_url or "https://api.openai.com/v1",
-            api_key=settings.llm_api_key,
-            timeout=settings.llm_timeout,
-            max_retries=settings.llm_max_retries,
-        )
+        self._client: Any = None
+        self._client_lock = threading.Lock()
+
+    @property
+    def client(self) -> Any:
+        """首次调用 LLM 时才创建 SDK client, 避免启动期加载 openai 依赖。"""
+        if self._client is None:
+            with self._client_lock:
+                if self._client is None:
+                    from openai import OpenAI
+
+                    self._client = OpenAI(
+                        base_url=settings.llm_base_url or "https://api.openai.com/v1",
+                        api_key=settings.llm_api_key,
+                        timeout=settings.llm_timeout,
+                        max_retries=settings.llm_max_retries,
+                    )
+        return self._client
 
     def _chat(self, model: str, messages: list[dict[str, Any]]) -> str:
         # 熔断期间直接抛给上层的规则兜底, 不再付一次 timeout 的代价
         if not self._breaker.allow():
             raise RuntimeError("LLM 熔断中，跳过本次调用")
         try:
-            resp = self._client.chat.completions.create(
+            resp = self.client.chat.completions.create(
                 model=model,
                 temperature=settings.llm_temperature,
                 max_tokens=settings.llm_max_tokens,

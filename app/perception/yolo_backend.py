@@ -14,13 +14,13 @@ import ast
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
-
-import cv2
-import numpy as np
+from typing import TYPE_CHECKING, Any
 
 from app.core.config import settings
 from app.perception.nms import select_boxes
+
+if TYPE_CHECKING:
+    import numpy as np
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +126,8 @@ class YoloOnnxBackend:
 
         输入尺寸相同的多个模型可共享同一份 blob, 避免每模型重复预处理.
         """
+        import cv2
+
         size = self.input_size_for(image_bgr)
         canvas, scale, pad_x, pad_y = _letterbox(image_bgr, size)
         # 一次 C 调用完成 BGR→RGB、/255 与 HWC→CHW: 比 numpy 分离三步少两份全图临时数组,
@@ -151,6 +153,8 @@ class YoloOnnxBackend:
         orig_hw: tuple[int, int],
     ) -> list[Prediction]:
         """单模型调用保留原语义：按模型自身类别做硬 NMS，返回像素坐标。"""
+        import numpy as np
+
         raw = self.infer_candidates(blob, conf, scale, pad_x, pad_y, orig_hw)
         if raw is None:
             return []
@@ -166,6 +170,8 @@ class YoloOnnxBackend:
         self, blob: Any, conf: float, scale: float, pad_x: float, pad_y: float, orig_hw: tuple[int, int],
     ) -> Candidates | None:
         """执行推理并还原原图坐标；由调用方决定在原始类别还是业务类别上做 NMS。"""
+        import numpy as np
+
         try:
             raw = self.session.run(None, {self.input_name: blob})[0]
         except Exception as exc:  # noqa: BLE001 - 单模型推理失败不应拖垮整帧
@@ -215,6 +221,9 @@ class YoloOnnxBackend:
 
 def _letterbox(image: Any, size: int) -> tuple[Any, float, float, float]:
     """等比缩放并补灰边到 size x size. 返回 (画布, 缩放比, x 补边, y 补边)."""
+    import cv2
+    import numpy as np
+
     h, w = image.shape[:2]
     scale = min(size / w, size / h)
     new_w, new_h = max(1, round(w * scale)), max(1, round(h * scale))
@@ -227,6 +236,8 @@ def _letterbox(image: Any, size: int) -> tuple[Any, float, float, float]:
 
 def _cxcywh_to_xyxy(boxes: np.ndarray) -> np.ndarray:
     """(cx, cy, w, h) -> (x1, y1, x2, y2), 输入输出均为 float 数组."""
+    import numpy as np
+
     out = np.empty_like(boxes, dtype=np.float32)
     out[:, 0] = boxes[:, 0] - boxes[:, 2] / 2
     out[:, 1] = boxes[:, 1] - boxes[:, 3] / 2
