@@ -8,7 +8,9 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
+from typing import Any
 
 from app.core import taxonomy
 from app.core.config import settings
@@ -232,15 +234,25 @@ class LlmReviewer:
     name = "vlm-llm"
 
     def __init__(self, fallback: MockVlmReviewer | None = None) -> None:
-        from openai import OpenAI
-
         self.fallback = fallback or MockVlmReviewer()
-        self.client = OpenAI(
-            base_url=settings.llm_base_url,
-            api_key=settings.llm_api_key,
-            timeout=settings.llm_timeout,
-            max_retries=settings.llm_max_retries,
-        )
+        self._client: Any = None
+        self._client_lock = threading.Lock()
+
+    @property
+    def client(self) -> Any:
+        """首次研判时才创建 SDK client, 避免启动期加载 openai 依赖。"""
+        if self._client is None:
+            with self._client_lock:
+                if self._client is None:
+                    from openai import OpenAI
+
+                    self._client = OpenAI(
+                        base_url=settings.llm_base_url,
+                        api_key=settings.llm_api_key,
+                        timeout=settings.llm_timeout,
+                        max_retries=settings.llm_max_retries,
+                    )
+        return self._client
 
     def review(self, request: ReviewRequest) -> ReviewVerdict:
         started = time.perf_counter()

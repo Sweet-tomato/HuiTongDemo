@@ -26,7 +26,10 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     ctx = build_context()
     app.state.ctx = ctx
-    await init_auth()
+    # 认证默认关闭: 不再在启动时建表/加载 Casbin/哈希种子账号;
+    # 运行期首次真正鉴权时由 get_session() / require_permission() 按需补做
+    if settings.auth_enabled:
+        await init_auth()
     if settings.frame_source == "rtsp":
         ctx.streams.start_all()
     elif settings.sim_enabled:
