@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import time
 
-import pytest
 from conftest import PHOTO, feed
 
 from app.core.contracts import FramePacket, VerifyOutcome, VerifyRequest
