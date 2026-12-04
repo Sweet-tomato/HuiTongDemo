@@ -509,11 +509,15 @@ async function refreshOverview(){
   document.getElementById("reviewer").textContent = data.reviewer;
   const det = data.detector || {};
   const loadedModels = (det.models || []).length;
+  // 感知层已改为按需懒加载: 首帧推理前是 loaded=false 且 lazy=true,
+  // 此时不能报"未加载", 否则演示期会被误读成 ONNX 不可用
+  const pending = !det.loaded && det.lazy === true;
   document.getElementById("detector").textContent = det.loaded
-    ? `ONNX × ${loadedModels}` : "数字孪生";
+    ? `ONNX × ${loadedModels}` : (pending ? "数字孪生（待首帧）" : "数字孪生");
   const badge = document.getElementById("detector-badge");
   if(badge){
-    badge.textContent = det.loaded ? `${det.engine} · ${loadedModels} 个模型` : "未加载 ONNX（仅用数字孪生）";
+    badge.textContent = det.loaded ? `${det.engine} · ${loadedModels} 个模型`
+      : (pending ? `${det.engine} · 按需加载（首帧触发）` : "未加载 ONNX（仅用数字孪生）");
     badge.className = "sub";
   }
   document.getElementById("health-text").textContent = "运行中 · " + fmtTime(data.server_time);
