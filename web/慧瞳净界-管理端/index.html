@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>慧瞳净界 · Web 管理端</title>
+<meta name="description" content="慧瞳净界社区清运视觉监管平台 Web 管理端：站点、边缘、送帧、工单闭环、调度与监管视图。">
+<link rel="stylesheet" href="css/main.css">
+<link rel="stylesheet" href="css/dark.css">
+<link rel="stylesheet" href="css/components.css">
+<!--
+  慧瞳净界 · Web 管理端（Vue 3 · SFC 工程版）
+  ├─ components/   20 个 .vue 单文件组件（模板 / 脚本 / 样式）
+  ├─ css/          main 设计系统 · dark 深色主题 · components 组件样式
+  ├─ js/           store 状态层 · main 入口 · sfc-loader · core/demo/charts
+  └─ vendor/       vue.global.prod.js
+  运行时镜像 js/components.js 由构建脚本从 components/*.vue 生成，
+  因此双击 index.html 离线可用；同时保留 ../慧瞳净界-Web管理端.html 单文件打包版。
+-->
+</head>
+<body>
+<div id="app">
+  <noscript><p style="padding:24px;font:14px/1.6 system-ui">此原型需要启用 JavaScript 才能渲染界面。</p></noscript>
+</div>
+<script src="js/core.js"></script>
+<script src="js/demo.js"></script>
+<script src="js/charts.js"></script>
+<script src="vendor/vue.global.prod.js"></script>
+<script src="js/sfc-loader.js"></script>
+<script src="js/store.js"></script>
+<script src="js/components.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
