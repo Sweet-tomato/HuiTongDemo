@@ -33,6 +33,8 @@
 
 
 
+
+
 /* ============================================================
    慧瞳净界 · Web 管理端
    「深林监察壳 · 素纸档案台」
@@ -2208,6 +2210,8 @@ html[data-theme="dark"] .skl::after {
 
 
 
+
+
 </style>
 </head>
 <body>
@@ -2465,12 +2469,12 @@ const AHEAD = m => new Date(NOW + m * 60000).toISOString();
 
 const DEMO = (() => {
   const stations = [
-    { id: 'ST-A', code: 'HT-001', name: '东门垃圾房', address: '梅川路 821 弄东门内侧', lat: 31.2307, lng: 121.4767, camera: 'CAM-01', edge_device: 'EDGE-01', online: true, fill_ratio: 0.86, phase: 'day', cleaner: '陈建国', grid_member: '王琳', property_owner: '李健', eta_minutes: 42, rtsp_url: 'rtsp://192.168.1.20:554/stream1' },
-    { id: 'ST-B', code: 'HT-002', name: '中心广场桶站', address: '中心广场西侧', lat: 31.2295, lng: 121.4757, camera: 'CAM-02', edge_device: 'EDGE-01', online: true, fill_ratio: 0.42, phase: 'day', cleaner: '陈建国', grid_member: '王琳', property_owner: '李健', eta_minutes: 168, rtsp_url: 'rtsp://192.168.1.21:554/stream1' },
-    { id: 'ST-C', code: 'HT-003', name: '西门分类亭', address: '桂巷路西门内侧 3 米', lat: 31.2284, lng: 121.4749, camera: 'CAM-03', edge_device: 'EDGE-02', online: true, fill_ratio: 0.63, phase: 'day', cleaner: '周敏', grid_member: '赵磊', property_owner: '李健', eta_minutes: 96, rtsp_url: 'rtsp://192.168.1.22:554/stream1' },
-    { id: 'ST-D', code: 'HT-004', name: '地下车库入口', address: 'B1 车库坡道口', lat: 31.2314, lng: 121.4763, camera: 'CAM-04', edge_device: 'EDGE-02', online: true, fill_ratio: 0.28, phase: 'day', cleaner: '周敏', grid_member: '赵磊', property_owner: '李健', eta_minutes: 240, rtsp_url: 'rtsp://192.168.1.23:554/stream1' },
-    { id: 'ST-E', code: 'HT-005', name: '儿童乐园旁', address: '三号楼南侧', lat: 31.2297, lng: 121.4774, camera: 'CAM-05', edge_device: 'EDGE-03', online: true, fill_ratio: 0.95, phase: 'day', cleaner: '陈建国', grid_member: '王琳', property_owner: '李健', eta_minutes: 12, rtsp_url: 'rtsp://192.168.1.24:554/stream1' },
-    { id: 'ST-F', code: 'HT-006', name: '食堂后门', address: '食堂北侧装卸区', lat: 31.2279, lng: 121.4754, camera: 'CAM-06', edge_device: 'EDGE-03', online: false, fill_ratio: 0.55, phase: 'night', cleaner: '周敏', grid_member: '赵磊', property_owner: '李健', eta_minutes: 120, rtsp_url: 'rtsp://192.168.1.25:554/stream1' }
+    { id: 'ST-A', code: 'HT-001', name: '曹杨三村垃圾房', address: '一号楼东侧连廊', lat: 31.244770, lng: 121.396167, camera: 'CAM-01', edge_device: 'EDGE-01', online: true, fill_ratio: 0.86, phase: 'day', cleaner: '陈建国', grid_member: '王琳', property_owner: '李健', eta_minutes: 42, rtsp_url: 'rtsp://192.168.1.20:554/stream1' },
+    { id: 'ST-B', code: 'HT-002', name: '曹杨一村桶站', address: '中心广场西侧', lat: 31.241423, lng: 121.401938, camera: 'CAM-02', edge_device: 'EDGE-01', online: true, fill_ratio: 0.42, phase: 'day', cleaner: '陈建国', grid_member: '王琳', property_owner: '李健', eta_minutes: 168, rtsp_url: 'rtsp://192.168.1.21:554/stream1' },
+    { id: 'ST-C', code: 'HT-003', name: '曹杨四村分类亭', address: '西门内侧 3 米', lat: 31.237589, lng: 121.398548, camera: 'CAM-03', edge_device: 'EDGE-02', online: true, fill_ratio: 0.63, phase: 'day', cleaner: '周敏', grid_member: '赵磊', property_owner: '李健', eta_minutes: 96, rtsp_url: 'rtsp://192.168.1.22:554/stream1' },
+    { id: 'ST-D', code: 'HT-004', name: '枣阳园垃圾房', address: '枣阳园（枣阳路）', lat: 31.239158, lng: 121.399178, camera: 'CAM-04', edge_device: 'EDGE-02', online: true, fill_ratio: 0.28, phase: 'day', cleaner: '周敏', grid_member: '赵磊', property_owner: '李健', eta_minutes: 240, rtsp_url: 'rtsp://192.168.1.23:554/stream1' },
+    { id: 'ST-E', code: 'HT-005', name: '杏杨园垃圾房', address: '杏杨园小区内', lat: 31.238902, lng: 121.398028, camera: 'CAM-05', edge_device: 'EDGE-03', online: true, fill_ratio: 0.95, phase: 'day', cleaner: '陈建国', grid_member: '王琳', property_owner: '李健', eta_minutes: 12, rtsp_url: 'rtsp://192.168.1.24:554/stream1' },
+    { id: 'ST-F', code: 'HT-006', name: '长风四村垃圾房', address: '长风四村（金沙江路）', lat: 31.231447, lng: 121.393182, camera: 'CAM-06', edge_device: 'EDGE-03', online: false, fill_ratio: 0.55, phase: 'night', cleaner: '周敏', grid_member: '赵磊', property_owner: '李健', eta_minutes: 120, rtsp_url: 'rtsp://192.168.1.25:554/stream1' }
   ];
 
   const S = id => stations.find(s => s.id === id);
@@ -2754,22 +2758,22 @@ const DEMO = (() => {
 
   /* 逐帧记录 */
   const frames = [
-    { frame_id: 'F-98231', station_id: 'ST-E', station_name: '儿童乐园旁', ts: BACK(1), engine: 'http', infer_ms: 78, detections: [{ event_type: 'litter', event_name: '落地垃圾', confidence: 0.7, bbox: [0.41, 0.62, 0.55, 0.74] }], event_keys: ['litter'], fill_estimate: { value: 0.95, confidence: 0.9, method: 'vision' } },
-    { frame_id: 'F-98230', station_id: 'ST-B', station_name: '中心广场桶站', ts: BACK(3), engine: 'http', infer_ms: 64, detections: [{ event_type: 'litter', event_name: '落地垃圾', confidence: 0.74, bbox: [0.22, 0.58, 0.36, 0.71] }], event_keys: ['litter'], fill_estimate: { value: 0.42, confidence: 0.86, method: 'vision' } },
-    { frame_id: 'F-98229', station_id: 'ST-A', station_name: '东门垃圾房', ts: BACK(6), engine: 'http', infer_ms: 92, detections: [{ event_type: 'dumping', event_name: '人员违规投放', confidence: 0.87, bbox: [0.33, 0.4, 0.62, 0.86] }], event_keys: ['dumping'], fill_estimate: { value: 0.86, confidence: 0.93, method: 'vision' } },
-    { frame_id: 'F-98228', station_id: 'ST-C', station_name: '西门分类亭', ts: BACK(12), engine: 'http', infer_ms: 71, detections: [{ event_type: 'mixed_waste', event_name: '混投错投', confidence: 0.81, bbox: [0.46, 0.44, 0.68, 0.72] }], event_keys: ['mixed_waste'], fill_estimate: { value: 0.63, confidence: 0.84, method: 'vision' } },
-    { frame_id: 'F-98227', station_id: 'ST-F', station_name: '食堂后门', ts: BACK(14), engine: 'local', infer_ms: 148, detections: [{ event_type: 'smoke', event_name: '烟雾', confidence: 0.96, bbox: [0.18, 0.22, 0.72, 0.66] }], event_keys: ['smoke'], fill_estimate: { value: 0.55, confidence: 0.62, method: 'fusion' } },
-    { frame_id: 'F-98226', station_id: 'ST-D', station_name: '地下车库入口', ts: BACK(26), engine: 'http', infer_ms: 58, detections: [], event_keys: [], fill_estimate: { value: 0.28, confidence: 0.8, method: 'vision' } },
-    { frame_id: 'F-98225', station_id: 'ST-A', station_name: '东门垃圾房', ts: BACK(38), engine: 'http', infer_ms: 81, detections: [{ event_type: 'overflow', event_name: '垃圾桶满溢', confidence: 0.88, bbox: [0.3, 0.35, 0.74, 0.78] }], event_keys: ['overflow'], fill_estimate: { value: 0.86, confidence: 0.9, method: 'vision' } },
-    { frame_id: 'F-98224', station_id: 'ST-E', station_name: '儿童乐园旁', ts: BACK(52), engine: 'http', infer_ms: 69, detections: [{ event_type: 'overflow', event_name: '垃圾桶满溢', confidence: 0.93, bbox: [0.36, 0.3, 0.7, 0.82] }], event_keys: ['overflow'], fill_estimate: { value: 0.95, confidence: 0.91, method: 'vision' } }
+    { frame_id: 'F-98231', station_id: 'ST-E', station_name: '杏杨园垃圾房', ts: BACK(1), engine: 'http', infer_ms: 78, detections: [{ event_type: 'litter', event_name: '落地垃圾', confidence: 0.7, bbox: [0.41, 0.62, 0.55, 0.74] }], event_keys: ['litter'], fill_estimate: { value: 0.95, confidence: 0.9, method: 'vision' } },
+    { frame_id: 'F-98230', station_id: 'ST-B', station_name: '曹杨一村桶站', ts: BACK(3), engine: 'http', infer_ms: 64, detections: [{ event_type: 'litter', event_name: '落地垃圾', confidence: 0.74, bbox: [0.22, 0.58, 0.36, 0.71] }], event_keys: ['litter'], fill_estimate: { value: 0.42, confidence: 0.86, method: 'vision' } },
+    { frame_id: 'F-98229', station_id: 'ST-A', station_name: '曹杨三村垃圾房', ts: BACK(6), engine: 'http', infer_ms: 92, detections: [{ event_type: 'dumping', event_name: '人员违规投放', confidence: 0.87, bbox: [0.33, 0.4, 0.62, 0.86] }], event_keys: ['dumping'], fill_estimate: { value: 0.86, confidence: 0.93, method: 'vision' } },
+    { frame_id: 'F-98228', station_id: 'ST-C', station_name: '曹杨四村分类亭', ts: BACK(12), engine: 'http', infer_ms: 71, detections: [{ event_type: 'mixed_waste', event_name: '混投错投', confidence: 0.81, bbox: [0.46, 0.44, 0.68, 0.72] }], event_keys: ['mixed_waste'], fill_estimate: { value: 0.63, confidence: 0.84, method: 'vision' } },
+    { frame_id: 'F-98227', station_id: 'ST-F', station_name: '长风四村垃圾房', ts: BACK(14), engine: 'local', infer_ms: 148, detections: [{ event_type: 'smoke', event_name: '烟雾', confidence: 0.96, bbox: [0.18, 0.22, 0.72, 0.66] }], event_keys: ['smoke'], fill_estimate: { value: 0.55, confidence: 0.62, method: 'fusion' } },
+    { frame_id: 'F-98226', station_id: 'ST-D', station_name: '枣阳园垃圾房', ts: BACK(26), engine: 'http', infer_ms: 58, detections: [], event_keys: [], fill_estimate: { value: 0.28, confidence: 0.8, method: 'vision' } },
+    { frame_id: 'F-98225', station_id: 'ST-A', station_name: '曹杨三村垃圾房', ts: BACK(38), engine: 'http', infer_ms: 81, detections: [{ event_type: 'overflow', event_name: '垃圾桶满溢', confidence: 0.88, bbox: [0.3, 0.35, 0.74, 0.78] }], event_keys: ['overflow'], fill_estimate: { value: 0.86, confidence: 0.9, method: 'vision' } },
+    { frame_id: 'F-98224', station_id: 'ST-E', station_name: '杏杨园垃圾房', ts: BACK(52), engine: 'http', infer_ms: 69, detections: [{ event_type: 'overflow', event_name: '垃圾桶满溢', confidence: 0.93, bbox: [0.36, 0.3, 0.7, 0.82] }], event_keys: ['overflow'], fill_estimate: { value: 0.95, confidence: 0.91, method: 'vision' } }
   ];
 
   /* 载荷时序（12 点） */
   const seriesBase = [
-    { station_id: 'ST-A', station_name: '东门垃圾房', end: 0.86 },
-    { station_id: 'ST-B', station_name: '中心广场桶站', end: 0.42 },
-    { station_id: 'ST-C', station_name: '西门分类亭', end: 0.63 },
-    { station_id: 'ST-E', station_name: '儿童乐园旁', end: 0.95 }
+    { station_id: 'ST-A', station_name: '曹杨三村垃圾房', end: 0.86 },
+    { station_id: 'ST-B', station_name: '曹杨一村桶站', end: 0.42 },
+    { station_id: 'ST-C', station_name: '曹杨四村分类亭', end: 0.63 },
+    { station_id: 'ST-E', station_name: '杏杨园垃圾房', end: 0.95 }
   ];
   const series = seriesBase.map(s => ({
     station_id: s.station_id,
@@ -3506,7 +3510,9 @@ function rankRows(rows) {
     return options[name] || (console.error('[SFC] 未找到组件：' + file), {});
   }
 
-  window.SFC = { collect, compileAll, resolve, sources, options };
+  function register(name, source) { sources[name] = source; }
+
+  window.SFC = { collect, compileAll, resolve, register, sources, options };
 })();
 
 </script>
