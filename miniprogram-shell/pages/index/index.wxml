@@ -1,0 +1,14 @@
+<view class="page" wx:if="{{url}}">
+  <web-view src="{{url}}"></web-view>
+</view>
+
+<view class="page setup" wx:else>
+  <view class="card">
+    <view class="title">慧瞳净界 · 演示地址</view>
+    <view class="desc">输入电脑在局域网中的地址，手机需与电脑连接同一 WiFi。</view>
+    <input class="input" value="{{host}}" bindinput="onHost" placeholder="例如 192.168.0.14:8767" />
+    <view class="hint">默认指向本机已启动的静态服务；也可粘贴任意完整 http 地址。</view>
+    <button class="btn" bindtap="open">进入演示</button>
+    <view class="foot">比赛现场请在微信开发者工具中勾选「不校验合法域名」</view>
+  </view>
+</view>

@@ -180,13 +180,13 @@ body.show-api .api{display:block}
 /* ---------- 淘宝风格小工单栏目（演示） ---------- */
 .tb-card{display:block;width:100%;text-align:left;border:0;background:none;padding:0;margin:0 0 8px;cursor:pointer;
   font-family:"Helvetica Neue",Helvetica,Arial,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
-.tb-card__in{background:#fff;border-radius:10px;box-shadow:0 1px 3px rgba(0,0,0,.06);overflow:hidden}
-.tb-card__hd{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 12px;border-bottom:1px solid #F2F2F2}
-.tb-card__shop{display:flex;align-items:center;gap:6px;min-width:0;font-size:12.5px;font-weight:600;color:#333;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tb-card__shop::before{content:"";flex:none;width:3px;height:11px;border-radius:2px;background:#FF5000}
-.tb-card__state{flex:none;font-size:11.5px;font-weight:500;color:#FF5000}
-.tb-card__state.done{color:#999}
-.tb-card__state.rejected{color:#E4393C}
+.tb-card__in{background:#fff;border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,.045);overflow:hidden}
+.tb-card__hd{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 12px;border-bottom:1px solid #F5F5F5}
+.tb-card__shop{display:flex;align-items:center;gap:6px;min-width:0;font-size:12.5px;font-weight:500;color:#4A4A4A;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tb-card__shop::before{content:"";flex:none;width:3px;height:11px;border-radius:2px;background:#F08A5D}
+.tb-card__state{flex:none;font-size:11.5px;font-weight:400;color:#F08A5D}
+.tb-card__state.done{color:#A0A0A0}
+.tb-card__state.rejected{color:#D97266}
 .tb-card__bd{display:flex;align-items:center;gap:10px;padding:7px 12px}
 .tb-card__thumb{flex:none;width:42px;height:42px;border-radius:6px;background:#FFF4EC;color:#FF5000;display:grid;place-items:center}
 .tb-card__thumb.overflow{background:#FFF1E8;color:#D97742}
@@ -198,20 +198,20 @@ body.show-api .api{display:block}
 .tb-card__thumb.default{background:#EDF6EE;color:#2F7D5B}
 .tb-card__thumb svg{width:24px;height:24px}
 .tb-card__info{flex:1;min-width:0}
-.tb-card__title{font-size:13.5px;font-weight:600;color:#333;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tb-card__desc{margin-top:1px;font-size:11.5px;color:#999;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tb-card__meta{margin-top:1px;display:flex;gap:8px;font-size:11.5px;color:#999;font-variant-numeric:tabular-nums}
-.tb-card__meta b{font-weight:500;color:#666}
-.tb-card__ft{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:5px 12px;border-top:1px solid #F2F2F2}
-.tb-card__sla{display:flex;align-items:center;gap:6px;min-width:0;font-size:11.5px;color:#666}
-.tb-card__bar{width:46px;height:4px;border-radius:2px;background:#EEE;overflow:hidden;flex:none}
-.tb-card__bar i{display:block;height:100%;border-radius:2px;background:#FF5000}
-.tb-card__bar i.warn{background:#E4393C}
-.tb-card__sla b{font-weight:600;color:#FF5000;font-variant-numeric:tabular-nums}
-.tb-card__sla b.warn{color:#E4393C}
-.tb-card__btn{flex:none;height:22px;padding:0 11px;border-radius:11px;border:1px solid #FF5000;color:#FF5000;font-size:11.5px;font-weight:500;display:inline-flex;align-items:center}
+.tb-card__title{font-size:13.5px;font-weight:500;color:#424242;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tb-card__desc{margin-top:1px;font-size:11.5px;color:#A0A0A0;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tb-card__meta{margin-top:1px;display:flex;gap:8px;font-size:11.5px;color:#A0A0A0;font-variant-numeric:tabular-nums}
+.tb-card__meta b{font-weight:400;color:#7A7A7A}
+.tb-card__ft{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:5px 12px;border-top:1px solid #F5F5F5}
+.tb-card__sla{display:flex;align-items:center;gap:6px;min-width:0;font-size:11.5px;color:#7A7A7A}
+.tb-card__bar{width:46px;height:4px;border-radius:2px;background:#F0F0F0;overflow:hidden;flex:none}
+.tb-card__bar i{display:block;height:100%;border-radius:2px;background:#F08A5D}
+.tb-card__bar i.warn{background:#D97266}
+.tb-card__sla b{font-weight:500;color:#F08A5D;font-variant-numeric:tabular-nums}
+.tb-card__sla b.warn{color:#D97266}
+.tb-card__btn{flex:none;height:22px;padding:0 11px;border-radius:11px;border:1px solid #F0B49A;color:#E07045;font-size:11.5px;font-weight:400;display:inline-flex;align-items:center}
 .tb-card__acts{display:flex;align-items:center;gap:6px;flex:none}
-.tb-card__map{height:22px;padding:0 9px;border-radius:11px;border:1px solid #DDD;color:#666;font-size:11.5px;display:inline-flex;align-items:center;gap:3px;cursor:pointer;white-space:nowrap}
+.tb-card__map{height:22px;padding:0 9px;border-radius:11px;border:1px solid #E8E8E8;color:#888;font-size:11.5px;display:inline-flex;align-items:center;gap:3px;cursor:pointer;white-space:nowrap}
 .tb-card__map svg{width:11px;height:11px;flex:none}
 .tb-card__map:active{background:#F5F5F5}
 
@@ -222,6 +222,7 @@ body.show-api .api{display:block}
 .avatar-bg__tag{position:absolute;left:16px;bottom:9px;font-size:10.5px;letter-spacing:.02em;color:var(--ink3)}
 .avatar-bg__tip{position:absolute;left:0;right:0;top:46%;font-size:10px;color:var(--ink3);text-align:center}
 .page[data-page="list"] .body{padding:10px 10px 28px}
+.job-more{padding:2px 0 16px;text-align:center;font-size:12px;color:var(--ink3)}
 .filters{display:flex;gap:8px;padding:2px 0 14px;overflow-x:auto;scrollbar-width:none}
 .filters::-webkit-scrollbar{display:none}
 .filters button{flex:none;height:32px;padding:0 14px;border-radius:999px;border:1px solid transparent;
@@ -542,6 +543,7 @@ textarea:focus{outline:none;border-color:#9BC5AC;box-shadow:0 0 0 3px rgba(47,12
           <div class="filters" id="filters"></div>
           <div class="api"><b>GET /api/v1/tasks?role=</b><span>{role, role_name, count, tasks[]}</span></div>
           <div id="jobList"></div>
+          <div class="job-more" id="jobMore" hidden>上滑加载更多</div>
         </div>
         <nav class="tabbar">
           <button aria-current="true">
@@ -614,7 +616,7 @@ textarea:focus{outline:none;border-color:#9BC5AC;box-shadow:0 0 0 3px rgba(47,12
 
           <div class="note-block">
             <h4>核销判定</h4>
-            <p>passed 为 true 工单转 verified，事件状态机同步关闭；为 false 转 rejected，重新计时并再次推送，需继续整改。</p>
+            <p>照片核验通过后，工单将自动核销；核验未通过时，工单将退回并重新计时，请整改后重新回传。</p>
           </div>
 
           <div class="api"><b>POST /api/v1/cases/{case_id}/handle</b><span>body { photo_base64, note, operator } → {passed, score, reason, case{status}}</span></div>
@@ -1145,6 +1147,32 @@ textarea:focus{outline:none;border-color:#9BC5AC;box-shadow:0 0 0 3px rgba(47,12
     '</button>';
   }
 
+  var PAGE_SIZE = 3;
+  var listData = [];
+  var shownCount = 0;
+  var jobBox = null;
+
+  function loadMoreJobs(){
+    if(!jobBox || shownCount >= listData.length) return;
+    var next = listData.slice(shownCount, shownCount + PAGE_SIZE);
+    jobBox.insertAdjacentHTML("beforeend", next.map(tbCardOf).join(""));
+    shownCount += next.length;
+    var more = $("#jobMore");
+    if(more) more.hidden = shownCount >= listData.length;
+  }
+
+  /* 卡片交互用事件委托：懒加载追加的卡片无需重新绑定 */
+  $("#jobList").addEventListener("click", function(e){
+    var map = e.target.closest ? e.target.closest(".tb-card__map") : null;
+    if(map){ toast("地图指引 待开发"); return; }
+    var card = e.target.closest ? e.target.closest("[data-case]") : null;
+    if(card){ S.cid = card.dataset.case; S.photo = false; S.note = ""; show("detail"); }
+  });
+  $("#jobList").addEventListener("keydown", function(e){
+    var map = e.target.closest ? e.target.closest(".tb-card__map") : null;
+    if(map && (e.key === "Enter" || e.key === " ")){ e.preventDefault(); toast("地图指引 待开发"); }
+  });
+
   function renderList(){
     if(!S.logged){ show("me"); return; }
     var role = (API.user && API.user.role) || "cleaner";
@@ -1156,19 +1184,18 @@ textarea:focus{outline:none;border-color:#9BC5AC;box-shadow:0 0 0 3px rgba(47,12
       var arr = S.status === "all" ? tasks : tasks.filter(function(t){ return bucketOf(t) === S.status; });
       if(S.event !== "all") arr = arr.filter(function(t){ return t.event_type === S.event; });
       var box = $("#jobList");
+      var more = $("#jobMore");
+      listData = arr;
+      shownCount = 0;
+      jobBox = box;
+      box.innerHTML = "";
+      if(more) more.hidden = true;
       if(!arr.length){ box.innerHTML = '<div class="empty">该筛选下没有工单</div>'; }
-      else { box.innerHTML = arr.map(tbCardOf).join(""); }
-      $$("[data-case]", box).forEach(function(b){
-        b.onclick = function(){ S.cid = b.dataset.case; S.photo = false; S.note = ""; show("detail"); };
-      });
-      $$(".tb-card__map", box).forEach(function(m){
-        m.onclick = function(e){ e.stopPropagation(); toast("地图指引 待开发"); };
-        m.onkeydown = function(e){
-          if(e.key === "Enter" || e.key === " "){ e.preventDefault(); e.stopPropagation(); toast("地图指引 待开发"); }
-        };
-      });
+      else { loadMoreJobs(); }
     }).catch(function(e){
       $("#jobList").innerHTML = '<div class="empty">待办读取失败<br>' + errText(e) + '</div>';
+      if($("#jobMore")) $("#jobMore").hidden = true;
+      listData = []; shownCount = 0;
       renderFilters([]);
       renderEventFilters([]);
     });
@@ -1351,8 +1378,8 @@ textarea:focus{outline:none;border-color:#9BC5AC;box-shadow:0 0 0 3px rgba(47,12
       $("#doneScore").textContent = res.score != null ? Number(res.score).toFixed(2) : "—";
       $("#doneReason").textContent = res.reason || (passed ? "复检通过。" : "复检未通过。");
       $("#doneSub").textContent = passed
-        ? (degraded ? "VLM 图文核验不可用，已按复检结论核销并标记降级。" : "工单转 verified，事件状态机同步关闭。")
-        : "工单转 rejected，重新计时并再次推送，需继续整改后重新回传。";
+        ? (degraded ? "图片识别暂时不可用，已按现场复检结果完成核销。" : "照片核验通过，工单已核销。")
+        : "照片核验未通过，工单已退回，请整改后重新回传。";
       show("done");
     }).catch(function(e){
       toast("提交失败：" + errText(e));
@@ -1541,6 +1568,12 @@ textarea:focus{outline:none;border-color:#9BC5AC;box-shadow:0 0 0 3px rgba(47,12
 
   $("#apiToggle").onchange = function(){ document.body.classList.toggle("show-api", this.checked); };
   $("#resetBtn").onclick = function(){ location.hash = ""; location.reload(); };
+
+  if(window.IntersectionObserver && $("#jobMore")){
+    new IntersectionObserver(function(entries){
+      if(entries[0].isIntersecting) loadMoreJobs();
+    }, { root: $("#jobList").parentElement, rootMargin: "160px 0px" }).observe($("#jobMore"));
+  }
 
   document.addEventListener("click", function(e){
     var t = e.target.closest ? e.target.closest("[data-go],[data-back]") : null;
