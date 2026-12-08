@@ -8,8 +8,11 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
+import time
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor, wait as wait_futures
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta
@@ -23,6 +26,7 @@ from app.core.contracts import (
     FillSample,
     FramePacket,
     ReviewRequest,
+    ReviewVerdict,
     RuleContext,
     Station,
     VerifyRequest,
@@ -41,7 +45,10 @@ from app.analytics.ops import DispatchService, ReDetectVerifier
 from app.reasoning.review import build_reviewer
 from app.reasoning.rules import EventRuleEngine
 from app.core.utils import as_dict, current_phase, mask_url_credentials, new_frame_id, now, p95, ts
+
 from app.rpc.clients import GrpcEdgeNode, GrpcReviewer, GrpcRoutePlanner, GrpcVerifier
+
+logger = logging.getLogger(__name__)
 
 
 def limit_image_size(image: Any, max_dim: int) -> Any:
@@ -124,6 +131,13 @@ class Pipeline:
         self._station_bins: dict[str, list[dict[str, Any]]] = {}
         # 采集时间戳 -> 工单生成的端到端延迟 (最近 500 单), 供 /metrics 输出 p50/p95
         self._case_latencies: deque[tuple[str, float]] = deque(maxlen=500)
+        # 后台研判线程池与在飞任务表: ingest 立案即返回, 慢 LLM/Apprise 不再占用送帧线程
+        self._review_pool = ThreadPoolExecutor(max_workers=settings.review_workers, thread_name_prefix="review")
+        self._pending_reviews: set[Any] = set()
+        self._futures_guard = threading.Lock()
+        # 最近研判结果 (case_id -> 结局): 异步后响应只剩 pending_review 占位,
+        # 测试/排查用它还原最终动作; 有界, 超出丢弃最旧
+        self._review_outcomes: dict[str, dict[str, Any]] = {}
         self.started_at = now()
 
     @staticmethod
@@ -240,10 +254,14 @@ class Pipeline:
                 else:
                     cases.append(payload)
 
-        for item in pending:
-            cases.append(self._review_and_dispatch(item["case"], item["request"]))
-        if cases:
-            self._record_case_latency(frame, cases)
+        if settings.review_async:
+            for item in pending:
+                cases.append(self._submit_review(item, frame))
+        else:
+            for item in pending:
+                cases.append(self._review_and_dispatch(item["case"], item["request"]))
+            if cases:
+                self._record_case_latency(frame, cases)
 
         return {
             "station_id": station.id,
@@ -362,6 +380,75 @@ class Pipeline:
             },
         )
         return {"_pending_review": True, "case": case, "request": request}
+
+    def _submit_review(self, item: dict[str, Any], frame: FramePacket) -> dict[str, Any]:
+        """把研判+推送交给后台线程池, ingest 立即返回 pending_review 占位结果."""
+        case = item["case"]
+        future = self._review_pool.submit(self._run_review_task, item, frame)
+        with self._futures_guard:
+            self._pending_reviews.add(future)
+
+        def _forget(done: Any) -> None:
+            with self._futures_guard:
+                self._pending_reviews.discard(done)
+
+        future.add_done_callback(_forget)
+        return {
+            "case_id": case["id"],
+            "action": "pending_review",
+            "event_type": case["event_type"],
+            "level": case["level"],
+        }
+
+    def _run_review_task(self, item: dict[str, Any], frame: FramePacket) -> dict[str, Any] | None:
+        """后台执行研判+落定+推送; 异常时按规则兜底确认派单 (火警不因研判故障沉默)."""
+        case, request = item["case"], item["request"]
+        try:
+            result = self._review_and_dispatch(case, request)
+        except Exception as exc:  # noqa: BLE001 - 后台任务必须自吞异常, 否则工单永远停在 new
+            logger.warning("后台研判异常, 按规则兜底派单 case=%s: %s", case["id"], exc, exc_info=True)
+            try:
+                spec = taxonomy.spec(case["event_type"])
+                verdict = ReviewVerdict(
+                    decision="confirm",
+                    level=request.level_hint,
+                    false_positive_risk=0.5,
+                    suggestion=spec.suggestion,
+                    workorder_title=case["title"],
+                    workorder_body=f"研判服务异常（{type(exc).__name__}），按事件规则兜底派单，请人工复核",
+                    reason=f"研判异常兜底: {type(exc).__name__}",
+                    model="rule-fallback",
+                )
+                with self._station_lock(case["station_id"]):
+                    result = self._finalize_case(case, verdict)
+            except Exception:  # noqa: BLE001
+                logger.exception("兜底派单也失败 case=%s", case["id"])
+                return None
+        if result is not None:
+            with self._futures_guard:
+                self._review_outcomes[case["id"]] = result
+                if len(self._review_outcomes) > 500:
+                    for stale_key in list(self._review_outcomes)[: len(self._review_outcomes) - 500]:
+                        del self._review_outcomes[stale_key]
+            self._record_case_latency(frame, [result])
+        return result
+
+    def review_outcome(self, case_id: str) -> dict[str, Any] | None:
+        with self._futures_guard:
+            return self._review_outcomes.get(case_id)
+
+    def wait_reviews(self, timeout: float = 15.0) -> bool:
+        """等待所有在飞研判完成 (测试/重置用); 返回是否已全部落地."""
+        deadline = time.monotonic() + timeout
+        while True:
+            with self._futures_guard:
+                pending = [f for f in self._pending_reviews if not f.done()]
+            if not pending:
+                return True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            wait_futures(pending, timeout=remaining)
 
     def _review_and_dispatch(self, case: dict[str, Any], request: ReviewRequest) -> dict[str, Any]:
         """锁外执行: VLM 研判 -> 状态落定 -> 分级推送.
@@ -935,6 +1022,8 @@ class Pipeline:
     # ------------------------------------------------------------------ #
     def reset_runtime(self, *, reset_store: bool = False) -> None:
         """等正在处理的站点与在飞研判完成，再统一重置，避免旧研判回写到新一轮演示。"""
+        # 异步模式下先排空已提交但尚未拿到研判锁的任务, 再走原有的锁等待
+        self.wait_reviews(timeout=settings.llm_timeout + settings.review_workers)
         # 加锁顺序: 研判闸门 -> 站点锁, 与 _review_and_dispatch 一致.
         # 研判已移出站点锁, 因此必须显式等它落地, 否则旧研判会在重置后改写新工单.
         # 先在不持锁时快照锁对象, 避免与 _station_lock/_review_lock 里对 _locks_guard

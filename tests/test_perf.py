@@ -135,15 +135,13 @@ def test_preprocess_returns_contiguous_blob_for_dynamic_size():
 
 
 def test_slow_review_blocks_neither_station(api, monkeypatch):
-    """慢研判在锁外执行: 同站送帧与别站送帧都不再被它挡住, 但仍只产一单、只推一次.
+    """慢研判既不卡同站送帧也不卡别站送帧: 异步模式下 ingest 与研判完全解耦.
 
-    研判是秒级网络调用, 不能占站点锁 —— 占锁会把该站的接单/处置回传/核销一起卡住.
-    并发保护改为: 开单仍在站点锁内完成, 研判结论回写前会复查工单状态.
+    异步化后的更强保证: 送帧线程只完成落库与去抖 (毫秒级), 研判在后台线程池执行;
+    工单仍只开一单、只推一次, 且最终结论必须在研判放行后正确回写.
     """
-    from concurrent.futures import ThreadPoolExecutor
+    import time
     from threading import Event
-
-    from conftest import feed
 
     ctx = api.app.state.ctx
     review = ctx.pipeline.reviewer.review
@@ -155,23 +153,42 @@ def test_slow_review_blocks_neither_station(api, monkeypatch):
             assert release.wait(timeout=10)
         return review(request)
 
+    def post(sid, events):
+        resp = api.post(
+            "/api/v1/detections",
+            json={"station_id": sid, "forced_events": events, "forced_confidence": 0.9},
+        )
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
     monkeypatch.setattr(ctx.pipeline.reviewer, "review", held_review)
     for sid in ("ST-A", "ST-B"):
         ctx.store.update_station(sid, fill_ratio=0.95)
-        feed(api, sid, ["overflow"], frames=2)
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        slow = pool.submit(feed, api, "ST-A", ["overflow"], 1)
-        try:
-            assert entered.wait(timeout=5)
-            same = pool.submit(feed, api, "ST-A", ["overflow"], 1)
-            other = pool.submit(feed, api, "ST-B", ["overflow"], 1)
-            assert other.result(timeout=5)[0]["cases"][0]["action"] == "pushed"
-            # 同站后续帧只等锁内的落库与去抖, 不再等研判
-            assert same.result(timeout=5)[0]["cases"][0]["action"] in ("sustain", "aggregate")
-            assert not slow.done()
-        finally:
-            release.set()
-        assert slow.result()[0]["cases"][0]["action"] == "pushed"
+
+    # ST-A 凑满 3 帧开单, 研判在后台被人为按住
+    for _ in range(2):
+        post("ST-A", ["overflow"])
+    started = time.perf_counter()
+    opening = post("ST-A", ["overflow"])
+    assert opening["cases"][0]["action"] == "pending_review", "异步模式立案应立即返回占位"
+    assert entered.wait(timeout=5), "后台研判应已开始并被按住"
+
+    # 同站后续帧与别站开单都不再等研判: 响应都是毫秒级返回
+    same = post("ST-A", ["overflow"])
+    assert same["cases"][0]["action"] in ("sustain", "aggregate")
+    for _ in range(2):
+        post("ST-B", ["overflow"])
+    other = post("ST-B", ["overflow"])
+    assert other["cases"][0]["action"] == "pending_review"
+    assert time.perf_counter() - started < 3, "送帧线程不得被慢研判拖住"
+
+    # 放行后两边研判都正确落地: 各产一单, 各推一次
+    release.set()
+    assert ctx.pipeline.wait_reviews(timeout=10)
+    outcome_a = ctx.pipeline.review_outcome(opening["cases"][0]["case_id"])
+    outcome_b = ctx.pipeline.review_outcome(other["cases"][0]["case_id"])
+    assert outcome_a and outcome_a["action"] == "pushed"
+    assert outcome_b and outcome_b["action"] == "pushed"
     cases = ctx.store.list_cases(station_id="ST-A")
     assert len(cases) == 1 and len(ctx.store.list_pushes(case_id=cases[0]["id"])) == 1
 

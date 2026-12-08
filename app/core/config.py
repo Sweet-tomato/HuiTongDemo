@@ -296,6 +296,10 @@ class Settings:
     llm_temperature: float = _env_float("LLM_TEMPERATURE", 0.2)
     llm_max_tokens: int = _env_int("LLM_MAX_TOKENS", 1024)
     llm_timeout: float = _env_float("LLM_TIMEOUT", 8.0)
+    # 研判/推送异步化: ingest 立案后立即返回, VLM 研判与分级推送由后台线程池完成.
+    # 否则一次慢 LLM 调用 (超时 8s) 必然突破火警 5s 推送 SLA; 0=回退同步路径便于调试.
+    review_async: bool = _env_bool("REVIEW_ASYNC", True)
+    review_workers: int = _env_int_range("REVIEW_WORKERS", 4, 1, 32)
     # 在线链路不叠加重试: openai SDK 默认 max_retries=2, 一次失败要 3×timeout 才回落规则,
     # 会把"研判不可用"的感知延迟放大到分钟级. 需要重试时显式配大.
     llm_max_retries: int = _env_int("LLM_MAX_RETRIES", 0)
