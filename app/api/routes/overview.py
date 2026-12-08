@@ -1,10 +1,12 @@
 """总览域: 看板/指标."""
 from __future__ import annotations
+
 from fastapi import APIRouter, Depends, Request
-from app.api.auth import (    Actor,
+
+from app.api.auth import (
+    Actor,
     require_permission,
 )
-
 from app.api.routes.common import (
     ctx_of,
 )

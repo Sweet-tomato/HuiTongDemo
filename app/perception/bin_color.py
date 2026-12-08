@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from app.core.config import settings
+
 BIN_TYPES: dict[str, tuple[str, str]] = {
     "blue": ("recyclable", "可回收物"),
     "green": ("kitchen", "厨余垃圾"),
@@ -139,7 +140,7 @@ class BinColorService:
                 self.service = _ResNet18Classifier(self.checkpoint)
                 self._loaded = True
                 self.labels = sorted(self.service.idx_to_class.values())
-            except Exception as exc:  # noqa: BLE001 - torch 未安装或权重损坏时静默降级
+            except Exception as exc:
                 self.errors.append(f"{type(exc).__name__}: {exc}")
 
     @property

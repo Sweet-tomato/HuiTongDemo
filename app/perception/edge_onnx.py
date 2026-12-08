@@ -119,7 +119,7 @@ class OnnxDetector:
                     self.models.append(
                         {"file": filename, "backend": backend, "classes": class_map, "names": names}
                     )
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     logger.warning("加载检测模型 %s 失败: %s", path, exc, exc_info=True)
                     self.errors.append(f"{filename}: {type(exc).__name__}: {exc}")
             # 池大小按"模型数 × 并发站点容量"计算: 站点数取配置,
@@ -180,7 +180,7 @@ class OnnxDetector:
             blob, scale, pad_x, pad_y = blobs[backend.input_size_for(image)]
             try:
                 return backend.infer_candidates(blob, self.conf, scale, pad_x, pad_y, orig_hw)
-            except Exception as exc:  # noqa: BLE001 - 单模型推理异常不丢整帧
+            except Exception as exc:
                 logger.warning("模型 %s 推理异常: %s", model["file"], exc, exc_info=True)
                 return None
 

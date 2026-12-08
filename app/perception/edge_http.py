@@ -12,6 +12,7 @@ from typing import Any
 from app.core.config import settings
 from app.core.contracts import Detection, FramePacket
 from app.media.imageutil import probe_image_size
+
 # Ecoscout 的 class_id -> 本系统事件键 (见 Ecoscout app/constants.py::ALL_CLASSES)
 ECOSCOUT_CLASS_MAP: dict[int, str | None] = {
     0: "bin",       # 垃圾桶
@@ -73,7 +74,7 @@ class EcoscoutHttpDetector:
             ok = resp.status_code == 200
             self._passive_ok, self._passive_at = ok, time.monotonic()
             return {"ok": ok, "status_code": resp.status_code, "endpoint": self.base_url}
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             self._passive_ok, self._passive_at = False, time.monotonic()
             return {"ok": False, "error": f"{type(exc).__name__}: {exc}", "endpoint": self.base_url}
 
@@ -127,7 +128,7 @@ class EcoscoutHttpDetector:
             self.last_error = None
             self._passive_ok, self._passive_at = True, time.monotonic()
             return self._to_detections(payload, self._image_size(image_b64))
-        except Exception as exc:  # noqa: BLE001 - 超时/连接失败/HTTP 错误都走降级
+        except Exception as exc:
             self.errors += 1
             self.last_error = f"{type(exc).__name__}: {exc}"
             self.last_latency_ms = (time.perf_counter() - started) * 1000
@@ -177,7 +178,7 @@ class EcoscoutHttpDetector:
                         return size
                     if cutoff == head_len:
                         break
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
         return 1280, 720
 

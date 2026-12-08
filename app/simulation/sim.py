@@ -12,9 +12,10 @@ from typing import Any
 
 from app.core.config import settings
 from app.core.contracts import FramePacket
-from app.storage.db import Store
-from app.pipeline import Pipeline
 from app.core.utils import current_phase, now
+from app.pipeline import Pipeline
+from app.storage.db import Store
+
 
 class StationSimulator:
     name = "station-simulator"
@@ -66,7 +67,7 @@ class StationSimulator:
         if self._tick_registered:
             try:
                 self._scheduler.remove_job("station_tick")
-            except Exception:  # noqa: BLE001 - 未启动时 job 只在 pending 列表, remove_job 落空属预期
+            except Exception:
                 pass
             self._tick_registered = False
         if self._owns_scheduler:

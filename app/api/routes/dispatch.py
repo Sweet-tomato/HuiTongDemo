@@ -1,14 +1,16 @@
 """调度层: 预测/路线/研判信息."""
 from __future__ import annotations
+
 from fastapi import APIRouter, Depends, Query, Request
-from app.core.config import settings
-from app.api.auth import (    Actor,
+
+from app.api.auth import (
+    Actor,
     require_permission,
 )
-
 from app.api.routes.common import (
     ctx_of,
 )
+from app.core.config import settings
 
 router = APIRouter()
 

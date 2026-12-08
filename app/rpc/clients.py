@@ -102,6 +102,7 @@ class _BaseClient:
             # 拿到锁后再查一次，防止等锁期间已被别的线程建好
             if self._channel is None or self._address != address:
                 import grpc
+
                 from app.rpc.generated import huitong_pb2_grpc as rpc_pb_grpc
 
                 if self._channel is not None:
@@ -162,7 +163,7 @@ class GrpcReviewer(_BaseClient):
             from app.core.contracts import ReviewVerdict
 
             return codec.restore(ReviewVerdict, codec.unwrap(reply))
-        except Exception as exc:  # noqa: BLE001 - 任何 RPC 异常都降级
+        except Exception as exc:
             self._degrade(exc)
             return self.local.review(request)
 
@@ -194,7 +195,7 @@ class GrpcVerifier(_BaseClient):
             from app.core.contracts import VerifyOutcome
 
             return codec.restore(VerifyOutcome, codec.unwrap(reply))
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             self._degrade(exc)
             return self.local.verify(request)
 
@@ -233,7 +234,7 @@ class GrpcEdgeNode(_BaseClient):
             if cls is not None:
                 return codec.restore(cls, data)
             return data
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             self._degrade(exc)
             return None
 
@@ -247,7 +248,7 @@ class GrpcEdgeNode(_BaseClient):
             )
             self.report_success()
             return codec.msg_to_result(reply)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             self._degrade(exc)
             return self.local.infer(frame)
 
@@ -289,7 +290,7 @@ class GrpcEdgeNode(_BaseClient):
 
             self._get_stub().Reset(pb.Empty(), timeout=settings.rpc_timeout)
             self.report_success()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             self._degrade(exc)
             self.local.reset()
 
@@ -312,6 +313,6 @@ class GrpcRoutePlanner(_BaseClient):
             from app.core.contracts import RoutePlan
 
             return codec.restore(RoutePlan, codec.unwrap(reply))
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             self._degrade(exc)
             return self.local.plan(predictions, stations)

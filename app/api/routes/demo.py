@@ -1,14 +1,17 @@
 """演示域."""
 from __future__ import annotations
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from app.api.schemas import (    ScenarioOut,
-)
-from app.api.auth import (    Actor,
+
+from app.api.auth import (
+    Actor,
     require_permission,
 )
-
 from app.api.routes.common import (
     ctx_of,
+)
+from app.api.schemas import (
+    ScenarioOut,
 )
 
 router = APIRouter()

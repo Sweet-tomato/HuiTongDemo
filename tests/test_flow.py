@@ -7,12 +7,10 @@
 
 from __future__ import annotations
 
-
+from conftest import PHOTO, feed
 
 from app.core import taxonomy
-
 from app.core.config import settings
-from conftest import PHOTO, feed
 
 
 def test_health_and_meta(api):
@@ -350,12 +348,11 @@ def test_ecoscout_http_detector_maps_and_reports_failure():
     """B. HTTP 模式: 映射 Ecoscout 返回结构, 失败时返回 None 以便降级."""
     import base64
     import io
-
     from datetime import datetime
 
     import httpx
-
     from PIL import Image
+
     from app.core.contracts import FramePacket
     from app.perception.edge_http import EcoscoutHttpDetector
     buf = io.BytesIO()
@@ -399,16 +396,15 @@ def test_http_mode_degrades_to_twin(api):
     """B. HTTP 不可用时该帧降级数字孪生, 主链路不中断."""
     import base64
     import io
-
     from datetime import datetime
 
     import httpx
-
     from PIL import Image
+
     from app.core.contracts import FramePacket
+    from app.perception.edge import SimulatedDetector
     from app.perception.edge_http import EcoscoutHttpDetector
     from app.perception.edge_onnx import HybridDetector
-    from app.perception.edge import SimulatedDetector
     buf = io.BytesIO()
     Image.new("RGB", (64, 64), (200, 200, 200)).save(buf, format="PNG")
     image = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
@@ -431,6 +427,7 @@ def test_reviewer_uses_bin_evidence(api):
     """A. 桶体颜色证据进入研判与工单文案."""
 
     from datetime import datetime
+
     from app.core.contracts import ReviewRequest
     from app.reasoning.review import MockVlmReviewer
     verdict = MockVlmReviewer().review(
@@ -459,12 +456,11 @@ def test_http_mode_sends_persist_false(api):
     """B. 默认调用 Ecoscout 时带 persist=false & with_image=false, 避免重复台账与多余带宽."""
     import base64
     import io
-
     from datetime import datetime
 
     import httpx
-
     from PIL import Image
+
     from app.core.contracts import FramePacket
     from app.perception.edge_http import EcoscoutHttpDetector
     buf = io.BytesIO()
@@ -497,10 +493,11 @@ def test_agent_reviewer_and_cooldown_and_tracker(api):
     """自包含的研判智能体 / 分级冷却表 / IoU 跟踪."""
 
     from datetime import datetime
-    from app.reasoning.agent import AgentReviewer
+
     from app.core.contracts import Detection, FramePacket, ReviewRequest
-    from app.reasoning.cooldown import CooldownPolicy
     from app.perception.tracker import IoUTracker
+    from app.reasoning.agent import AgentReviewer
+    from app.reasoning.cooldown import CooldownPolicy
     # 研判: stub provider 走本地规则实现, 也能映射成我们的 verdict
     reviewer = AgentReviewer()
     assert reviewer.available
@@ -605,8 +602,9 @@ def test_merge_picks_newest_recent_alert(api):
     """回归: recent_alerts 按创建时间倒序, 语义聚合须并入 [0] 最近一条而非 [-1] 最旧一条."""
 
     from datetime import datetime
-    from app.reasoning.agent import AgentReviewer
+
     from app.core.contracts import ReviewRequest
+    from app.reasoning.agent import AgentReviewer
     from app.reasoning.review import MockVlmReviewer
     recent = [
         {"case_id": "C-NEW", "event_type": "overflow", "status": "pushed", "level": "P1", "age_seconds": 30},
@@ -673,6 +671,7 @@ def test_yolo_backend_handles_both_output_layouts(api):
     from pathlib import Path
 
     import numpy as np
+
     from app.perception.yolo_backend import YoloOnnxBackend
     class _FakeSession:
         def __init__(self, output):
@@ -713,8 +712,8 @@ def test_edge_infers_parallel_across_stations(api):
     """
     import threading
     import time
-
     from datetime import datetime
+
     from app.core.contracts import FramePacket
     from app.perception.edge import EdgeNode
     spans: list[tuple[str, float, float]] = []
@@ -780,9 +779,9 @@ def test_report_digest_rule_fallback(api):
 def test_vlm_verifier_fail_closed_on_degraded(api):
     """VLM 核验降级时必须判不通过 (fail-closed), 不能因为"有照片"就放行."""
 
-    from app.reasoning.agent import AgentVlmVerifier
-    from app.core.contracts import VerifyRequest, FramePacket
+    from app.core.contracts import FramePacket, VerifyRequest
     from app.core.utils import now
+    from app.reasoning.agent import AgentVlmVerifier
     class FakeProvider:
         name = "langchain"
 
@@ -981,6 +980,7 @@ def test_prune_history(api):
     """时序表 TTL 清理: 过期的 fill_samples / edge_frames / audit_logs 被清掉, 新数据保留."""
 
     from datetime import datetime, timedelta
+
     from app.core.utils import ts
     store = api.app.state.ctx.store
     old = datetime.now() - timedelta(hours=48)
@@ -1011,6 +1011,7 @@ def test_tracker_is_scoped_per_station(api):
     """IoU 跟踪按站点隔离: 不同站点的框不能续上同一 track_id."""
 
     from datetime import datetime
+
     from app.core.contracts import Detection, FramePacket
     from app.perception.tracker import IoUTracker
     tracker = IoUTracker()

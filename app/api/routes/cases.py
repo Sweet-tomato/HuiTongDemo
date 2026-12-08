@@ -1,36 +1,40 @@
 """应用层: 工单/任务/推送/审计/照片."""
 from __future__ import annotations
+
 import base64
 import csv
 import io
 from datetime import datetime
 from pathlib import Path
+
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, Response
-from app.core import taxonomy
-from app.core.config import settings
-from app.api.schemas import (    AckRequest,
-    CaseDetailOut,
-    CaseOut,
-    EscalateRequest,
-    HandleRequest,
-    PushAckRequest,
-)
-from app.api.auth import (    Actor,
+
+from app.api.auth import (
+    Actor,
     require_permission,
 )
-
 from app.api.routes import common as _common
 from app.api.routes.common import (
     _PHOTO_TYPES,
-    photo_router,
     _audit,
     _case_photo_path,
     _csv_safe,
     _ledger_scope,
     _require_case_in_scope,
     ctx_of,
+    photo_router,
 )
+from app.api.schemas import (
+    AckRequest,
+    CaseDetailOut,
+    CaseOut,
+    EscalateRequest,
+    HandleRequest,
+    PushAckRequest,
+)
+from app.core import taxonomy
+from app.core.config import settings
 
 router = APIRouter()
 

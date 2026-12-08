@@ -1,15 +1,18 @@
 """报表域."""
 from __future__ import annotations
+
 from collections import Counter
+
 from fastapi import APIRouter, Depends, Request
-from app.api.auth import (    Actor,
+
+from app.api.auth import (
+    Actor,
     require_permission,
 )
-from app.core.utils import now, ts
-
 from app.api.routes.common import (
     ctx_of,
 )
+from app.core.utils import now, ts
 
 router = APIRouter()
 

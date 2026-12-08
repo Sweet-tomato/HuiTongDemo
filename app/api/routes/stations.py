@@ -1,22 +1,26 @@
 """感知层: 站点与视频流管理."""
 from __future__ import annotations
+
 import base64
 from pathlib import Path
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.concurrency import run_in_threadpool
-from app.core.config import settings
-from app.api.schemas import (    FillCalibrateRequest,
-    StationCreate,
-    StationOut,
-    StationUpdate,
+
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
 )
-from app.api.auth import (    Actor,
+from fastapi.concurrency import run_in_threadpool
+
+from app.api.auth import (
+    Actor,
     require_permission,
     require_station,
 )
-from app.core.contracts import FramePacket
-from app.core.utils import new_frame_id, now
-
 from app.api.routes.common import (
     MAX_IMAGE_B64,
     _audit,
@@ -26,6 +30,15 @@ from app.api.routes.common import (
     _visible_frame_result,
     ctx_of,
 )
+from app.api.schemas import (
+    FillCalibrateRequest,
+    StationCreate,
+    StationOut,
+    StationUpdate,
+)
+from app.core.config import settings
+from app.core.contracts import FramePacket
+from app.core.utils import new_frame_id, now
 
 router = APIRouter()
 

@@ -1,14 +1,10 @@
 """系统域: 健康/认证/用户/元信息."""
 from __future__ import annotations
+
 from fastapi import APIRouter, Depends, HTTPException, Request
-from app.core import taxonomy
-from app.core.config import settings
-from app.pipeline import taxonomy_payload
-from app.api.schemas import (    UserCreateRequest,
-    UserOut,
-    UserUpdateRequest,
-)
-from app.api.auth import (    Actor,
+
+from app.api.auth import (
+    Actor,
     User,
     create_community_user,
     current_user_optional,
@@ -17,11 +13,18 @@ from app.api.auth import (    Actor,
     require_permission,
     update_community_user,
 )
-
 from app.api.routes.common import (
     _audit,
     ctx_of,
 )
+from app.api.schemas import (
+    UserCreateRequest,
+    UserOut,
+    UserUpdateRequest,
+)
+from app.core import taxonomy
+from app.core.config import settings
+from app.pipeline import taxonomy_payload
 
 router = APIRouter()
 

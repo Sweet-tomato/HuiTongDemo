@@ -15,6 +15,7 @@ from typing import Any
 from app.core import taxonomy
 from app.core.config import settings
 from app.core.contracts import ReviewRequest, ReviewVerdict
+
 SYSTEM_PROMPT = (
     "你是社区垃圾站点的告警研判助手（VLM），输入是边缘 YOLO 模型产生的结构化告警以及该站点近期告警列表。"
     "请完成四件事：①语义聚合——若与近期某条告警属于同一起事件（同站点、短时间、因果相关），"
@@ -301,7 +302,7 @@ class LlmReviewer:
                 summary=str(data.get("summary", "")),
                 notifications=notifications,
             )
-        except Exception as exc:  # noqa: BLE001 - 大模型不可用不影响研判链路
+        except Exception as exc:
             verdict = self.fallback.review(request)
             verdict.reason = f"LLM 调用失败({type(exc).__name__})，回退规则研判：{verdict.reason}"
             return verdict

@@ -5,15 +5,15 @@
 """
 from fastapi import APIRouter
 
-from app.api.routes.system import router as system_router
-from app.api.routes.stations import router as stations_router
-from app.api.routes.edge import router as edge_router
 from app.api.routes.cases import router as cases_router
-from app.api.routes.dispatch import router as dispatch_router
-from app.api.routes.reports import router as reports_router
-from app.api.routes.overview import router as overview_router
-from app.api.routes.demo import router as demo_router
 from app.api.routes.common import photo_router
+from app.api.routes.demo import router as demo_router
+from app.api.routes.dispatch import router as dispatch_router
+from app.api.routes.edge import router as edge_router
+from app.api.routes.overview import router as overview_router
+from app.api.routes.reports import router as reports_router
+from app.api.routes.stations import router as stations_router
+from app.api.routes.system import router as system_router
 
 router = APIRouter()
 router.include_router(system_router)

@@ -4,6 +4,7 @@ import grpc
 
 from . import huitong_pb2 as huitong__pb2
 
+
 class JudgmentServiceStub:
     """2) 研判智能体：review（告警研判）与 verify_disposal（VLM 图文核销）
     """

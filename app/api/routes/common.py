@@ -1,12 +1,16 @@
 """路由共享助手: 上下文/解码/权限收窄/审计/照片路径等."""
 from __future__ import annotations
+
 import base64
 import re
 from pathlib import Path
+
 from fastapi import APIRouter, HTTPException, Request
-from app.core.config import settings
-from app.api.auth import (    Actor,
+
+from app.api.auth import (
+    Actor,
 )
+from app.core.config import settings
 from app.media.imageutil import probe_image_size
 
 photo_router = APIRouter()
@@ -43,7 +47,7 @@ def _decode_data_url(value: str | None):
         return None
     try:
         raw = base64.b64decode(value.split(",", 1)[-1])
-    except Exception:  # noqa: BLE001 - 畸形 base64 按无画面处理
+    except Exception:
         return None
     return _decode_image_bytes(raw)
 

@@ -54,7 +54,7 @@ def probe_b64_image_size(payload: str, max_probe_bytes: int = 8192) -> tuple[int
     for cutoff in dict.fromkeys((min(head_len, max_probe_bytes), head_len)):
         try:
             size = probe_image_size(base64.b64decode(raw_b64[:cutoff]))
-        except Exception:  # noqa: BLE001 - 截断的 base64/坏数据统一按解析失败处理
+        except Exception:
             size = None
         if size is not None:
             return size

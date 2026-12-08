@@ -22,6 +22,7 @@ import time
 from typing import Any
 
 from app.core.config import settings
+
 logger = logging.getLogger(__name__)
 
 
@@ -307,7 +308,7 @@ class OpenAIProvider:
             except (TypeError, ValueError):
                 pass
             return result
-        except Exception as exc:  # noqa: BLE001 - LLM 异常回落规则, 保证主链路不断
+        except Exception as exc:
             logger.warning("LLM 研判失败, 回退规则实现: %s: %s", type(exc).__name__, exc, exc_info=True)
             return self._rule.review(payload)
 
@@ -342,7 +343,7 @@ class OpenAIProvider:
             )
             data = _parse_json(content)
             return {"passed": bool(data.get("passed")), "reason": str(data.get("reason") or "VLM 核验完成")}
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             return {"passed": False, "degraded": True, "reason": f"VLM 调用失败({type(exc).__name__})"}
 
 
@@ -353,6 +354,6 @@ def get_judgment_provider() -> Any:
     if provider in ("openai", "local") and has_llm and settings.llm_model:
         try:
             return OpenAIProvider()
-        except Exception:  # noqa: BLE001 - SDK 初始化失败回落规则
+        except Exception:
             return RuleProvider()
     return RuleProvider()

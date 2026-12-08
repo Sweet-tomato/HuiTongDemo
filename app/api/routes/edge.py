@@ -1,21 +1,18 @@
 """边缘层: 检测/样本/帧/事件."""
 from __future__ import annotations
+
 import time
 from pathlib import Path
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
-from app.core.config import settings
-from app.pipeline import detection_payload, limit_image_size
-from app.api.schemas import (    FrameIngestRequest,
-)
-from app.api.auth import (    Actor,
+
+from app.api.auth import (
+    Actor,
     require_permission,
     require_station,
 )
-from app.core.contracts import FramePacket
-from app.core.utils import new_frame_id, now, ts
-
 from app.api.routes import common as _common
 from app.api.routes.common import (
     _decode_data_url,
@@ -23,6 +20,13 @@ from app.api.routes.common import (
     _visible_frame_result,
     ctx_of,
 )
+from app.api.schemas import (
+    FrameIngestRequest,
+)
+from app.core.config import settings
+from app.core.contracts import FramePacket
+from app.core.utils import new_frame_id, now, ts
+from app.pipeline import detection_payload, limit_image_size
 
 router = APIRouter()
 

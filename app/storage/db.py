@@ -10,15 +10,16 @@ import sqlite3
 import threading
 import uuid
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from app.core import taxonomy
 from app.core.contracts import EdgeResult, Station
 from app.core.utils import now, ts
+
 DDL = """
 CREATE TABLE IF NOT EXISTS stations (
     id TEXT PRIMARY KEY,

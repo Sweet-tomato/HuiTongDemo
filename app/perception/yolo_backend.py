@@ -93,7 +93,7 @@ class YoloOnnxBackend:
             self.imgsz = int(inp.shape[2]) if isinstance(inp.shape[2], int) else None
             self.names = self._read_names()
             self.loaded = True
-        except Exception as exc:  # noqa: BLE001 - 单模型加载失败不阻断其余模型
+        except Exception as exc:
             logger.warning("ONNX 加载失败 %s: %s", self.path, exc, exc_info=True)
             self.session = None
             self.input_name = ""
@@ -174,7 +174,7 @@ class YoloOnnxBackend:
 
         try:
             raw = self.session.run(None, {self.input_name: blob})[0]
-        except Exception as exc:  # noqa: BLE001 - 单模型推理失败不应拖垮整帧
+        except Exception as exc:
             logger.warning("ONNX 推理失败 %s: %s", self.path.name, exc, exc_info=True)
             return None
 

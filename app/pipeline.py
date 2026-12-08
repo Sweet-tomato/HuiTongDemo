@@ -12,12 +12,16 @@ import logging
 import threading
 import time
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor, wait as wait_futures
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import wait as wait_futures
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta
 from typing import Any
 
+from app.analytics.digest import DailyDigest
+from app.analytics.forecast import EmaForecaster, build_route_planner
+from app.analytics.ops import DispatchService, ReDetectVerifier
 from app.core import taxonomy
 from app.core.config import settings
 from app.core.contracts import (
@@ -31,22 +35,26 @@ from app.core.contracts import (
     Station,
     VerifyRequest,
 )
+from app.core.utils import (
+    as_dict,
+    current_phase,
+    mask_url_credentials,
+    new_frame_id,
+    now,
+    p95,
+    ts,
+)
 from app.perception.bin_color import BinColorService
-from app.analytics.digest import DailyDigest
-from app.storage.db import Store, new_case_id
-from app.reasoning.agent import AgentReviewer, AgentVlmVerifier, ChainedVerifier
 from app.perception.edge import EdgeNode, SimulatedDetector
 from app.perception.edge_http import EcoscoutHttpDetector
 from app.perception.edge_onnx import HybridDetector, OnnxDetector
 from app.perception.fill_estimate import VisionFillEstimator
 from app.perception.tracker import IoUTracker
-from app.analytics.forecast import EmaForecaster, build_route_planner
-from app.analytics.ops import DispatchService, ReDetectVerifier
+from app.reasoning.agent import AgentReviewer, AgentVlmVerifier, ChainedVerifier
 from app.reasoning.review import build_reviewer
 from app.reasoning.rules import EventRuleEngine
-from app.core.utils import as_dict, current_phase, mask_url_credentials, new_frame_id, now, p95, ts
-
 from app.rpc.clients import GrpcEdgeNode, GrpcReviewer, GrpcRoutePlanner, GrpcVerifier
+from app.storage.db import Store, new_case_id
 
 logger = logging.getLogger(__name__)
 
@@ -405,7 +413,7 @@ class Pipeline:
         case, request = item["case"], item["request"]
         try:
             result = self._review_and_dispatch(case, request)
-        except Exception as exc:  # noqa: BLE001 - 后台任务必须自吞异常, 否则工单永远停在 new
+        except Exception as exc:
             logger.warning("后台研判异常, 按规则兜底派单 case=%s: %s", case["id"], exc, exc_info=True)
             try:
                 spec = taxonomy.spec(case["event_type"])
@@ -421,7 +429,7 @@ class Pipeline:
                 )
                 with self._station_lock(case["station_id"]):
                     result = self._finalize_case(case, verdict)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.exception("兜底派单也失败 case=%s", case["id"])
                 return None
         if result is not None:

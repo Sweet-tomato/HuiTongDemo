@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from app.core.config import settings
+
 pytestmark = pytest.mark.anyio
 
 
@@ -393,8 +394,9 @@ def test_push_sla_uses_each_channel_completion_and_result(api, monkeypatch):
 
 
 def test_failed_dispatch_does_not_mark_case_as_pushed(api, monkeypatch):
-    from app.core.contracts import PushReceipt
     from conftest import feed
+
+    from app.core.contracts import PushReceipt
 
     ctx = api.app.state.ctx
     monkeypatch.setattr(ctx.pipeline.dispatcher.channels["inapp"], "send", lambda m: PushReceipt(False, m.channel))

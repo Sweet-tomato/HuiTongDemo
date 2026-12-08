@@ -16,10 +16,11 @@ os.environ["SIM_INFER_MS"] = "0"
 os.environ["HUITONG_DB"] = str(_TMP / "test.db")
 os.environ["AUTH_DB"] = str(_TMP / "auth.db")
 
-import pytest  # noqa: E402
+import pytest  # noqa: E402 环境变量必须先于 app 导入
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.main import app  # noqa: E402
+
 _PHOTO_CACHE: str | None = None
 
 

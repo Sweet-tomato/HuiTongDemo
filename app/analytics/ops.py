@@ -22,8 +22,9 @@ from app.core.contracts import (
     ReviewVerdict,
     VerifyOutcome,
 )
-from app.storage.db import Store
 from app.core.utils import now, ts
+from app.storage.db import Store
+
 
 class InAppChannel:
     """站内消息: Web 后台 + 微信小程序红点 (同一份推送表)."""
@@ -65,7 +66,7 @@ class AppriseChannel:
                 detail=f"Apprise 已下发至 {len(settings.apprise_urls)} 个通道",
                 latency_ms=round((time.perf_counter() - started) * 1000, 1),
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             return PushReceipt(ok=False, channel=self.name, detail=f"{type(exc).__name__}: {exc}", latency_ms=0.0)
 
 

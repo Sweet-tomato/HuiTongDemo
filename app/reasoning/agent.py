@@ -13,14 +13,16 @@ import time
 from typing import Any
 
 from app.core import taxonomy
-from app.reasoning.agent_provider import get_judgment_provider
-from app.core.contracts import (    Detection,
+from app.core.contracts import (
+    Detection,
     ReviewRequest,
     ReviewVerdict,
     VerifyOutcome,
     VerifyRequest,
 )
+from app.reasoning.agent_provider import get_judgment_provider
 from app.reasoning.review import MockVlmReviewer
+
 _SEVERITY_TO_LEVEL = {"critical": "P0", "warning": "P1", "info": "P2"}
 _LEVEL_TO_SEVERITY = {"P0": "critical", "P1": "warning", "P2": "info"}
 
@@ -49,7 +51,7 @@ class AgentReviewer:
         try:
             self.provider = get_judgment_provider()
             self.provider_name = getattr(self.provider, "name", type(self.provider).__name__)
-        except Exception as exc:  # noqa: BLE001 - provider 初始化失败不阻断主链路
+        except Exception as exc:
             self.errors.append(f"{type(exc).__name__}: {exc}")
 
     @property
@@ -150,7 +152,7 @@ class AgentReviewer:
                 summary=summary,
                 notifications=notifications,
             )
-        except Exception as exc:  # noqa: BLE001 - LLM 失败回退规则研判
+        except Exception as exc:
             verdict = self.fallback.review(request)
             verdict.reason = f"智能体研判异常({type(exc).__name__})，回退规则研判：{verdict.reason}"
             return verdict
@@ -175,7 +177,7 @@ class AgentVlmVerifier:
         try:
             self.provider = get_judgment_provider()
             self.provider_name = getattr(self.provider, "name", "")
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             self.errors.append(f"{type(exc).__name__}: {exc}")
 
     @property
@@ -226,7 +228,7 @@ class AgentVlmVerifier:
                 reason=str(result.get("reason") or "VLM 图文核验完成"),
                 checker=self.name,
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             return VerifyOutcome(
                 passed=False,
                 score=0.0,

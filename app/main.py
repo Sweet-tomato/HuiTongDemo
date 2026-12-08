@@ -14,8 +14,9 @@ from fastapi.staticfiles import StaticFiles
 
 from app.api.api import photo_router, router
 from app.api.auth import auth_backend, fastapi_users, init_auth
-from app.core.config import settings
 from app.context import build_context
+from app.core.config import settings
+
 BASE_DIR = Path(__file__).resolve().parent
 TEMPLATE_DIR = BASE_DIR / "templates"
 

@@ -10,12 +10,12 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 import pytest
+from conftest import PHOTO
 
 from app.core.config import settings
 from app.core.contracts import FramePacket
 from app.perception.edge_onnx import OnnxDetector
 from app.perception.nms import select_boxes
-from conftest import PHOTO
 
 
 @pytest.fixture
