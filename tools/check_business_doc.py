@@ -52,12 +52,12 @@ def load_live_spec() -> dict:
 
 
 def count_tests() -> int:
-    """按 `def test_` 计数: 当前用例全部是普通函数, 无 parametrize 展开, 与 collect 数一致."""
+    """统计当前未参数化的测试函数与 Test 类方法。"""
     return sum(
         1
         for path in sorted(TESTS.glob("test_*.py"))
         for line in path.read_text(encoding="utf-8").splitlines()
-        if line.startswith("def test_")
+        if line.lstrip().startswith("def test_")
     )
 
 

@@ -7,12 +7,10 @@
 
 from __future__ import annotations
 
-
+from conftest import PHOTO, feed
 
 from app.core import taxonomy
-
 from app.core.config import settings
-from conftest import PHOTO, feed
 
 
 def test_health_and_meta(api):
@@ -100,6 +98,57 @@ def test_verify_rejects_unresolved_photo(api):
     assert body["case"]["status"] == "rejected"
     timeline = api.get(f"/api/v1/cases/{case['id']}").json()["timeline"]
     assert any(item["kind"] == "verify" for item in timeline)
+
+
+def test_rejected_photo_preserves_fill_until_successful_retry(api, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.core.contracts import VerifyOutcome
+
+    ctx = api.app.state.ctx
+    store = ctx.store
+    store.update_station("ST-A", fill_ratio=0.90)
+    case_id = feed(api, "ST-A", ["overflow"])[-1]["cases"][0]["case_id"]
+    before = store.fill_samples("ST-A")
+    pushes = store.list_pushes(case_id=case_id)
+    monkeypatch.setattr(ctx.pipeline.verifier, "verify", lambda request: VerifyOutcome(False, 0.9, "仍有满溢"))
+
+    def handle():
+        return api.post(f"/api/v1/cases/{case_id}/handle", json={"photo_base64": PHOTO})
+
+    rejected = handle().json()
+    assert not rejected["passed"] and rejected["case"]["status"] == "rejected"
+    assert rejected["case"]["escalation_due_at"] and len(store.list_pushes(case_id=case_id)) > len(pushes)
+    assert store.get_station("ST-A").fill_ratio == 0.90 and store.fill_samples("ST-A") == before
+
+    monkeypatch.setattr(ctx.pipeline.verifier, "verify", lambda request: VerifyOutcome(True, 1.0, "已清运"))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        retries = [pool.submit(handle) for _ in range(2)]
+    assert sorted(f.result().status_code for f in retries) == [200, 409]
+    assert store.get_case(case_id)["status"] == "verified" and store.get_station("ST-A").fill_ratio == 0.18
+    assert [v for _, v in store.fill_samples("ST-A")] == [v for _, v in before] + [0.18]
+
+
+def test_cleanup_rolls_back_if_timeline_write_fails(api, monkeypatch):
+    import sqlite3
+
+    import pytest
+
+    from app.core.contracts import VerifyOutcome
+
+    ctx = api.app.state.ctx
+    case_id = feed(api, "ST-A", ["overflow"])[-1]["cases"][0]["case_id"]
+    before = ctx.store.get_station("ST-A").fill_ratio, ctx.store.fill_samples("ST-A")
+    monkeypatch.setattr(ctx.pipeline.verifier, "verify", lambda request: VerifyOutcome(True, 1.0, "已清运"))
+
+    def fail(*args):
+        raise sqlite3.OperationalError("timeline write failed")
+
+    monkeypatch.setattr(ctx.store, "add_timeline", fail)
+    with pytest.raises(sqlite3.OperationalError, match="timeline write failed"):
+        ctx.pipeline.handle_case(case_id, PHOTO)
+    assert ctx.store.get_case(case_id)["status"] == "pushed"
+    assert (ctx.store.get_station("ST-A").fill_ratio, ctx.store.fill_samples("ST-A")) == before
 
 
 def test_fire_is_p0_and_dual_channel_when_configured(api):
@@ -238,10 +287,12 @@ def test_normalize_strips_escaped_bom():
     assert _normalize("﻿Fire") == "fire"  # 真 BOM 字符 (显式 \ufeff)
 
 
-def test_onnx_detector_runs_on_sample(api):
+def test_onnx_detector_runs_on_sample(api, tmp_path, monkeypatch):
     """真实 YOLOv8 ONNX 推理: 示例画面 -> 结构化检测结果."""
+    import base64
+
     info = api.get("/api/v1/detector").json()
-    if not info.get("loaded"):
+    if not info.get("onnx_loaded"):
         import pytest
 
         pytest.skip("未加载 ONNX 模型（缺少 model/ 权重或 onnxruntime）")
@@ -249,10 +300,15 @@ def test_onnx_detector_runs_on_sample(api):
     assert "engine" in info
 
     samples = api.get("/api/v1/samples").json()["samples"]
+    if not samples:
+        (tmp_path / "frame.png").write_bytes(base64.b64decode(PHOTO.split(",", 1)[1]))
+        monkeypatch.setattr(settings, "samples_dir", tmp_path)
+        samples = api.get("/api/v1/samples").json()["samples"]
     assert samples, "应至少有一张示例画面"
     resp = api.post(f"/api/v1/stations/ST-A/samples/{samples[0]['name']}")
     assert resp.status_code == 200, resp.text
     body = resp.json()
+    assert body["engine"] == "onnx"
     assert body["image_received"] is True
     assert isinstance(body["detections"], list)
     for det in body["detections"]:
@@ -292,12 +348,11 @@ def test_ecoscout_http_detector_maps_and_reports_failure():
     """B. HTTP 模式: 映射 Ecoscout 返回结构, 失败时返回 None 以便降级."""
     import base64
     import io
-
     from datetime import datetime
 
     import httpx
-
     from PIL import Image
+
     from app.core.contracts import FramePacket
     from app.perception.edge_http import EcoscoutHttpDetector
     buf = io.BytesIO()
@@ -341,16 +396,15 @@ def test_http_mode_degrades_to_twin(api):
     """B. HTTP 不可用时该帧降级数字孪生, 主链路不中断."""
     import base64
     import io
-
     from datetime import datetime
 
     import httpx
-
     from PIL import Image
+
     from app.core.contracts import FramePacket
+    from app.perception.edge import SimulatedDetector
     from app.perception.edge_http import EcoscoutHttpDetector
     from app.perception.edge_onnx import HybridDetector
-    from app.perception.edge import SimulatedDetector
     buf = io.BytesIO()
     Image.new("RGB", (64, 64), (200, 200, 200)).save(buf, format="PNG")
     image = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
@@ -373,6 +427,7 @@ def test_reviewer_uses_bin_evidence(api):
     """A. 桶体颜色证据进入研判与工单文案."""
 
     from datetime import datetime
+
     from app.core.contracts import ReviewRequest
     from app.reasoning.review import MockVlmReviewer
     verdict = MockVlmReviewer().review(
@@ -401,12 +456,11 @@ def test_http_mode_sends_persist_false(api):
     """B. 默认调用 Ecoscout 时带 persist=false & with_image=false, 避免重复台账与多余带宽."""
     import base64
     import io
-
     from datetime import datetime
 
     import httpx
-
     from PIL import Image
+
     from app.core.contracts import FramePacket
     from app.perception.edge_http import EcoscoutHttpDetector
     buf = io.BytesIO()
@@ -439,10 +493,11 @@ def test_agent_reviewer_and_cooldown_and_tracker(api):
     """自包含的研判智能体 / 分级冷却表 / IoU 跟踪."""
 
     from datetime import datetime
-    from app.reasoning.agent import AgentReviewer
+
     from app.core.contracts import Detection, FramePacket, ReviewRequest
-    from app.reasoning.cooldown import CooldownPolicy
     from app.perception.tracker import IoUTracker
+    from app.reasoning.agent import AgentReviewer
+    from app.reasoning.cooldown import CooldownPolicy
     # 研判: stub provider 走本地规则实现, 也能映射成我们的 verdict
     reviewer = AgentReviewer()
     assert reviewer.available
@@ -547,8 +602,9 @@ def test_merge_picks_newest_recent_alert(api):
     """回归: recent_alerts 按创建时间倒序, 语义聚合须并入 [0] 最近一条而非 [-1] 最旧一条."""
 
     from datetime import datetime
-    from app.reasoning.agent import AgentReviewer
+
     from app.core.contracts import ReviewRequest
+    from app.reasoning.agent import AgentReviewer
     from app.reasoning.review import MockVlmReviewer
     recent = [
         {"case_id": "C-NEW", "event_type": "overflow", "status": "pushed", "level": "P1", "age_seconds": 30},
@@ -615,6 +671,7 @@ def test_yolo_backend_handles_both_output_layouts(api):
     from pathlib import Path
 
     import numpy as np
+
     from app.perception.yolo_backend import YoloOnnxBackend
     class _FakeSession:
         def __init__(self, output):
@@ -655,8 +712,8 @@ def test_edge_infers_parallel_across_stations(api):
     """
     import threading
     import time
-
     from datetime import datetime
+
     from app.core.contracts import FramePacket
     from app.perception.edge import EdgeNode
     spans: list[tuple[str, float, float]] = []
@@ -722,9 +779,9 @@ def test_report_digest_rule_fallback(api):
 def test_vlm_verifier_fail_closed_on_degraded(api):
     """VLM 核验降级时必须判不通过 (fail-closed), 不能因为"有照片"就放行."""
 
-    from app.reasoning.agent import AgentVlmVerifier
-    from app.core.contracts import VerifyRequest, FramePacket
+    from app.core.contracts import FramePacket, VerifyRequest
     from app.core.utils import now
+    from app.reasoning.agent import AgentVlmVerifier
     class FakeProvider:
         name = "langchain"
 
@@ -923,6 +980,7 @@ def test_prune_history(api):
     """时序表 TTL 清理: 过期的 fill_samples / edge_frames / audit_logs 被清掉, 新数据保留."""
 
     from datetime import datetime, timedelta
+
     from app.core.utils import ts
     store = api.app.state.ctx.store
     old = datetime.now() - timedelta(hours=48)
@@ -953,6 +1011,7 @@ def test_tracker_is_scoped_per_station(api):
     """IoU 跟踪按站点隔离: 不同站点的框不能续上同一 track_id."""
 
     from datetime import datetime
+
     from app.core.contracts import Detection, FramePacket
     from app.perception.tracker import IoUTracker
     tracker = IoUTracker()

@@ -8,11 +8,14 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
+from typing import Any
 
 from app.core import taxonomy
 from app.core.config import settings
 from app.core.contracts import ReviewRequest, ReviewVerdict
+
 SYSTEM_PROMPT = (
     "你是社区垃圾站点的告警研判助手（VLM），输入是边缘 YOLO 模型产生的结构化告警以及该站点近期告警列表。"
     "请完成四件事：①语义聚合——若与近期某条告警属于同一起事件（同站点、短时间、因果相关），"
@@ -123,7 +126,9 @@ class MockVlmReviewer:
             f"处置要求：{spec.suggestion}\n"
             f"核销方式：处置后拍照回传，系统复检同视角画面是否仍有目标事件"
         )
-        latency = round((time.perf_counter() - started) * 1000 + 90, 1)
+        # +90ms 是演示妆饰: 让台账里的"研判耗时"接近真实 VLM 量级. 它是合成值而非测量值,
+        # 性能测试/压测时用 SIM_REVIEW_OVERHEAD_MS=0 关掉, 避免污染延迟指标.
+        latency = round((time.perf_counter() - started) * 1000 + settings.sim_review_overhead_ms, 1)
         return ReviewVerdict(
             decision=decision,
             level=level,
@@ -232,14 +237,25 @@ class LlmReviewer:
     name = "vlm-llm"
 
     def __init__(self, fallback: MockVlmReviewer | None = None) -> None:
-        from openai import OpenAI
-
         self.fallback = fallback or MockVlmReviewer()
-        self.client = OpenAI(
-            base_url=settings.llm_base_url,
-            api_key=settings.llm_api_key,
-            timeout=settings.llm_timeout,
-        )
+        self._client: Any = None
+        self._client_lock = threading.Lock()
+
+    @property
+    def client(self) -> Any:
+        """首次研判时才创建 SDK client, 避免启动期加载 openai 依赖。"""
+        if self._client is None:
+            with self._client_lock:
+                if self._client is None:
+                    from openai import OpenAI
+
+                    self._client = OpenAI(
+                        base_url=settings.llm_base_url,
+                        api_key=settings.llm_api_key,
+                        timeout=settings.llm_timeout,
+                        max_retries=settings.llm_max_retries,
+                    )
+        return self._client
 
     def review(self, request: ReviewRequest) -> ReviewVerdict:
         started = time.perf_counter()
@@ -286,7 +302,7 @@ class LlmReviewer:
                 summary=str(data.get("summary", "")),
                 notifications=notifications,
             )
-        except Exception as exc:  # noqa: BLE001 - 大模型不可用不影响研判链路
+        except Exception as exc:
             verdict = self.fallback.review(request)
             verdict.reason = f"LLM 调用失败({type(exc).__name__})，回退规则研判：{verdict.reason}"
             return verdict

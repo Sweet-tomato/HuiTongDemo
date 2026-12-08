@@ -15,14 +15,17 @@ import sys
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
-from typing import Callable
-
-import numpy as np
+from typing import TYPE_CHECKING
 
 from ..core.config import settings
+
+if TYPE_CHECKING:
+    import numpy as np
+
 from ..core.options import NO_HWACCEL, validate_hwaccel
 
 _WINDOWS = sys.platform == "win32"
@@ -591,6 +594,8 @@ class FFmpegCapture:
         self._open()
 
     def read(self) -> np.ndarray | None:
+        import numpy as np
+
         if self._proc is None or self._closed:
             return None
         frame = np.empty((self.height, self.width, 3), dtype=np.uint8)

@@ -19,15 +19,19 @@ from typing import Any
 
 from fastapi import Depends, HTTPException, Request
 from fastapi_users import BaseUserManager, FastAPIUsers, UUIDIDMixin, schemas
-from fastapi_users.authentication import AuthenticationBackend, BearerTransport, JWTStrategy
+from fastapi_users.authentication import (
+    AuthenticationBackend,
+    BearerTransport,
+    JWTStrategy,
+)
 from fastapi_users.db import SQLAlchemyBaseUserTableUUID, SQLAlchemyUserDatabase
-from fastapi_users.password import PasswordHelper
 from sqlalchemy import ForeignKey, String, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from app.core import taxonomy
 from app.core.config import settings
+
 SECURITY_DIR = Path(__file__).resolve().parent.parent / "security"
 MODEL_PATH = SECURITY_DIR / "model.conf"
 POLICY_PATH = SECURITY_DIR / "policy.csv"
@@ -60,7 +64,18 @@ class UserStation(Base):
 _engine: Any = None
 _SessionLocal: async_sessionmaker[AsyncSession] | None = None
 _enforcer: Any = None
-_password_helper = PasswordHelper()
+_password_helper: Any = None
+_auth_ready = False
+_auth_init_lock: Any = None
+
+
+def _get_password_helper() -> Any:
+    global _password_helper
+    if _password_helper is None:
+        from fastapi_users.password import PasswordHelper
+
+        _password_helper = PasswordHelper()
+    return _password_helper
 
 
 def _ensure_engine() -> async_sessionmaker[AsyncSession]:
@@ -83,6 +98,8 @@ async def create_tables() -> None:
 
 
 async def get_session():
+    if settings.auth_enabled:
+        await init_auth()
     session_factory = _ensure_engine()
     async with session_factory() as session:
         yield session
@@ -167,6 +184,11 @@ class Actor:
     station_ids: list[str]
     is_dev: bool = False
 
+    @property
+    def case_role(self) -> str | None:
+        """一线角色只能访问派给本角色的工单；社区级角色仅按站点收窄。"""
+        return self.role if not self.is_dev and self.role in ("cleaner", "grid") else None
+
 
 def _dev_actor(request: Request | None = None) -> Actor:
     stations: list[str] = []
@@ -219,6 +241,7 @@ def require_permission(obj: str, act: str):
     async def dependency(request: Request, user: User | None = Depends(current_user_optional)) -> Actor:
         if not settings.auth_enabled:
             return _dev_actor(request)
+        await init_auth()
         if user is None:
             raise HTTPException(status_code=401, detail="未登录或登录态已失效")
         actor = await _actor_of(user, request)
@@ -277,7 +300,7 @@ async def seed_users() -> None:
                 continue
             user = User(
                 email=spec["email"],
-                hashed_password=_password_helper.hash(spec["password"]),
+                hashed_password=_get_password_helper().hash(spec["password"]),
                 is_active=True,
                 is_verified=True,
                 is_superuser=bool(spec.get("superuser")),
@@ -293,14 +316,26 @@ async def seed_users() -> None:
 
 
 async def init_auth() -> None:
-    await create_tables()
-    get_enforcer()
-    await seed_users()
-    if settings.auth_enabled and settings.jwt_secret == "huitong-dev-secret-change-me-in-prod":
-        # 默认密钥意味着任何人都能伪造 JWT, 认证形同虚设; 启动时大声提醒
-        logging.getLogger(__name__).warning(
-            "AUTH_ENABLED=1 但 JWT_SECRET 仍是开发默认值, 请通过环境变量更换后再上线"
-        )
+    """幂等初始化: 认证默认关闭时跳过启动成本; 首次真正需要鉴权时补做。"""
+    global _auth_ready, _auth_init_lock
+    if _auth_ready:
+        return
+    if _auth_init_lock is None:
+        import asyncio
+
+        _auth_init_lock = asyncio.Lock()
+    async with _auth_init_lock:
+        if _auth_ready:
+            return
+        await create_tables()
+        get_enforcer()
+        await seed_users()
+        _auth_ready = True
+        if settings.auth_enabled and settings.jwt_secret == "huitong-dev-secret-change-me-in-prod":
+            # 默认密钥意味着任何人都能伪造 JWT, 认证形同虚设; 启用认证时大声提醒
+            logging.getLogger(__name__).warning(
+                "AUTH_ENABLED=1 但 JWT_SECRET 仍是开发默认值, 请通过环境变量更换后再上线"
+            )
 
 
 # --------------------------------------------------------------------------- #
@@ -363,7 +398,7 @@ async def create_community_user(
             raise ValueError("该邮箱已被注册")
         user = User(
             email=email,
-            hashed_password=_password_helper.hash(password),
+            hashed_password=_get_password_helper().hash(password),
             is_active=True,
             is_verified=True,
             is_superuser=False,
@@ -406,7 +441,7 @@ async def update_community_user(
         if is_active is not None:
             user.is_active = is_active
         if password:
-            user.hashed_password = _password_helper.hash(password)
+            user.hashed_password = _get_password_helper().hash(password)
         if station_ids is not None:
             # 绑定是整组替换而非增量合并: PATCH 语义里给什么就是什么,
             await session.execute(delete(UserStation).where(UserStation.user_id == uid))

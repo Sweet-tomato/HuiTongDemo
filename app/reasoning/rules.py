@@ -15,6 +15,7 @@ from app.core.config import settings
 from app.core.contracts import Detection, RuleContext, RuleDecision
 from app.reasoning.cooldown import CooldownPolicy
 
+
 @dataclass(slots=True)
 class _Track:
     state: str = "candidate"  # candidate | active | closed

@@ -13,16 +13,24 @@ import time
 from typing import Any
 
 from app.core import taxonomy
-from app.reasoning.agent_provider import get_judgment_provider
-from app.core.contracts import (    Detection,
+from app.core.contracts import (
+    Detection,
     ReviewRequest,
     ReviewVerdict,
     VerifyOutcome,
     VerifyRequest,
 )
+from app.reasoning.agent_provider import get_judgment_provider
 from app.reasoning.review import MockVlmReviewer
+
 _SEVERITY_TO_LEVEL = {"critical": "P0", "warning": "P1", "info": "P2"}
 _LEVEL_TO_SEVERITY = {"P0": "critical", "P1": "warning", "P2": "info"}
+
+
+def _provider_state(provider: Any) -> dict[str, Any] | None:
+    """provider 自述 (含熔断计数), 供 /reviewer 与 /overview 显示在线模型健康度."""
+    describe = getattr(provider, "describe", None)
+    return describe() if callable(describe) else None
 
 
 class AgentReviewer:
@@ -43,7 +51,7 @@ class AgentReviewer:
         try:
             self.provider = get_judgment_provider()
             self.provider_name = getattr(self.provider, "name", type(self.provider).__name__)
-        except Exception as exc:  # noqa: BLE001 - provider 初始化失败不阻断主链路
+        except Exception as exc:
             self.errors.append(f"{type(exc).__name__}: {exc}")
 
     @property
@@ -57,6 +65,7 @@ class AgentReviewer:
             "available": self.available,
             "errors": self.errors,
             "fallback": "MockVlmReviewer",
+            "provider_state": _provider_state(self.provider),
         }
 
     def review(self, request: ReviewRequest) -> ReviewVerdict:
@@ -143,7 +152,7 @@ class AgentReviewer:
                 summary=summary,
                 notifications=notifications,
             )
-        except Exception as exc:  # noqa: BLE001 - LLM 失败回退规则研判
+        except Exception as exc:
             verdict = self.fallback.review(request)
             verdict.reason = f"智能体研判异常({type(exc).__name__})，回退规则研判：{verdict.reason}"
             return verdict
@@ -168,7 +177,7 @@ class AgentVlmVerifier:
         try:
             self.provider = get_judgment_provider()
             self.provider_name = getattr(self.provider, "name", "")
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             self.errors.append(f"{type(exc).__name__}: {exc}")
 
     @property
@@ -181,6 +190,7 @@ class AgentVlmVerifier:
             "provider": self.provider_name,
             "available": self.available,
             "errors": self.errors,
+            "provider_state": _provider_state(self.provider),
         }
 
     def verify(self, request: VerifyRequest) -> VerifyOutcome:
@@ -190,6 +200,7 @@ class AgentVlmVerifier:
                 score=0.0,
                 reason="VLM 核销未启用（未配置可用的 LLM provider），已回退复检检测",
                 checker=self.name,
+                degraded=True,
             )
         try:
             spec = taxonomy.spec(request.event_type)
@@ -209,6 +220,7 @@ class AgentVlmVerifier:
                     score=0.0,
                     reason=f"VLM 核验降级，转人工复核（{result.get('reason') or '模型不可用'}）",
                     checker=self.name,
+                    degraded=True,
                 )
             return VerifyOutcome(
                 passed=bool(result.get("passed")),
@@ -216,12 +228,13 @@ class AgentVlmVerifier:
                 reason=str(result.get("reason") or "VLM 图文核验完成"),
                 checker=self.name,
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             return VerifyOutcome(
                 passed=False,
                 score=0.0,
                 reason=f"VLM 核验异常（{type(exc).__name__}），回退复检检测",
                 checker=self.name,
+                degraded=True,
             )
 
 
@@ -249,6 +262,17 @@ class ChainedVerifier:
         if self.vlm is None or not self.vlm.available:
             return first
         second = self.vlm.verify(request)
+        # 降级 = "没法判", 不是"判为不合格": 回落复检结论, 不推翻已通过的核销.
+        # 这一支若与真实不通过混同, 一次 LLM 超时就会把该站所有回传照片判成 rejected
+        # 并触发 _repush 重新派单.
+        if second.degraded:
+            return VerifyOutcome(
+                passed=True,
+                score=first.score,
+                reason=f"复检通过；VLM 核验不可用（{second.reason}），按复检结论核销",
+                checker=self.name,
+                degraded=True,
+            )
         if second.passed:
             return VerifyOutcome(
                 passed=True,

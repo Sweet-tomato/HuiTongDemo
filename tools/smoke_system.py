@@ -65,8 +65,8 @@ def main() -> int:
     if not token:
         return _done()
 
-    # 4. 检测引擎真加载(不是 twin 降级)
-    code, data = req("GET", "/detector", token)
+    # 4. 检测引擎真加载(不是 twin 降级); 模型是懒加载设计, warm=1 主动触发加载做黑盒验证
+    code, data = req("GET", "/detector?warm=1", token)
     models = (data or {}).get("models") or []
     check("detector loaded", code == 200 and data.get("loaded") is True and len(models) >= 1,
           json.dumps(data)[:150] if isinstance(data, dict) else str(code))
