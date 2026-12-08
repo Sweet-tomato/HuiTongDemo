@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -92,32 +93,51 @@ class DispatchService:
         spec = taxonomy.spec(case["event_type"])
         recipients = self._recipients(station, roles) if station else {r: r for r in roles}
         channels = self.channels_for(level, case["event_type"])
-        receipts = []
-        for role in roles:
-            for channel in channels:
-                message = PushMessage(
-                    case_id=case["id"], station_name=case["station_name"], event_type=case["event_type"],
-                    event_name=spec.name, level=level, role=role, recipient=recipients[role],
-                    title=title, body=(notifications or {}).get(role) or body, channel=channel, urgent=level == "P0",
-                )
-                receipts.append(self._send(message, origin, spec.push_sla_seconds))
+        messages = [
+            PushMessage(
+                case_id=case["id"], station_name=case["station_name"], event_type=case["event_type"],
+                event_name=spec.name, level=level, role=role, recipient=recipients[role],
+                title=title, body=(notifications or {}).get(role) or body, channel=channel, urgent=level == "P0",
+            )
+            for role in roles
+            for channel in channels
+        ]
+        # 网络发送并行: P0 双通道 × 多角色时串行要数倍通道延迟, 而各接收人间本无依赖;
+        # 落库与回执仍按 (role, channel) 顺序串行进行, 保证推送台账顺序与行为确定.
+        if len(messages) > 1:
+            with ThreadPoolExecutor(max_workers=min(len(messages), 8)) as pool:
+                transmissions = list(pool.map(self._transmit, messages))
+        else:
+            transmissions = [self._transmit(message) for message in messages]
+        receipts = [
+            self._record(message, transmission, origin, spec.push_sla_seconds)
+            for message, transmission in zip(messages, transmissions)
+        ]
 
         successes = [r for r in receipts if r["ok"]]
         status = "sent" if len(successes) == len(receipts) else "partial" if successes else "failed"
         return {
             "roles": list(roles), "channels": channels, "receipts": receipts,
             "status": status, "first_success_at": successes[0]["sent_at"] if successes else None,
-            "end_to_end_seconds": round(receipts[-1]["end_to_end_ms"] / 1000, 3),
+            "end_to_end_seconds": round(max(r["end_to_end_ms"] for r in receipts) / 1000, 3),
             "sla_seconds": spec.push_sla_seconds, "sla_ok": all(r["sla_ok"] for r in receipts),
         }
 
-    def _send(self, message: PushMessage, origin: datetime, sla_seconds: float) -> dict[str, Any]:
+    def _transmit(self, message: PushMessage) -> tuple[PushReceipt, datetime, datetime]:
+        """纯网络部分 (线程安全): 返回回执与实际收发时间, 不碰数据库."""
         started = now()
         try:
             receipt = self.channels[message.channel].send(message)
         except Exception as exc:  # 一个通道异常不应跳过其他接收人或通道
             receipt = PushReceipt(False, message.channel, f"{type(exc).__name__}: {exc}")
-        finished = now()
+        return receipt, started, now()
+
+    def _record(
+        self, message: PushMessage, transmission: tuple[PushReceipt, datetime, datetime],
+        origin: datetime, sla_seconds: float,
+    ) -> dict[str, Any]:
+        """落推送台账并组装回执 dict; 在发送完成后按固定顺序串行调用."""
+        receipt, started, finished = transmission
         elapsed = (finished - origin).total_seconds()
         end_to_end_ms = round(elapsed * 1000, 1)
         sla_ok = receipt.ok and 0 <= elapsed <= sla_seconds
@@ -132,6 +152,10 @@ class DispatchService:
             "latency_ms": round((finished - started).total_seconds() * 1000, 1),
             "end_to_end_ms": end_to_end_ms, "sla_ok": sla_ok,
         }
+
+    def _send(self, message: PushMessage, origin: datetime, sla_seconds: float) -> dict[str, Any]:
+        """单发串行路径 (保留给测试与调用方直接使用)."""
+        return self._record(message, self._transmit(message), origin, sla_seconds)
 
     def dispatch(self, case: dict[str, Any], verdict: ReviewVerdict) -> dict[str, Any]:
         title = (f"【{taxonomy.LEVELS[verdict.level]['name']}】"
