@@ -286,3 +286,68 @@ with store.transaction():
 1. Postgres 迁移——只有在多实例部署/数据量超 SQLite 舒适区（~100 万级 cases）时才有必要。
 2. 推理服务独立扩缩容——gRPC 边界已具备，属于部署侧工作。
 3. APIRouter 按域拆分——纯可维护性，无性能收益。
+
+---
+
+## 迭代 4：后端纵深验证 + 代码质量收敛（2026-12-08，已本地提交）
+
+### 残留热点剖析结论（数据驱动，无需改动）
+
+- per-frame 管道开销 cProfile：**0.3ms/帧**（SQLite 写入 0.15ms + 规则引擎/封包 0.15ms），对比 50ms 推理成本仅占 0.6%——感知/落库路径已无 Python 侧可挖空间。
+- 核销/处置链路：用户触发低频路径，事务已包裹（迭代 1），VLM 核销走 verifier 熔断链，无结构性问题。
+- fill 视觉估计：`fill_source` 门控 + 无画面帧直接跳过，已经是惰性的。
+
+### 代码质量收敛
+
+| 改动 | 数据 |
+| --- | --- |
+| `api.py`（1102 行）按域拆分为 `app/api/routes/` 9 个模块（system/stations/edge/cases/dispatch/reports/overview/demo + common），聚合层 28 行保持挂载完全不变 | 53 个端点逐一迁移含装饰器；`/cases/ledger`/`export` 先于 `/{case_id}` 注册的关键顺序在模块内保持 |
+| 修复拆分暴露的 monkeypatch 陷阱：`from x import CONST` 拷贝绑定使测试注入失效，改为运行时模块属性读取 | `test_photo_upload_and_handle_by_url` 回归通过 |
+| 全量 ruff 规则集清理：import 排序、弃用导入、冗余 noqa、无效 cast | 73 项自动修复落地，CI 子集（E4/E7/E9/F）保持全绿 |
+
+### 端到端验证
+
+- **191 tests passed**（含集成链）、ruff/compileall 全绿
+- 真实 uvicorn 启动冒烟：`/health`、`/stations`、`/demo/tick`、`/overview`、`/cases/ledger`、`/cases/export` 全部 200，OpenAPI 注册 50 条路径（与原一致 + fastapi-users 认证路由）
+- 持续压测（迭代 3）：8 站 × 2fps × 12s，0 错误、无积压、无内存泄漏结构
+
+## 收尾总结
+
+### 累计性能收益（main → 当前分支，全部实测）
+
+| 路径 | main | 当前 | 倍数 |
+| --- | --- | --- | --- |
+| 8 站并发开单（慢研判 2s） | ~16s | 10.7ms | **~1500x** |
+| OR-Tools 路线规划 | 1503ms | 3.56ms | 422x |
+| HTTP 检测取图尺寸 | ~10.5ms | 0.10ms | 100x |
+| list_pushes | 2.57ms | 0.04ms | 64x |
+| 派单多通道端到端 | 600ms | 154ms | 3.9x |
+| dashboard 轮询 | 9.15ms+2.5s尾延迟 | 1.56ms | 5.9x + 尾延迟消除 |
+| gRPC 宕机降级 | 每调用+3s | 0ms（熔断） | 消除 |
+
+### 稳定性/安全加固清单
+
+- 分支锁拆分 + 事务嵌套覆盖开单/研判/核销多写路径（消除半状态窗口）
+- 研判全异步化 + VLM 异常 rule-fallback 兜底派单（火警不沉默）+ `REVIEW_ASYNC=0` 降级开关
+- gRPC 熔断器（断开/半开/重开三态，3 个回归测试）
+- torch pickle 默认 fail-closed、图像解压炸弹 413 拦截、base64 头部探测
+- pushes 反规范化迁移对存量库自动回填，新旧库行为一致
+
+### 数据驱动否决清单（避免过度工程）
+
+Rust 重写 NMS/图像路径、blobFromImage、per-frame 事务合并、cases 额外覆盖索引、单扫描 Python 聚合——每项都有实测数据记录在案。
+
+### 本地提交（未推送，均在 `perf/baiye-opt`）
+
+```
+9594078 style: import 排序/弃用导入/冗余 noqa 清理
+6f3777d refactor: api.py 按域拆分为 routes/ 9 个模块
+2c6e1e4 docs: 迭代 3 记录
+8f05104 test: gRPC 熔断器回归测试
+39d09dd perf: gRPC 熔断器
+0db3b1d docs: 迭代 2 记录
+d664c1c perf: pushes 反规范化 station_id + 覆盖索引
+57e4427 perf: 研判/推送全异步化
+f7c0b02 perf: 派单网络发送并行化
+096b46b perf: P0 优化落地
+```
