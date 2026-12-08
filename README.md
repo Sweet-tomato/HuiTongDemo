@@ -9,7 +9,7 @@
 | Web 管理端 | `/static/webadmin.html`（可选择演示数据或连接真实接口）；旧版演示控制台为 `/` 与 `/console` |
 | 接口 | `/api/v1` 下共 **54** 个操作（50 个路径，含认证和演示接口）；`/docs` 提供可交互的 OpenAPI 文档 |
 | 端口 | `8020` |
-| 测试 | `python -m pytest --collect-only -q tests` 收集 **190** 个用例，其中 `tests/test_flow.py` 56 个；依赖本地权重或样张的用例按条件跳过 |
+| 测试 | `python -m pytest --collect-only -q tests` 收集 **197** 个用例，其中 `tests/test_flow.py` 56 个；依赖本地权重或样张的用例按条件跳过 |
 | 演示数据 | 8 个站点（`ST-A`…`ST-H`）、6 类事件、6 个一键剧本 |
 
 **文档地图**
@@ -804,7 +804,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 python -m compileall -q app tools tests
 python tools/check_requirements.py
 python tools/check_business_doc.py
-python -m pytest tests -q     # 全量收集 190 个用例，按本机资源跳过部分视觉用例
+python -m pytest tests -q     # 全量收集 197 个用例，按本机资源跳过部分视觉用例
 ```
 
 > 关于“复检”的口径：`tests/conftest.py` 用 Pillow 生成有效 PNG 作为处置照片。控制台「模拟拍照」生成示意照片；有真实模型时可上传现场照片复检。勾选「模拟未整改」会注入原事件，用于演示回退整改。

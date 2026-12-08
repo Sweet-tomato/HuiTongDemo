@@ -35,10 +35,20 @@ LIVE_MAX_BYTES = 4_000_000
 
 
 @router.get("/detector", tags=["边缘层"])
-def detector_info(request: Request, actor: Actor = Depends(require_permission("/stations", "read"))) -> dict:
+def detector_info(request: Request, warm: bool = Query(False, description="预热并验证真实模型加载(部署冒烟用, 比默认调用慢)"),
+                  actor: Actor = Depends(require_permission("/stations", "read"))) -> dict:
+    """检测引擎自述. 默认零成本只报告状态 (看板轮询); warm=1 时主动触发模型加载,
+    供部署冒烟黑盒验证模型文件/依赖在容器内真实可用."""
     ctx = ctx_of(request)
     describe = getattr(ctx.pipeline.detector, "describe", None)
-    return describe() if describe else {"engine": getattr(ctx.pipeline.detector, "name", "?")}
+    if not describe:
+        return {"engine": getattr(ctx.pipeline.detector, "name", "?")}
+    if warm:
+        try:
+            return describe(initialize=True)
+        except TypeError:
+            pass  # twin 等简易实现不接受 initialize 参数, 回退默认自述
+    return describe()
 
 
 @router.get("/samples", tags=["边缘层"])

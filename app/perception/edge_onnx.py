@@ -149,7 +149,7 @@ class OnnxDetector:
                 {"file": m["file"], "names": m["names"], "mapped": {str(k): v for k, v in m["classes"].items()}}
                 for m in self.models
             ],
-            "bin_color": self.bin_color.describe() if self.bin_color else None,
+            "bin_color": self.bin_color.describe(initialize=initialize) if self.bin_color else None,
             "errors": self.errors,
             "conf_threshold": self.conf,
             "iou_threshold": self.iou,
@@ -298,7 +298,7 @@ class HybridDetector:
         frame.meta["engine"] = "twin"
         return self.twin.detect(frame)
 
-    def describe(self) -> dict[str, Any]:
+    def describe(self, *, initialize: bool = False) -> dict[str, Any]:
         if self.mode == "http":
             info: dict[str, Any] = {"loaded": True, "models": [], "errors": []}
             if self.http is not None:
@@ -306,14 +306,14 @@ class HybridDetector:
                 # 看板轮询走零网络 IO 的被动健康视图, 避免下游黑洞时每 2.5s 白等一个 timeout
                 info["http"]["health"] = self.http.cached_health()
         elif self.onnx is not None:
-            info = self.onnx.describe()
+            info = self.onnx.describe(initialize=initialize)
         else:
             info = {"loaded": False, "models": [], "errors": ["未启用真实模型"]}
         info["engine"] = self.name
         info["mode"] = self.mode
         info["onnx_loaded"] = bool(info.get("loaded"))
         info["bin_color"] = (
-            self.onnx.bin_color.describe() if self.onnx is not None and self.onnx.bin_color else info.get("bin_color")
+            self.onnx.bin_color.describe(initialize=initialize) if self.onnx is not None and self.onnx.bin_color else info.get("bin_color")
         )
         info["twin"] = getattr(self.twin, "name", "sim")
         return info
