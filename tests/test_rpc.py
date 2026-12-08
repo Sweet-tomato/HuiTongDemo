@@ -270,3 +270,69 @@ class _LocalVerifier:
 
     def describe(self):
         return {"engine": "local"}
+
+
+# ------------------------------------------------------------ 熔断器 ----
+def test_circuit_opens_after_consecutive_failures(monkeypatch):
+    """服务宕机时连续失败达到阈值后熔断: 后续调用短路走本地, 不再付出 timeout."""
+    import time
+
+    from app.rpc.clients import GrpcReviewer
+
+    monkeypatch.setattr(settings, "rpc_judgment_url", "127.0.0.1:1")
+    monkeypatch.setattr(settings, "rpc_timeout", 0.5)
+    monkeypatch.setattr(settings, "rpc_circuit_failures", 3)
+    monkeypatch.setattr(settings, "rpc_circuit_cooldown", 60.0)
+    client = GrpcReviewer(_LocalReviewer())
+    for _ in range(3):
+        assert client.review(_request()).model == "local"
+    assert client.circuit_open
+    t = time.perf_counter()
+    for _ in range(5):
+        client.review(_request())
+    assert (time.perf_counter() - t) < 0.1, "熔断期间每次调用不应再等 timeout"
+    assert client.calls == 3, "熔断后不应再发起 RPC"
+
+
+def test_circuit_half_open_probe_and_recovery(monkeypatch, judgment_server):
+    """冷却后放行半开探测; 探测成功即闭合恢复远程调用."""
+    import time
+
+    from app.rpc.clients import GrpcReviewer
+
+    monkeypatch.setattr(settings, "rpc_judgment_url", "127.0.0.1:1")
+    monkeypatch.setattr(settings, "rpc_circuit_failures", 2)
+    monkeypatch.setattr(settings, "rpc_circuit_cooldown", 0.2)
+    monkeypatch.setattr(settings, "rpc_timeout", 0.5)
+    client = GrpcReviewer(_LocalReviewer())
+    client.review(_request())
+    client.review(_request())
+    assert client.circuit_open
+    # 冷却结束后服务恢复: 半开探测成功 -> 熔断闭合
+    monkeypatch.setattr(settings, "rpc_judgment_url", judgment_server)
+    time.sleep(0.25)
+    verdict = client.review(_request())
+    assert verdict.model == "echo", "半开探测应真正打到恢复后的远程服务"
+    assert not client.circuit_open
+    assert client._consecutive_failures == 0
+
+
+def test_circuit_probe_failure_reopens(monkeypatch):
+    """半开探测失败则重新断开, 且不会放并发探测."""
+    import time
+
+    from app.rpc.clients import GrpcReviewer
+
+    monkeypatch.setattr(settings, "rpc_judgment_url", "127.0.0.1:1")
+    monkeypatch.setattr(settings, "rpc_circuit_failures", 1)
+    monkeypatch.setattr(settings, "rpc_circuit_cooldown", 0.1)
+    monkeypatch.setattr(settings, "rpc_timeout", 0.3)
+    client = GrpcReviewer(_LocalReviewer())
+    client.review(_request())
+    assert client.circuit_open
+    time.sleep(0.15)
+    client.review(_request())  # 半开探测, 仍然失败
+    assert client.calls == 2
+    assert client.circuit_open, "探测失败必须重新断开"
+    client.review(_request())
+    assert client.calls == 2, "重新断开后立即调用应被短路"
