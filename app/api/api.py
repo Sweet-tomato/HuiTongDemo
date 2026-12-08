@@ -46,6 +46,7 @@ from app.api.auth import (    Actor,
 )
 from app.core.contracts import FramePacket
 from app.core.utils import new_frame_id, now, ts
+from app.media.imageutil import probe_image_size
 router = APIRouter()
 photo_router = APIRouter()
 
@@ -58,10 +59,20 @@ def ctx_of(request: Request):
 
 
 def _decode_image_bytes(raw: bytes):
-    """把上传的 JPEG/PNG 直接解码成 BGR ndarray, 避免 base64 编码再解码的往返."""
+    """把上传的 JPEG/PNG 直接解码成 BGR ndarray, 避免 base64 编码再解码的往返.
+
+    解码前先解析头部校验像素数: 字节数上限挡不住解压炸弹
+    (几 MB 的 PNG 可解码成 GB 级位图), 必须在分配像素内存之前拦截.
+    """
     import cv2
     import numpy as np
 
+    size = probe_image_size(raw)
+    if size is not None and size[0] * size[1] > settings.max_image_pixels:
+        raise HTTPException(
+            status_code=413,
+            detail=f"图像分辨率过高（{size[0]}x{size[1]}），请压缩到 {settings.max_image_pixels // 1_000_000}MP 以内",
+        )
     return cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_COLOR)
 
 

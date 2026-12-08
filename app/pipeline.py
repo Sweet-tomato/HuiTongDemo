@@ -310,36 +310,38 @@ class Pipeline:
         )
 
         if existing:
-            self.store.update_case(
-                existing["id"],
-                duplicate_count=int(existing["duplicate_count"]) + 1,
-            )
-            self.store.add_timeline(
-                existing["id"],
-                "aggregate",
-                f"窗口内第 {int(existing['duplicate_count']) + 2} 次{spec.name}告警已合并，"
-                f"不重复推送（聚合窗口 {int(settings.aggregate_window_seconds)}s）",
-            )
+            with self.store.transaction():
+                self.store.update_case(
+                    existing["id"],
+                    duplicate_count=int(existing["duplicate_count"]) + 1,
+                )
+                self.store.add_timeline(
+                    existing["id"],
+                    "aggregate",
+                    f"窗口内第 {int(existing['duplicate_count']) + 2} 次{spec.name}告警已合并，"
+                    f"不重复推送（聚合窗口 {int(settings.aggregate_window_seconds)}s）",
+                )
             return {"case_id": existing["id"], "action": "aggregate", "duplicate_count": int(existing["duplicate_count"]) + 1}
 
-        case = self.store.create_case(
-            id=new_case_id(),
-            station_id=station.id,
-            station_name=station.name,
-            event_type=event_type,
-            level=spec.level,
-            status="new",
-            title=f"{station.name}·{spec.name}",
-            hit_frames=decision.hits,
-            avg_confidence=decision.avg_confidence,
-            duplicate_count=0,
-        )
-        self.store.add_timeline(
-            case["id"],
-            "edge",
-            f"边缘层触发事件：{decision.reason}",
-            {"hits": decision.hits, "avg_confidence": decision.avg_confidence},
-        )
+        with self.store.transaction():
+            case = self.store.create_case(
+                id=new_case_id(),
+                station_id=station.id,
+                station_name=station.name,
+                event_type=event_type,
+                level=spec.level,
+                status="new",
+                title=f"{station.name}·{spec.name}",
+                hit_frames=decision.hits,
+                avg_confidence=decision.avg_confidence,
+                duplicate_count=0,
+            )
+            self.store.add_timeline(
+                case["id"],
+                "edge",
+                f"边缘层触发事件：{decision.reason}",
+                {"hits": decision.hits, "avg_confidence": decision.avg_confidence},
+            )
 
         request = ReviewRequest(
             case_id=case["id"],
@@ -408,50 +410,53 @@ class Pipeline:
                 },
             }
 
-        self.store.add_timeline(
-            case["id"],
-            "review",
-            f"VLM 研判（{verdict.model}，{verdict.latency_ms:.0f}ms）："
-            f"{'抑制误报' if verdict.decision == 'suppress' else ('语义聚合' if verdict.decision == 'merge' else '确认告警，' + str(taxonomy.LEVELS[verdict.level]['name']) + '级')}"
-            f" —— {verdict.reason}",
-            {
-                "decision": verdict.decision,
-                "level": verdict.level,
-                "risk": verdict.false_positive_risk,
-                "model": verdict.model,
-                "incident_category": verdict.incident_category,
-            },
-        )
-        if verdict.summary:
+        with self.store.transaction():
             self.store.add_timeline(
                 case["id"],
-                "vlm_summary",
-                f"VLM 总结：{verdict.summary}",
-                {"category": verdict.incident_category},
+                "review",
+                f"VLM 研判（{verdict.model}，{verdict.latency_ms:.0f}ms）："
+                f"{'抑制误报' if verdict.decision == 'suppress' else ('语义聚合' if verdict.decision == 'merge' else '确认告警，' + str(taxonomy.LEVELS[verdict.level]['name']) + '级')}"
+                f" —— {verdict.reason}",
+                {
+                    "decision": verdict.decision,
+                    "level": verdict.level,
+                    "risk": verdict.false_positive_risk,
+                    "model": verdict.model,
+                    "incident_category": verdict.incident_category,
+                },
             )
+            if verdict.summary:
+                self.store.add_timeline(
+                    case["id"],
+                    "vlm_summary",
+                    f"VLM 总结：{verdict.summary}",
+                    {"category": verdict.incident_category},
+                )
 
         if verdict.decision == "merge" and verdict.merged_into and verdict.merged_into != case["id"]:
             target = self.store.get_case(verdict.merged_into, station_ids=[station_id])
             if target and target["status"] in taxonomy.OPEN_CASE_STATUSES:
-                self.store.update_case(
-                    target["id"],
-                    duplicate_count=int(target["duplicate_count"]) + 1,
-                )
-                self.store.add_timeline(
-                    target["id"],
-                    "aggregate",
-                    f"VLM 语义聚合：并入 {case['id']}（{spec.name}，同站点同一起事件）",
-                    {"merged_from": case["id"], "summary": verdict.summary},
-                )
-                self.store.update_case(
-                    case["id"],
-                    status="closed",
-                    closed_reason=f"VLM 语义聚合并入 {target['id']}",
-                    verdict=json.dumps(as_dict(verdict), ensure_ascii=False, default=str),
-                )
-                self.store.add_timeline(
-                    case["id"], "merged", f"已并入 {target['id']}，本单不再推送"
-                )
+                # 并入目标单 + 关闭本单是同一逻辑动作, 必须一起提交或一起回滚
+                with self.store.transaction():
+                    self.store.update_case(
+                        target["id"],
+                        duplicate_count=int(target["duplicate_count"]) + 1,
+                    )
+                    self.store.add_timeline(
+                        target["id"],
+                        "aggregate",
+                        f"VLM 语义聚合：并入 {case['id']}（{spec.name}，同站点同一起事件）",
+                        {"merged_from": case["id"], "summary": verdict.summary},
+                    )
+                    self.store.update_case(
+                        case["id"],
+                        status="closed",
+                        closed_reason=f"VLM 语义聚合并入 {target['id']}",
+                        verdict=json.dumps(as_dict(verdict), ensure_ascii=False, default=str),
+                    )
+                    self.store.add_timeline(
+                        case["id"], "merged", f"已并入 {target['id']}，本单不再推送"
+                    )
                 return {
                     "case_id": target["id"],
                     "action": "merged",

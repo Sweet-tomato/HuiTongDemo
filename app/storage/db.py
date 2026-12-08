@@ -198,10 +198,19 @@ class Store:
     # ------------------------------------------------------------------ #
     @contextmanager
     def transaction(self) -> Iterator[None]:
-        """同一连接上的多次读写一起提交或回滚，期间不做网络调用。"""
-        with self._lock, self._conn:
-            self._conn.execute("BEGIN IMMEDIATE")
-            yield
+        """同一连接上的多次读写一起提交或回滚，期间不做网络调用。
+
+        可嵌套: 内层调用并入外层事务, 由最外层统一提交/回滚
+        (_lock 是 RLock, 同一线程重入安全), 因此业务层可以用
+        大事务包裹若干本身已带小事务的存储方法.
+        """
+        with self._lock:
+            if self._conn.in_transaction:
+                yield
+                return
+            with self._conn:
+                self._conn.execute("BEGIN IMMEDIATE")
+                yield
 
     def _exec(self, sql: str, params: Iterable[Any] = ()) -> sqlite3.Cursor:
         with self._lock:

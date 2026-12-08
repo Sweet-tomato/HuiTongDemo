@@ -17,7 +17,8 @@ def test_resolve_ort_threads_shares_cpu_between_models():
     assert resolve_ort_threads(8, 3) == 2
     assert resolve_ort_threads(4, 3) == 1
     assert resolve_ort_threads(2, 3) == 1
-    assert resolve_ort_threads(16, 1) == 4
+    # 集中式多路并发实测上限 2 最优; 单流边缘场景用 override 显式调大
+    assert resolve_ort_threads(16, 1) == 2
     assert resolve_ort_threads(8, 3, override=6) == 6
 
 
@@ -198,3 +199,65 @@ def test_station_cards_batch_each_stations_recent_window(api):
             store._conn.set_trace_callback(None)
         assert [card["id"] for card in cards] == ids[:count]
         assert len(queries) <= 4 and sum("FROM fill_samples" in query for query in queries) == 1
+
+
+def test_probe_image_size_parses_jpeg_and_png_headers():
+    import cv2
+    import numpy as np
+
+    from app.media.imageutil import probe_b64_image_size, probe_image_size
+
+    image = np.zeros((720, 1280, 3), dtype=np.uint8)
+    for ext in (".jpg", ".png"):
+        ok, buf = cv2.imencode(ext, image)
+        assert ok
+        assert probe_image_size(buf.tobytes()) == (1280, 720)
+        import base64
+
+        payload = "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode()
+        assert probe_b64_image_size(payload) == (1280, 720)
+    assert probe_image_size(b"not an image") is None
+
+
+def test_decode_image_bytes_rejects_decompression_bomb():
+    import cv2
+    import numpy as np
+    import pytest
+    from fastapi import HTTPException
+
+    from app.api.api import _decode_image_bytes
+
+    # 纯黑 6000x5000 PNG 只有几十 KB, 但解码后会占 90MB 像素内存 -- 必须解码前拦截
+    big = np.zeros((5000, 6000, 3), dtype=np.uint8)
+    ok, buf = cv2.imencode(".png", big)
+    assert ok and len(buf) < 1024 * 1024
+    with pytest.raises(HTTPException) as excinfo:
+        _decode_image_bytes(buf.tobytes())
+    assert excinfo.value.status_code == 413
+
+    small = np.zeros((720, 1280, 3), dtype=np.uint8)
+    ok, buf = cv2.imencode(".jpg", small)
+    assert ok and _decode_image_bytes(buf.tobytes()) is not None
+
+
+def test_transaction_nesting_joins_outer_transaction(tmp_path):
+    from app.storage.db import Store
+
+    store = Store(tmp_path / "nested.db")
+    with store.transaction():
+        store.add_fill_sample("ST-NEST", 0.5)
+        with store.transaction():  # 嵌套并入外层, 不做二次 BEGIN
+            store.add_fill_sample("ST-NEST", 0.6)
+    samples = store.fill_samples("ST-NEST")
+    assert len(samples) == 2
+
+
+def test_ecoscout_describe_uses_cached_health_without_network():
+    from app.perception.edge_http import EcoscoutHttpDetector
+
+    detector = EcoscoutHttpDetector(base_url="http://127.0.0.1:1", timeout=0.01)
+    health = detector.cached_health()
+    assert health["source"] == "unprobed" and health["ok"] is None
+    detector._passive_ok, detector._passive_at = True, 1.0
+    cached = detector.cached_health()
+    assert cached["source"] == "passive" and cached["ok"] is True

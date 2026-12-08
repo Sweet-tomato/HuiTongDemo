@@ -53,11 +53,15 @@ def resolve_ort_threads(cpu_count: int, model_count: int, override: int = 0) -> 
     """给每个 ONNX session 分配 intra-op 线程数.
 
     端侧常见 4~8 核, 同时跑 2~3 个模型; 若每个 session 都默认吃满所有核,
-    并发帧会互相抢线程, 墙钟反而变慢. 默认按 CPU/模型数均分, 上限 4.
+    并发帧会互相抢线程, 墙钟反而变慢. 默认按 CPU/模型数均分, 上限 2.
+
+    上限 2 是 8 核集中式 8 路并发实测结论: intra-op 2 吞吐 24.2fps/p50 290ms,
+    intra-op 4 因线程过订阅吞吐降到 21.2fps/p50 355ms. 单流边缘设备若追求
+    单帧最低延迟, 可用 ORT_INTRA_OP_THREADS=4 显式覆盖.
     """
     if override > 0:
         return override
-    return max(1, min(4, max(1, cpu_count) // max(1, model_count)))
+    return max(1, min(2, max(1, cpu_count) // max(1, model_count)))
 
 
 class OnnxDetector:
@@ -299,7 +303,8 @@ class HybridDetector:
             info: dict[str, Any] = {"loaded": True, "models": [], "errors": []}
             if self.http is not None:
                 info["http"] = self.http.describe()
-                info["http"]["health"] = self.http.health()
+                # 看板轮询走零网络 IO 的被动健康视图, 避免下游黑洞时每 2.5s 白等一个 timeout
+                info["http"]["health"] = self.http.cached_health()
         elif self.onnx is not None:
             info = self.onnx.describe()
         else:

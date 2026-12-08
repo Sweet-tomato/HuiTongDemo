@@ -154,12 +154,19 @@ class Settings:
     forecast_window: int = _env_int("FORECAST_WINDOW", 30)
     depot_lat: float = _env_float("DEPOT_LAT", 23.4110)
     depot_lng: float = _env_float("DEPOT_LNG", 113.7300)
+    # OR-Tools 求解预算: 小规模站点集 PATH_CHEAPEST_ARC 首解已与 GLS 长时间优化同质量
+    # (8 站实测首解 1.3ms 与 GLS 1500ms 路线完全一致), 因此仅在站点数达到
+    # route_solver_gls_min_stops 时才启用 GUIDED_LOCAL_SEARCH 并消耗 time_limit 预算.
+    route_solver_time_limit_ms: int = _env_int("ROUTE_SOLVER_TIME_LIMIT_MS", 500)
+    route_solver_gls_min_stops: int = _env_int("ROUTE_SOLVER_GLS_MIN_STOPS", 12)
 
     # 站点模拟器
     sim_enabled: bool = _env_bool("SIM_ENABLED", True)
     sim_tick_seconds: float = _env_float("SIM_TICK_SECONDS", 2.0)
     sim_fill_rate_per_min: float = _env_float("SIM_FILL_RATE_PER_MIN", 0.05)
     sim_infer_ms: float = _env_float("SIM_INFER_MS", 60.0)
+    # Mock 研判的合成延迟妆饰 (ms): 仅用于演示台账观感, 压测时设 0
+    sim_review_overhead_ms: float = _env_float("SIM_REVIEW_OVERHEAD_MS", 90.0)
 
     # 真实模型 (仓库内 model/ 下的 YOLOv8 ONNX, app/yolo_backend.py 自包含解码)
     model_enabled: bool = _env_bool("MODEL_ENABLED", True)
@@ -197,6 +204,8 @@ class Settings:
     opencv_num_threads: int = _env_int_range("OPENCV_NUM_THREADS", 1, 0, 64)
     # 上传/安卓相机帧的最长边上限: 0=不缩放; 4K 手机图先缩到 1280 再做推理/颜色分类
     ingest_max_dim: int = _env_int_range("INGEST_MAX_DIM", 1280, 0, 8192)
+    # 解压炸弹防护: 字节数上限挡不住小压缩包解码成巨型位图, 解码前先解析头部校验像素数
+    max_image_pixels: int = _env_int_range("MAX_IMAGE_PIXELS", 25_000_000, 1_000_000, 200_000_000)
     samples_dir: Path = field(default_factory=lambda: BASE_DIR / "samples")
 
     # 推送: Apprise 支持企业微信/钉钉/邮件/短信等上百种通道

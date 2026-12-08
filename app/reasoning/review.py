@@ -125,7 +125,9 @@ class MockVlmReviewer:
             f"处置要求：{spec.suggestion}\n"
             f"核销方式：处置后拍照回传，系统复检同视角画面是否仍有目标事件"
         )
-        latency = round((time.perf_counter() - started) * 1000 + 90, 1)
+        # +90ms 是演示妆饰: 让台账里的"研判耗时"接近真实 VLM 量级. 它是合成值而非测量值,
+        # 性能测试/压测时用 SIM_REVIEW_OVERHEAD_MS=0 关掉, 避免污染延迟指标.
+        latency = round((time.perf_counter() - started) * 1000 + settings.sim_review_overhead_ms, 1)
         return ReviewVerdict(
             decision=decision,
             level=level,

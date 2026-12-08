@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -51,10 +52,20 @@ class _ResNet18Classifier:
         import torch
         import torchvision
 
-        # 旧 torch 或检查点含不兼容对象时回退到完整反序列化.
+        # 安全默认: 只允许 weights_only=True. checkpoint 是不可信输入时,
+        # weights_only=False 的 pickle 反序列化可执行任意代码; 旧格式权重
+        # 必须离线转换, 或显式设 BIN_COLOR_ALLOW_UNSAFE_CHECKPOINT=1 自担风险.
         try:
             payload = torch.load(str(checkpoint), map_location="cpu", weights_only=True)
         except Exception:
+            if os.environ.get("BIN_COLOR_ALLOW_UNSAFE_CHECKPOINT") != "1":
+                raise
+            import logging
+
+            logging.getLogger(__name__).warning(
+                "BIN_COLOR_ALLOW_UNSAFE_CHECKPOINT=1: 以 weights_only=False 加载 %s, "
+                "仅可信来源的 checkpoint 才能这样做", checkpoint,
+            )
             payload = torch.load(str(checkpoint), map_location="cpu", weights_only=False)
         self.idx_to_class: dict[int, str] = {
             int(k): str(v) for k, v in dict(payload.get("idx_to_class", {})).items()

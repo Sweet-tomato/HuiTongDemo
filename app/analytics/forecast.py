@@ -154,8 +154,11 @@ class OrtoolsRoutePlanner:
 
         search = pywrapcp.DefaultRoutingSearchParameters()
         search.first_solution_strategy = routing_enums_pb2.FirstSolutionStrategy.PATH_CHEAPEST_ARC
-        search.local_search_metaheuristic = routing_enums_pb2.LocalSearchMetaheuristic.GUIDED_LOCAL_SEARCH
-        search.time_limit.FromMilliseconds(1500)
+        # 小规模站点集: 首解贪心已与长时间 GLS 同质量, 没必要为每条路线固定烧掉求解预算;
+        # 仅在站点数达到阈值时启用 GLS, 且预算走配置而非硬编码 1.5s.
+        if len(needed) >= settings.route_solver_gls_min_stops:
+            search.local_search_metaheuristic = routing_enums_pb2.LocalSearchMetaheuristic.GUIDED_LOCAL_SEARCH
+            search.time_limit.FromMilliseconds(max(1, settings.route_solver_time_limit_ms))
 
         solution = routing.SolveWithParameters(search)
         if solution is None:
