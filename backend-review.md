@@ -242,3 +242,47 @@ with store.transaction():
 1. gRPC circuit breaker——避免每次调用先等 timeout 再本地重算的双倍延迟。
 2. 推理服务独立部署/扩缩容（gRPC 已具备边界）。
 3. APIRouter 按域拆分（api.py 1100+ 行，纯可维护性）。
+
+---
+
+## 迭代 3：gRPC 熔断器 + 持续负载深度测试（2026-12-08，已本地提交）
+
+### 熔断器（`app/rpc/clients.py`）
+
+- 问题：研判/边缘/规划三个 gRPC 客户端在服务宕机时，**每次调用都要先白等一个 `RPC_TIMEOUT`（默认 3s）才降级本地**——延迟翻倍且永远不会自愈式减轻。
+- 实现：连续失败 `RPC_CIRCUIT_FAILURES`(默认3) 次后断开熔断 `RPC_CIRCUIT_COOLDOWN`(默认30s)，期间调用短路直走本地（0ms）；冷却结束放行**单个**半开探测（`_probe_inflight` 防并发探测风暴），成功即闭合、失败重开。
+- 验证：3 个回归测试（断开/半开恢复/探测失败重开）+ 手动脚本验证熔断后调用延迟 0ms。
+- 收益：宕机期间每次远程调用节省一个 timeout（默认 3s）的纯浪费等待。
+
+### 持续负载深度测试（8 站 × 2fps × 12s 持续压测）
+
+| 指标 | 结果 |
+| --- | --- |
+| 吞吐 | 15.9 fps 聚合（192 帧），0 错误 |
+| ingest 延迟 | p50 50.9ms / p95 54.5ms / max 59.1ms（≈ 模拟推理成本本身，排队/锁/DB 开销 < 5ms） |
+| 异步研判 | 全部落地无积压，`wait_reviews` 一次排空 |
+| 内存边界 | `_review_outcomes` cap 500 FIFO、`_case_latencies` deque(500)、`_station_bins` 按站有界——无泄漏结构 |
+| DB 增长 | 12s 0.15MB（edge_frames TTL 24h 滚动清理） |
+
+### 压测中验证后否决的项（数据驱动）
+
+- per-frame `add_frame`+`touch_station` 合并事务：WAL + synchronous=NORMAL 下分别 0.049ms vs 合并 0.041ms，收益 16% 的 0.05ms——不值得。
+- `cv2.dnn.blobFromImage` 替代手写预处理：实测反而更慢（4.3ms vs 2.6ms），否决；预处理整体仅占单帧成本 4.6%，95% 是 ONNX C++ 推理本身。
+- 真实推理集成测试仍因缺 `bin_color_resnet18.pt` 权重跳过（仓库未含该文件，非本次改动引入）。
+
+### 性能现状总结（main → 当前）
+
+| 路径 | main | 当前 | 变化 |
+| --- | --- | --- | --- |
+| 8 站并发开单（2s 慢研判） | ~16s 串行 | **10.7ms** | ~1500x |
+| OR-Tools 路线规划 | 1503ms | 3.56ms | -99.8% |
+| dashboard 轮询 | 9.15ms + 2.5s 尾延迟 | 1.56ms 零网络 | -83% + 尾延迟消除 |
+| list_pushes | 2.57ms | 0.04ms | -98% |
+| 派单多通道 | 600ms | 154ms | -74% |
+| gRPC 宕机降级 | 每调用 +3s | 0ms | 消除 |
+
+### 剩余候选（收益递减，建议按需）
+
+1. Postgres 迁移——只有在多实例部署/数据量超 SQLite 舒适区（~100 万级 cases）时才有必要。
+2. 推理服务独立扩缩容——gRPC 边界已具备，属于部署侧工作。
+3. APIRouter 按域拆分——纯可维护性，无性能收益。
