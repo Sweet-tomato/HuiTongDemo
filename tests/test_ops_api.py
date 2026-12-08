@@ -59,7 +59,7 @@ def _make_case(client, headers, station_id: str = "ST-A", event_type: str = "ove
 # POST /cases/{id}/photos + handle photo_url
 # --------------------------------------------------------------------------- #
 def test_photo_upload_and_handle_by_url(auth_on, monkeypatch):
-    from app.api import api as api_module
+    from app.api.routes import common as api_module
 
     admin = _login(auth_on, "admin@demo.local", "Admin@12345")
     case_id = _make_case(auth_on, admin)

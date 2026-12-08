@@ -242,7 +242,7 @@ def test_decode_image_bytes_rejects_decompression_bomb():
     import pytest
     from fastapi import HTTPException
 
-    from app.api.api import _decode_image_bytes
+    from app.api.routes.common import _decode_image_bytes
 
     # 纯黑 6000x5000 PNG 只有几十 KB, 但解码后会占 90MB 像素内存 -- 必须解码前拦截
     big = np.zeros((5000, 6000, 3), dtype=np.uint8)
