@@ -284,6 +284,10 @@ class Settings:
     rpc_timeout: float = _env_float("RPC_TIMEOUT", 3.0)
     # 单条 RPC 消息上限（MB）：处置照片 base64 可达 8MB，gRPC 默认 4MB 会直接拒收
     rpc_max_message_mb: int = _env_int("RPC_MAX_MESSAGE_MB", 32)
+    # 熔断器: 连续失败 N 次后断开熔断 cooldown 秒, 期间直接走本地实现不再等待 timeout;
+    # cooldown 结束后放行一次半开探测, 成功则闭合, 失败则重新断开
+    rpc_circuit_failures: int = _env_int("RPC_CIRCUIT_FAILURES", 3)
+    rpc_circuit_cooldown: float = _env_float("RPC_CIRCUIT_COOLDOWN", 30.0)
     rpc_judgment_port: int = _env_int("RPC_JUDGMENT_PORT", 50201)
     rpc_edge_port: int = _env_int("RPC_EDGE_PORT", 50202)
     rpc_planner_port: int = _env_int("RPC_PLANNER_PORT", 50203)
