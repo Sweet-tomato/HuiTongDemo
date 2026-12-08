@@ -210,3 +210,35 @@ with store.transaction():
 2. 派单多角色×多通道并行发送（保持 DB 落库顺序确定，网络部分并行）。
 3. dashboard 4ms 中的 list_pushes/brief_cases 进一步收窄列与索引。
 4. gRPC circuit breaker，避免每次调用先等 timeout 再本地重算的双倍延迟。
+
+---
+
+## 迭代 2：研判/推送全异步化 + 派单并行 + dashboard SQL 深挖（2026-12-08，已本地提交）
+
+> 全部基于迭代 1 之上，188 tests pass + ruff/compileall 全绿后本地提交，未推送。
+
+### 改动与实测收益
+
+| 优化 | 实测数据 | 收益 |
+| --- | --- | --- |
+| 研判/推送全异步化：ingest 立案即返回 `pending_review` 占位，后台线程池落结论（`REVIEW_ASYNC`/`REVIEW_WORKERS` 可关回同步）；VLM 异常兜底 rule-fallback verdict 派单，单永不丢 | **2s 慢研判下 8 站开单帧墙钟 10.7ms**（同步语义下每站至少 2s+，main 全局锁下 8 站串行 ~16s） | ingest 不再被 LLM 阻塞；感知层吞吐与研判彻底解耦 |
+| 派单网络发送并行化：多角色×多通道 `ThreadPoolExecutor` 并行发送，落库串行保序 | P0 双通道多角色工单 600ms → 154ms（4×150ms 通道理论下限 150ms） | **-74%**，端到端跨通道取 max 而非 sum |
+| pushes 反规范化 `station_id` + 覆盖索引 `(station_id, status, latency_ms)`（存量库自动迁移回填） | push 聚合 1.95 → 0.33ms；`list_pushes` 0.88 → **0.04ms**；cases 分组 `(station_id,status)` 覆盖索引 0.75 → 0.16ms；**dashboard 总计 4.12 → 1.56ms** | -62%，且全部走覆盖索引免回表 |
+| `/demo/tick` 适配异步语义：手动推进等后台研判落地并还原最终结局 | — | 演示调试语义不变 |
+
+### SQL 深挖中验证后否决的项
+
+- `cases` 的 `by_type`/`by_level` 覆盖索引：仅 ~0.2ms 收益（0.51→0.29ms），但 ingest 热路径每次工单更新都要多维护索引，写放大不划算。
+- 单扫描+Python 聚合替代多次 GROUP BY：实测 1.6ms 反而更慢（行传输成本主导），否决。
+
+### 异步化架构说明
+
+- ingest 返回 `{"action": "pending_review", ...}` 占位；最终结局经 `pipeline.review_outcome(case_id)` 可查（内存缓存 500 条），工单/推送落库语义完全不变。
+- `wait_reviews()` 供演示 tick/测试/reset 场景同步排空；`reset_runtime` 先排空再重置，无悬挂写入。
+- `REVIEW_ASYNC=0` 可整体回退到同步语义（滚动降级开关）。
+
+### 下一轮候选
+
+1. gRPC circuit breaker——避免每次调用先等 timeout 再本地重算的双倍延迟。
+2. 推理服务独立部署/扩缩容（gRPC 已具备边界）。
+3. APIRouter 按域拆分（api.py 1100+ 行，纯可维护性）。
