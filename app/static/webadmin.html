@@ -4,8 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light">
-<title>慧瞳净界 · Web 管理端（高保真原型）</title>
-<meta name="description" content="慧瞳净界社区清运视觉监管平台 Web 管理端高保真原型：站点、边缘、送帧、工单闭环、调度与监管视图。">
+<title>慧瞳净界 · 社区清运监管平台</title>
+<meta name="description" content="慧瞳净界社区清运视觉监管平台">
+<link rel="icon" href="/static/assets/huitong/brand-mark.webp">
 <style>
 /* ============================================================
    慧瞳净界 · Web 管理端
@@ -15,22 +16,22 @@
 *, *::before, *::after { box-sizing: border-box; }
 
 :root {
-  --paper: #F7F3E7;
-  --paper-2: #FCFAF3;
-  --paper-3: #EFE9D7;
-  --ink: #1B1A16;
-  --ink-2: #56534A;
-  --ink-3: #7C7768;
-  --line: #E3DBC9;
-  --line-2: #CFC5AE;
-  --forest: #1F4A3B;
-  --forest-2: #2F6450;
-  --forest-wash: #E7EEE7;
-  --clay: #9C5A3C;
-  --clay-wash: #F4E8DF;
-  --sand: #BFAE86;
-  --amber: #A87A24;
-  --red: #8A3A31;
+  --paper: #F6F7F4;
+  --paper-2: #FFFFFF;
+  --paper-3: #EDF1EC;
+  --ink: #23302B;
+  --ink-2: #55645C;
+  --ink-3: #8A978F;
+  --line: #E6EBE7;
+  --line-2: #CFD8D2;
+  --forest: #2F6B53;
+  --forest-2: #3E8166;
+  --forest-wash: #E8F1EB;
+  --clay: #B87150;
+  --clay-wash: #F5ECE6;
+  --sand: #B9C6BC;
+  --amber: #B58B3A;
+  --red: #A25048;
   --serif: "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", Georgia, serif;
   --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --mono: "SF Mono", "Menlo", "Roboto Mono", "Courier New", monospace;
@@ -515,17 +516,18 @@ kbd {
 .page-head h1 {
   margin: 0 0 9px;
   font-family: var(--serif);
-  font-size: 33px;
-  line-height: 1.18;
-  font-weight: 600;
-  letter-spacing: .01em;
+  font-size: 31px;
+  line-height: 1.22;
+  font-weight: 500;
+  letter-spacing: .015em;
+  color: var(--ink);
 }
 .page-head .lede {
   margin: 0;
   max-width: 62ch;
   font-size: 12.5px;
-  line-height: 1.75;
-  color: var(--ink-2);
+  line-height: 1.7;
+  color: var(--ink-3);
 }
 .head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .head-meta { font-family: var(--mono); font-size: 10.5px; color: var(--ink-3); letter-spacing: .03em; }
@@ -543,8 +545,8 @@ kbd {
   padding: 0 13px;
   border: 1px solid var(--line-2);
   background: transparent;
-  color: var(--ink);
-  border-radius: 2px;
+  color: var(--ink-2);
+  border-radius: 9px;
   font-size: 12px;
   letter-spacing: .01em;
   transition: border-color .15s, background .15s, color .15s;
@@ -552,12 +554,12 @@ kbd {
 }
 .btn:hover { border-color: var(--ink-3); background: var(--paper-2); }
 .btn svg { width: 14px; height: 14px; }
-.btn.primary { background: var(--forest); border-color: var(--forest); color: #FAF7EC; }
+.btn.primary { background: var(--forest); border-color: var(--forest); color: #fff; }
 .btn.primary:hover { background: var(--forest-2); border-color: var(--forest-2); }
 .btn.ghost { border-color: transparent; color: var(--ink-2); }
 .btn.ghost:hover { border-color: var(--line); background: var(--paper-2); color: var(--ink); }
-.btn.danger { color: var(--red); border-color: rgba(138, 58, 49, .35); }
-.btn.danger:hover { background: rgba(138, 58, 49, .06); border-color: var(--red); }
+.btn.danger { color: var(--red); border-color: rgba(162, 80, 72, .35); }
+.btn.danger:hover { background: rgba(162, 80, 72, .06); border-color: var(--red); }
 .btn.small { height: 26px; padding: 0 9px; font-size: 11px; }
 .btn.wide { width: 100%; height: 44px; }
 .btn:disabled, .btn[aria-busy="true"] { opacity: .55; cursor: default; }
@@ -624,35 +626,38 @@ kbd {
 .kpis {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  border-top: 1px solid var(--ink);
-  border-bottom: 1px solid var(--line);
-  margin-bottom: 30px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--paper-2);
+  margin-bottom: 26px;
+  overflow: hidden;
 }
-.kpi { padding: 18px 20px 19px; border-left: 1px solid var(--line); min-width: 0; }
-.kpi:first-child { border-left: 0; padding-left: 0; }
-.kpi .label { display: block; font: 500 10px/1.2 var(--mono); letter-spacing: .12em; color: var(--ink-3); text-transform: uppercase; }
+.kpi { padding: 16px 20px 18px; border-left: 1px solid var(--line); min-width: 0; }
+.kpi:first-child { border-left: 0; }
+.kpi .label { display: block; font: 500 10px/1.2 var(--mono); letter-spacing: .1em; color: var(--ink-3); text-transform: uppercase; }
 .kpi b {
   display: flex;
   align-items: baseline;
   gap: 5px;
-  margin: 11px 0 6px;
+  margin: 10px 0 0;
   font-family: var(--serif);
-  font-size: 33px;
+  font-size: 31px;
   line-height: 1;
-  font-weight: 600;
+  font-weight: 500;
   letter-spacing: -.005em;
   font-variant-numeric: tabular-nums;
+  color: var(--forest);
 }
 .kpi b em { font-style: normal; font-size: 12px; font-family: var(--mono); letter-spacing: .02em; color: var(--ink-3); font-weight: 400; }
 .kpi small { display: block; font-size: 11px; line-height: 1.5; color: var(--ink-3); }
 
-.grid { display: grid; gap: 26px; }
+.grid { display: grid; gap: 20px; }
 .grid.two { grid-template-columns: minmax(0, 1.62fr) minmax(300px, 1fr); }
 .grid.even { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.stack { display: flex; flex-direction: column; gap: 26px; }
+.stack { display: flex; flex-direction: column; gap: 20px; }
 
-.panel { min-width: 0; border-top: 1px solid var(--ink); padding-top: 15px; }
+.panel { min-width: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--paper-2); padding: 15px 18px 18px; }
 .panel-head {
   display: flex;
   align-items: baseline;
@@ -660,25 +665,42 @@ kbd {
   gap: 16px;
   margin-bottom: 14px;
 }
-.panel-title { margin: 0; font-family: var(--serif); font-size: 17px; font-weight: 600; letter-spacing: .01em; }
+.panel-title { margin: 0; font-family: var(--serif); font-size: 16px; font-weight: 500; letter-spacing: .015em; color: var(--ink); }
 .panel-title .idx { margin-right: 8px; font-family: var(--mono); font-size: 9.5px; letter-spacing: .1em; color: var(--ink-3); font-weight: 400; }
 .panel-note { font: 400 10px/1.3 var(--mono); letter-spacing: .06em; color: var(--ink-3); white-space: nowrap; }
 
-.map-box { border: 1px solid var(--line); background: var(--paper-2); }
-.map { width: 100%; height: auto; background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px); background-size: 46px 46px; background-position: -1px -1px; opacity: 1; }
-.map .grid-line { stroke: rgba(31, 74, 59, .06); stroke-width: 1; }
+.map-box { border: 1px solid var(--line); border-radius: 10px; background: var(--paper-2); overflow: hidden; }
+.sat-map { position: relative; width: 100%; aspect-ratio: 680 / 400; overflow: hidden; background: #0b1412; }
+.sat-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: brightness(.78) contrast(1.12) saturate(.7) hue-rotate(150deg); }
+.sat-vignette { position: absolute; inset: 0; background: radial-gradient(ellipse at center, rgba(11,20,18,0) 42%, rgba(11,20,18,.42) 100%), linear-gradient(180deg, rgba(11,20,18,.18), rgba(11,20,18,.05) 40%, rgba(11,20,18,.28)); pointer-events: none; }
+.sat-scan { position: absolute; left: 0; right: 0; top: 0; height: 22%; background: linear-gradient(180deg, transparent, rgba(90,220,180,.10) 70%, rgba(120,240,200,.22)); animation: satScan 6s linear infinite; pointer-events: none; z-index: 2; }
+@keyframes satScan { 0% { transform: translateY(-120%); } 100% { transform: translateY(560%); } }
+.map { position: absolute; inset: 0; width: 100%; height: 100%; }
+.map .hud-grid { stroke: rgba(130, 230, 195, .13); stroke-width: .7; stroke-dasharray: 2 5; }
+.map .hud-coord { font: 400 7.5px var(--mono); fill: rgba(150, 235, 205, .55); letter-spacing: .05em; }
+.map .hud-corner { fill: none; stroke: rgba(130, 240, 200, .65); stroke-width: 1.2; }
+.map .hud-cross { stroke: rgba(130, 240, 200, .10); stroke-width: .7; stroke-dasharray: 5 8; }
+.map .hud-badge { font: 500 8px var(--mono); fill: rgba(160, 240, 210, .72); letter-spacing: .12em; }
 .map .site { cursor: pointer; }
-.map .site .ring { fill: none; stroke: var(--line-2); stroke-width: 1; transition: stroke .15s; }
-.map .site .core { fill: var(--forest); }
-.map .site.off .ring { stroke: var(--ink-3); stroke-dasharray: 3 3; }
-.map .site.off .core { fill: var(--paper-2); stroke: var(--ink-3); stroke-width: 1; }
-.map .site.hot .ring { stroke: var(--clay); stroke-width: 1.4; }
-.map .site:hover .ring { stroke: var(--forest); stroke-width: 1.6; }
-.map .site text { font-family: var(--sans); fill: var(--ink-2); font-size: 11px; }
-.map .site text.code { font-family: var(--mono); font-size: 9px; letter-spacing: .06em; fill: var(--ink-3); }
-.map .site .alert { fill: var(--clay); }
+.map .site .ring { fill: none; stroke: rgba(130, 240, 200, .85); stroke-width: 1.1; transition: stroke .15s; }
+.map .site .core { fill: #8FF0C4; filter: drop-shadow(0 0 4px rgba(120, 240, 190, .9)); }
+.map .site .pulse { fill: none; stroke: rgba(120, 235, 190, .65); stroke-width: 1.1; transform-box: fill-box; transform-origin: center; animation: satPulse 2.8s ease-out infinite; }
+.map .site .pulse.delay { animation-delay: 1.4s; }
+@keyframes satPulse { 0% { transform: scale(.55); opacity: .9; } 70% { transform: scale(2.6); opacity: 0; } 100% { transform: scale(2.6); opacity: 0; } }
+.map .site .tick { stroke: rgba(150, 240, 205, .65); stroke-width: 1; }
+.map .site.off .ring { stroke: rgba(190, 200, 195, .6); stroke-dasharray: 3 3; }
+.map .site.off .core { fill: #C7D1CB; filter: none; }
+.map .site.off .pulse { display: none; }
+.map .site.hot .ring { stroke: #F2A57E; stroke-width: 1.4; }
+.map .site.hot .core { fill: #F2A57E; filter: drop-shadow(0 0 5px rgba(242, 165, 126, .9)); }
+.map .site.hot .pulse { stroke: rgba(242, 165, 126, .7); }
+.map .site:hover .ring { stroke: #fff; stroke-width: 1.8; }
+.map .site text { font-family: var(--sans); fill: #D8F5E8; font-size: 11px; paint-order: stroke; stroke: rgba(8,18,14,.75); stroke-width: 3px; stroke-linejoin: round; }
+.map .site text.code { font-family: var(--mono); font-size: 8px; letter-spacing: .04em; fill: rgba(160, 240, 210, .85); }
+.map .site .alert { fill: #FFB08A; stroke: rgba(8,18,14,.8); font-weight: 700; }
 .map .axis { stroke: var(--line-2); stroke-width: 1; }
 .map .axis-label { font-family: var(--mono); font-size: 9px; fill: var(--ink-3); letter-spacing: .08em; }
+@media (prefers-reduced-motion: reduce) { .sat-scan, .map .site .pulse { animation: none; } }
 
 .map-legend { display: flex; flex-wrap: wrap; gap: 16px; padding: 11px 14px; border-top: 1px solid var(--line); font-size: 10.5px; color: var(--ink-3); }
 .map-legend span { display: inline-flex; align-items: center; gap: 6px; }
@@ -1184,7 +1206,7 @@ details.raw[open] summary { margin-bottom: 6px; color: var(--ink-2); }
   :root { --rail: 64px; }
   .rail { padding: 22px 9px 16px; align-items: center; gap: 24px; }
   .rail .brand { padding: 0; }
-  .rail .brand-text, .nav-item .no, .rail-meta, .userbox > div, .userbox .icon-btn { display: none; }
+  .rail .brand-text, .nav-item > span:not(.ic), .rail-meta, .userbox > div, .userbox .icon-btn { display: none; }
   .nav { width: 100%; }
   .nav-item { justify-content: center; padding: 0; height: 40px; }
   .nav-item .ic { width: 18px; height: 18px; }
@@ -1224,7 +1246,7 @@ details.raw[open] summary { margin-bottom: 6px; color: var(--ink-2); }
   }
   .rail.open { transform: none; }
   .rail .brand { padding: 0 9px; }
-  .rail .brand-text, .nav-item .no, .rail-meta, .userbox > div, .userbox .icon-btn { display: block; }
+  .rail .brand-text, .nav-item > span:not(.ic), .rail-meta, .userbox > div, .userbox .icon-btn { display: block; }
   .nav-item { justify-content: flex-start; padding: 0 9px; height: 38px; }
   .userbox { justify-content: flex-start; }
   .menu-btn { display: inline-grid; }
@@ -1322,6 +1344,669 @@ select.select { width: auto; min-width: 108px; }
   .filters .input { min-width: 0; }
 }
 
+/* Asset-library refinement: brand, rhythm, data surfaces and feedback. */
+:root {
+  --ink-3: #718078;
+  --shadow-sm: 0 3px 14px rgba(35, 48, 43, .045);
+  --shadow-md: 0 16px 42px rgba(35, 48, 43, .09);
+}
+
+.brand .mark {
+  overflow: hidden;
+  border: 1px solid rgba(47, 107, 83, .12);
+  border-radius: 9px;
+  background: #fff;
+  box-shadow: 0 3px 10px rgba(35, 48, 43, .08);
+}
+.brand .mark img { width: 100%; height: 100%; object-fit: cover; }
+.brand-lg .mark { border-radius: 11px; }
+
+.login { background: var(--paper-2); }
+.login-aside {
+  gap: 24px;
+  padding: 36px 48px 30px;
+  background: #F0F4EF;
+}
+.login-statement .eyebrow { margin-bottom: 18px; color: var(--forest); }
+.login-statement h1 { font-size: clamp(38px, 3.5vw, 54px); }
+.login-statement h1::after { margin: 20px 0 16px; }
+.login-lede { max-width: 50ch; }
+.login-visual {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 660px;
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid rgba(47, 107, 83, .14);
+  border-radius: 16px;
+  background: var(--paper-2);
+  box-shadow: var(--shadow-md);
+}
+.login-community {
+  width: 100%;
+  height: clamp(140px, 20vh, 210px);
+  object-fit: cover;
+}
+.login-visual figcaption {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 62px;
+  padding: 8px 16px 8px 10px;
+}
+.login-mascot {
+  width: 52px;
+  height: 52px;
+  flex: 0 0 auto;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: #fff;
+}
+.login-visual figcaption b { display: block; color: var(--ink); font-size: 12px; font-weight: 600; }
+.login-visual figcaption span { display: block; margin-top: 2px; color: var(--ink-3); font-size: 10.5px; }
+.login-main { padding: 36px 40px; }
+.login-form {
+  width: min(400px, 100%);
+  padding: 28px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: var(--shadow-md);
+}
+.login-form-head h2 { font-family: var(--sans); font-size: 25px; font-weight: 650; }
+.seg { border-radius: 10px; background: var(--paper-3); }
+.seg button { border-radius: 7px; }
+.field input, .field select, .field textarea, .input, .select, .textarea { border-radius: 8px; }
+.field input:focus, .field select:focus, .field textarea:focus, .input:focus, .select:focus, .textarea:focus {
+  border-color: var(--forest);
+  box-shadow: 0 0 0 3px rgba(47, 107, 83, .12);
+}
+.acct { border-radius: 8px; }
+
+.rail { background: #F0F4EF; box-shadow: 8px 0 28px rgba(35, 48, 43, .025); }
+.nav-item { height: 42px; border-radius: 9px; }
+.nav-item[aria-current="page"] { box-shadow: inset 3px 0 0 var(--forest), var(--shadow-sm); }
+.topbar { background: var(--paper-2); box-shadow: 0 3px 16px rgba(35, 48, 43, .035); }
+.conn { border-radius: 999px; }
+.view { padding-top: 28px; }
+.page-head h1 { font-weight: 600; }
+.page-head .eyebrow { color: var(--forest); }
+
+.btn { border-radius: 8px; }
+.btn.primary { box-shadow: 0 5px 14px rgba(47, 107, 83, .17); }
+.btn.primary:hover { box-shadow: 0 7px 18px rgba(47, 107, 83, .22); }
+.icon-btn { border-radius: 8px; }
+.input, .select { height: 36px; }
+.filters {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper-2);
+}
+.kpis, .panel { border-radius: 16px; box-shadow: var(--shadow-sm); }
+.kpi { position: relative; padding: 19px 22px 20px; }
+.kpi::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 22px;
+  width: 28px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--forest);
+  opacity: .42;
+}
+.kpi b { font-family: var(--sans); font-size: 32px; font-weight: 650; }
+.panel { padding: 19px 20px 20px; }
+.panel-title { font-family: var(--sans); font-size: 15px; font-weight: 650; }
+.map-box { border-radius: 12px; }
+.map-legend { background: var(--paper-2); }
+
+.tw {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper-2);
+}
+.panel .tw { border: 0; border-radius: 9px; }
+table.data th { padding: 11px 14px; background: #F5F8F5; color: var(--ink-2); }
+table.data td { padding: 13px 14px; }
+table.data th:first-child, table.data td:first-child { padding-left: 14px; }
+table.data th:last-child, table.data td:last-child { padding-right: 14px; }
+table.data tbody tr:hover { background: #F5F9F6; }
+table.data tbody tr:last-child td { border-bottom: 0; }
+.state { padding: 3px 8px; border-radius: 999px; background: var(--paper-3); font-size: 11px; }
+.state-art { width: 14px; height: 14px; flex: 0 0 auto; object-fit: contain; }
+.state[data-tone="warn"] { background: var(--clay-wash); }
+.state[data-tone="danger"] { background: #F8ECEA; }
+.state[data-tone="ok"] { background: var(--forest-wash); }
+.lvl {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 30px;
+  padding: 2px 7px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  background: var(--paper-2);
+}
+
+.level-art { width: 15px; height: 15px; flex: 0 0 auto; object-fit: contain; }
+.avatar { padding: 0; overflow: hidden; background: #fff; }
+.avatar-art { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
+
+.ev { grid-template-columns: 38px minmax(0, 1fr) auto; align-items: center; padding: 12px 6px; }
+button.ev { width: 100%; border-right: 0; border-left: 0; border-top: 0; border-radius: 10px; background: transparent; text-align: left; }
+button.ev:hover { background: #F3F8F5; }
+.event-art {
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  object-fit: cover;
+}
+.empty { padding: 26px 14px 28px; }
+.case-empty { padding-top: 42px; }
+.empty-art {
+  width: 120px;
+  height: 96px;
+  margin: 0 auto 12px;
+  border-radius: 15px;
+  object-fit: cover;
+  opacity: .92;
+}
+.empty b { margin-bottom: 3px; font-size: 13px; }
+.error-notice {
+  display: grid;
+  grid-template-columns: 56px auto minmax(180px, 1fr) auto;
+  border: 1px solid rgba(162, 80, 72, .18);
+  border-left: 3px solid var(--red);
+  border-radius: 12px;
+  background: #FBF4F1;
+}
+.error-notice b { color: var(--red); }
+.error-notice .btn { margin-left: 0; }
+.error-art { width: 56px; height: 48px; border-radius: 9px; object-fit: cover; }
+.demo-notice {
+  display: grid;
+  grid-template-columns: 32px auto minmax(0, 1fr) auto;
+  padding: 9px 12px;
+  border-color: rgba(47, 107, 83, .12);
+  background: var(--forest-wash);
+}
+.demo-mascot { width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 50%; object-fit: cover; background: #fff; }
+.split {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--paper-2);
+  box-shadow: var(--shadow-sm);
+}
+.list-item { padding: 15px 16px; }
+.list-item:hover { background: #F3F8F5; }
+.case-item-grid { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 11px; align-items: start; }
+.case-item-copy { display: block; min-width: 0; }
+.case-item-copy .event-art { grid-row: 1; }
+.detail-pane { padding: 24px; }
+.lab { padding: 0; border: 0; gap: 20px; }
+.lab-side, .lab-result {
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--paper-2);
+  box-shadow: var(--shadow-sm);
+}
+.drop { border-radius: 12px; background: #F7FAF7; }
+.drop.drag { background: var(--forest-wash); }
+.tabs { padding: 0 8px; border: 1px solid var(--line); border-radius: 11px; background: var(--paper-2); }
+.drawer, .modal { border-radius: 16px 0 0 16px; }
+.modal { border-radius: 16px; }
+.toast { border-radius: 12px; box-shadow: var(--shadow-md); }
+
+@media (max-width: 1120px) {
+  .login-aside { padding-right: 32px; padding-left: 32px; }
+  .login-form { padding: 24px; }
+}
+@media (max-width: 900px) {
+  .login-aside { min-height: 310px; padding: 32px 30px; }
+  .login-visual { display: none; }
+  .login-main { padding: 34px 24px 42px; }
+  .kpi { padding: 17px 16px 18px; }
+  .kpi::before { left: 16px; }
+}
+@media (max-width: 560px) {
+  .login-aside { min-height: 280px; padding: 26px 22px; }
+  .login-main { padding: 24px 16px 34px; }
+  .login-form { padding: 22px 18px; border-radius: 14px; }
+  .kpi { padding: 15px 12px 16px; }
+  .kpi::before { left: 12px; }
+  .kpi b { font-size: 25px; }
+  .panel { padding: 16px 14px; }
+  .demo-notice { grid-template-columns: 32px minmax(0, 1fr); }
+  .demo-notice > span { grid-column: 1 / -1; }
+  .demo-notice > .btn { grid-column: 1 / -1; justify-self: start; margin-left: 0; }
+  .detail-pane { padding: 18px 14px; }
+  .error-notice { grid-template-columns: 48px minmax(0, 1fr); }
+  .error-notice > span { grid-column: 1 / -1; }
+  .error-notice .btn { grid-column: 1 / -1; justify-self: start; }
+  .error-art { width: 48px; height: 42px; }
+}
+
+/* Visual-forward layout: separated navigation, larger iconography and quiet illustration backgrounds. */
+.shell { background: #EDF2ED; }
+.rail { isolation: isolate; overflow: hidden; }
+.rail::after {
+  content: "";
+  position: absolute;
+  right: -18px;
+  bottom: 82px;
+  width: 150px;
+  height: 150px;
+  background: url('/static/assets/huitong/mascot.webp') center / contain no-repeat;
+  opacity: .055;
+  pointer-events: none;
+}
+.rail > * { position: relative; z-index: 1; }
+.rail .brand .mark { width: 34px; height: 34px; }
+.nav-item { height: 46px; }
+.nav-item .ic svg { width: 20px; height: 20px; }
+
+.page-heading { display: flex; align-items: center; gap: 18px; min-width: 0; }
+.page-heading-copy { min-width: 0; }
+.page-head-art {
+  width: 84px;
+  height: 84px;
+  flex: 0 0 auto;
+  border: 1px solid rgba(47, 107, 83, .13);
+  border-radius: 22px;
+  background: #fff;
+  object-fit: cover;
+  box-shadow: 0 10px 28px rgba(35, 48, 43, .08);
+}
+.page-heading-copy .lede { margin-top: 8px; }
+
+.kpi { min-height: 116px; }
+.kpi .label { padding-right: 46px; }
+.kpi-art {
+  position: absolute;
+  top: 16px;
+  right: 18px;
+  width: 40px;
+  height: 40px;
+  border: 1px solid rgba(47, 107, 83, .1);
+  border-radius: 12px;
+  background: #fff;
+  object-fit: cover;
+}
+.event-art { width: 52px; height: 52px; border-radius: 14px; }
+.ev { grid-template-columns: 56px minmax(0, 1fr) auto; min-height: 78px; }
+.ev-list { max-height: 540px; overflow: auto; padding-right: 4px; scrollbar-width: thin; }
+.case-item-grid { grid-template-columns: 54px minmax(0, 1fr); gap: 13px; align-items: center; }
+.list-item { padding-top: 18px; padding-bottom: 18px; }
+.level-art { width: 20px; height: 20px; }
+.lvl { min-height: 32px; padding: 2px 9px; }
+.state-art { width: 16px; height: 16px; }
+.demo-mascot { width: 36px; height: 36px; }
+.demo-notice { grid-template-columns: 36px auto minmax(0, 1fr) auto; }
+
+.empty-art { width: 156px; height: 120px; border-radius: 18px; }
+.case-empty .empty-art { width: 180px; height: 144px; }
+.drop-art { width: 104px; height: 104px; margin: 0 auto 12px; border-radius: 18px; object-fit: cover; }
+.drop .thumb { width: 100%; max-height: 220px; border-radius: 12px; }
+.detect { grid-template-columns: 52px minmax(0, 1fr) 72px; gap: 12px; padding: 12px 0; }
+.detect .event-art { width: 46px; height: 46px; }
+.detect .bbox { grid-column: 2 / -1; text-align: left; }
+
+.visual-panel { position: relative; isolation: isolate; overflow: hidden; }
+.visual-panel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  background: var(--panel-art) center / cover no-repeat;
+  border-radius: inherit;
+  opacity: .30;
+  pointer-events: none;
+}
+.visual-panel > * { position: relative; z-index: 1; }
+.lab-result { position: relative; isolation: isolate; overflow: hidden; }
+.lab-result::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  background: url('/static/assets/huitong/watercolor-garden-wide.webp') center / cover no-repeat;
+  opacity: .30;
+  pointer-events: none;
+}
+.lab-result > * { position: relative; z-index: 1; }
+.report-grid .panel:first-child { position: relative; isolation: isolate; overflow: hidden; }
+.report-grid .panel:first-child::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  background: url('/static/assets/huitong/watercolor-garden-wide.webp') center / cover no-repeat;
+  opacity: .30;
+  pointer-events: none;
+}
+.report-grid .panel:first-child > * { position: relative; z-index: 1; }
+
+.table-event { display: flex; align-items: center; gap: 10px; }
+.table-event .event-art { width: 34px; height: 34px; border-radius: 9px; }
+.table-event b { font-weight: 550; }
+.status-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.status-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 54px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #F7FAF7;
+}
+.status-card > b { font-family: var(--sans); font-size: 20px; color: var(--ink); }
+.level-summary { display: inline-flex; align-items: center; gap: 10px; }
+.level-summary > span { display: inline-flex; align-items: center; gap: 4px; }
+.level-summary b { color: var(--ink); font-size: 12px; }
+.plan-summary { position: relative; isolation: isolate; overflow: hidden; }
+.plan-summary::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: url('/static/assets/huitong/watercolor-worker-wide.webp') center / cover no-repeat;
+  opacity: .30;
+  pointer-events: none;
+}
+.plan-summary > * { position: relative; z-index: 1; }
+
+/* 可点击内容：清晰的入口、悬停与键盘反馈 */
+a.kpi {
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background .18s ease, box-shadow .18s ease;
+}
+a.kpi:hover { background: rgba(47, 107, 83, .055); box-shadow: inset 0 -2px 0 rgba(47, 107, 83, .28); }
+a.kpi:focus-visible { outline-offset: -4px; }
+.kpi-go {
+  position: absolute;
+  right: 20px;
+  bottom: 18px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--forest);
+  font-size: 10px;
+  opacity: .58;
+  transition: opacity .18s ease, transform .18s ease;
+}
+.kpi-go svg { width: 13px; height: 13px; }
+.kpi:hover .kpi-go, .kpi:focus-visible .kpi-go { opacity: 1; transform: translateX(2px); }
+.panel-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 7px;
+  border-radius: 7px;
+  color: var(--forest);
+  font-size: 11px;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background .15s ease;
+}
+.panel-link:hover { background: rgba(47, 107, 83, .08); }
+.panel-link svg { width: 13px; height: 13px; }
+button.rank-row {
+  width: 100%;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background .15s ease, box-shadow .15s ease;
+}
+button.rank-row:hover { background: rgba(47, 107, 83, .055); box-shadow: inset 2px 0 0 var(--forest); }
+.ev { border-radius: 10px; text-align: left; cursor: pointer; transition: background .16s ease; }
+.ev:hover { background: rgba(47, 107, 83, .055); }
+.ev .event-art { transform: none; }
+tr.clickable { cursor: pointer; transition: background .15s ease, box-shadow .15s ease; }
+tr.clickable:focus-visible { outline: 2px solid var(--forest); outline-offset: -3px; }
+@media (hover: none) { .kpi-go { opacity: .8; } }
+
+/* 数据可视化：统一图表容器、重点标签与可切换图例 */
+.bar-chart, .trend-chart {
+  padding: 12px 14px 8px;
+  border: 1px solid rgba(47, 107, 83, .12);
+  border-radius: 14px;
+  background: linear-gradient(145deg, rgba(255,255,255,.88), rgba(240,246,241,.72));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.9);
+}
+.chart-highlights { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.chart-highlights > span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(47,107,83,.055);
+  color: var(--ink-3);
+  font-size: 10.5px;
+}
+.chart-highlights b { color: var(--forest); font-family: var(--sans); font-size: 14px; font-weight: 650; }
+.chart .axis { stroke: rgba(47,107,83,.12); stroke-width: 1; stroke-dasharray: 2 5; }
+.chart .tick { font-size: 10px; }
+.chart .now-tick { fill: var(--clay); font-weight: 700; }
+.chart .bar { opacity: .9; transition: opacity .16s ease, filter .16s ease; }
+.chart .bar.dim { opacity: .16; }
+.chart .bar.peak { opacity: 1; filter: drop-shadow(0 3px 3px rgba(47,107,83,.18)); }
+.chart .bar.now { fill: var(--clay); opacity: 1; filter: drop-shadow(0 3px 3px rgba(176,116,69,.18)); }
+.chart .bar-track { fill: rgba(47,107,83,.035); stroke: transparent; stroke-width: 1.5; transition: fill .16s ease, stroke .16s ease; }
+.chart .bar-hit { fill: transparent; pointer-events: all; }
+.bar-group { cursor: default; outline: none; }
+.bar-group:hover .bar-track, .bar-group:focus-visible .bar-track { fill: rgba(47,107,83,.09); stroke: rgba(47,107,83,.26); }
+.bar-group:hover .bar, .bar-group:focus-visible .bar { opacity: 1; filter: brightness(.92); }
+.chart .bar-value { font: 600 10px var(--sans); fill: var(--ink-2); opacity: 0; pointer-events: none; transition: opacity .15s ease; }
+.chart .bar-value.show-value, .bar-group:hover .bar-value, .bar-group:focus-visible .bar-value { opacity: 1; }
+.trend-chart { padding-top: 6px; }
+.chart .line { stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.chart .series { transition: opacity .2s ease; }
+.chart .series.is-muted { opacity: .055; }
+.chart .point { fill: var(--paper-2); stroke-width: 1.6; opacity: 0; transition: opacity .15s ease, r .15s ease; }
+.chart .series:hover .point { opacity: 1; }
+.chart .point:hover { r: 5; }
+.chart .dot { stroke-width: 2; filter: drop-shadow(0 2px 2px rgba(35,48,43,.16)); }
+.chart .threshold-line { stroke: var(--clay); stroke-width: 1.2; stroke-dasharray: 5 5; opacity: .7; }
+.chart .threshold-bg { fill: var(--clay-wash); }
+.chart .threshold-text { fill: var(--clay); font: 500 10px var(--sans); }
+.chart-legend { gap: 8px; margin-top: 10px; }
+.chart-legend .legend-item {
+  display: inline-grid;
+  grid-template-columns: 10px minmax(0,1fr) auto;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 5px 9px;
+  border: 1px solid rgba(47,107,83,.12);
+  border-radius: 9px;
+  background: rgba(255,255,255,.72);
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: opacity .16s ease, background .16s ease, border-color .16s ease;
+}
+.chart-legend .legend-item:hover { background: #fff; border-color: rgba(47,107,83,.28); }
+.chart-legend .legend-item[aria-pressed="false"] { opacity: .42; }
+.chart-legend .legend-item i { width: 9px; height: 9px; border-radius: 50%; }
+.chart-legend .legend-item span { font-size: 11px; }
+.chart-legend .legend-item b { font-family: var(--mono); font-size: 11px; color: var(--ink); }
+.category-chart { display: grid; grid-template-columns: 1fr; align-items: center; gap: 14px; min-height: 0; }
+.donut { width: 140px; height: 140px; margin: auto; overflow: visible; filter: drop-shadow(0 8px 14px rgba(47,107,83,.08)); }
+.donut-base, .donut-segment { fill: none; stroke-width: 17; }
+.donut-base { stroke: rgba(47,107,83,.09); }
+.donut-segment { transition: stroke-width .16s ease, opacity .16s ease; cursor: default; }
+.donut-segment:hover { stroke-width: 21; }
+.donut-total { fill: var(--forest); font: 650 30px var(--sans); }
+.donut-label { fill: var(--ink-3); font: 500 10px var(--sans); }
+.category-list { display: flex; flex-direction: column; gap: 11px; }
+.category-item { display: grid; grid-template-columns: 38px minmax(0,1fr) auto; align-items: center; gap: 10px; }
+.category-item .event-art { width: 38px; height: 38px; border-radius: 10px; }
+.category-copy { min-width: 0; }
+.category-copy > div { display: block; }
+.category-copy b { display: block; font-size: 12px; color: var(--ink); white-space: normal; }
+.category-copy div span { display: block; margin-top: 2px; color: var(--ink-3); font-size: 9.5px; white-space: normal; }
+.category-meter { display: block; height: 5px; margin-top: 7px; overflow: hidden; border-radius: 99px; background: rgba(47,107,83,.08); }
+.category-meter i { display: block; height: 100%; border-radius: inherit; }
+.category-share { min-width: 38px; text-align: right; color: var(--forest); font: 650 16px var(--sans); }
+.status-card { display: block; min-height: 92px; }
+.status-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.status-card-head > b { font-family: var(--sans); font-size: 22px; color: var(--ink); }
+.status-meter { display: block; height: 5px; margin: 10px 0 6px; border-radius: 99px; background: rgba(47,107,83,.08); overflow: hidden; }
+.status-meter i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg,var(--forest-2),var(--forest)); }
+.status-card small { color: var(--ink-3); font-size: 10px; }
+.fill .track, .rank-row .bar-track { height: 6px; border-radius: 99px; background: rgba(47,107,83,.09); }
+.fill .track i, .rank-row .bar-track i { border-radius: inherit; background: linear-gradient(90deg,var(--forest-2),var(--forest)); transition: width .25s ease; }
+.fill.hot .track i { background: linear-gradient(90deg,var(--sand),var(--clay)); }
+.fill .v { font-weight: 600; color: var(--ink); }
+@media (max-width: 640px) {
+  .category-chart { grid-template-columns: 1fr; gap: 14px; }
+  .chart-highlights > span { flex: 1 1 auto; justify-content: center; }
+  .bar-chart, .trend-chart { padding-left: 6px; padding-right: 6px; }
+}
+
+@media (min-width: 901px) {
+  .rail {
+    top: 16px;
+    height: calc(100vh - 32px);
+    margin: 16px 0 16px 16px;
+    border: 1px solid rgba(35, 48, 43, .1);
+    border-radius: 20px;
+    box-shadow: 0 16px 36px rgba(35, 48, 43, .07);
+  }
+  .topbar {
+    top: 16px;
+    margin: 16px 16px 0;
+    border: 1px solid rgba(35, 48, 43, .08);
+    border-radius: 14px;
+  }
+  .view { padding-right: 28px; padding-left: 28px; }
+  .grid.two.dispatch-grid { grid-template-columns: minmax(300px, .85fr) minmax(0, 1.35fr); }
+  .dispatch-grid .cell-station b { white-space: nowrap; }
+}
+@media (max-width: 900px) {
+  .rail { border-radius: 0 18px 18px 0; }
+  .page-head-art { width: 68px; height: 68px; border-radius: 18px; }
+  .page-heading { gap: 14px; }
+  .case-item-grid { grid-template-columns: 50px minmax(0, 1fr); }
+}
+@media (max-width: 560px) {
+  .page-heading { width: 100%; gap: 12px; align-items: flex-start; }
+  .page-head-art { width: 58px; height: 58px; border-radius: 15px; }
+  .page-heading-copy .eyebrow { margin-bottom: 6px; }
+  .page-heading-copy .lede { margin-top: 6px; }
+  .kpi { min-height: 106px; }
+  .kpi-art { top: 13px; right: 12px; width: 32px; height: 32px; }
+  .kpi .label { padding-right: 34px; }
+  .event-art { width: 44px; height: 44px; border-radius: 12px; }
+  .ev { grid-template-columns: 46px minmax(0, 1fr) auto; min-height: 68px; }
+  .case-item-grid { grid-template-columns: 46px minmax(0, 1fr); }
+  .demo-notice { grid-template-columns: 36px minmax(0, 1fr); }
+  .level-art { width: 18px; height: 18px; }
+  .lvl { min-height: 30px; padding-right: 7px; padding-left: 7px; }
+  .detect { grid-template-columns: 46px minmax(0, 1fr) 58px; }
+  .visual-panel::after { opacity: .30; }
+}
+
+/* 事件插图使用固定画布，避免不同素材切换时缩放、裁切和抖动 */
+.event-art {
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  padding: 4px;
+  object-fit: contain;
+  object-position: center;
+  transform: none;
+  transition: none;
+}
+.case-item-grid .event-art { align-self: center; }
+
+/* 图片检测：选点、演示画面、分析、统计连续工作区 */
+.flow-steps { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; color: var(--ink-3); font-size: 12px; }
+.flow-steps span { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.flow-steps b { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--paper-3); color: var(--ink-2); font-size: 11px; }
+.flow-steps .active { color: var(--forest); font-weight: 600; }
+.flow-steps .active b { background: var(--forest); color: #fff; }
+.flow-steps > i { flex: 1; min-width: 16px; height: 1px; background: var(--line); }
+.station-picker { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 13px 16px; margin-bottom: 20px; border: 1px solid var(--line); border-radius: 13px; background: var(--paper-2); }
+.station-picker label { font-size: 12px; font-weight: 600; color: var(--ink); }
+.station-picker .select { min-width: 260px; }
+.station-picker .state { margin-left: auto; }
+.live-layout { display: grid; grid-template-columns: minmax(0,1.55fr) minmax(310px,.85fr); gap: 20px; align-items: start; }
+.live-panel { padding-bottom: 16px; }
+.live-label { display: inline-flex; align-items: center; gap: 6px; color: var(--clay); font: 600 10px var(--mono); letter-spacing: .06em; }
+.live-label i { width: 7px; height: 7px; border-radius: 50%; background: var(--clay); animation: pulse 1.6s ease-in-out infinite; }
+.live-stage { position: relative; overflow: hidden; aspect-ratio: 1080 / 484; border-radius: 13px; background: #16211d; }
+.live-stage > img { width: 100%; height: 100%; object-fit: cover; display: block; filter: saturate(.82) contrast(1.04); }
+.live-scan { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(180deg,transparent 45%,rgba(91,211,163,.12) 50%,transparent 55%); animation: liveScan 5s linear infinite; }
+@keyframes liveScan { from { transform: translateY(-55%); } to { transform: translateY(55%); } }
+.live-clock { position: absolute; top: 12px; right: 12px; padding: 5px 8px; border-radius: 6px; background: rgba(10,22,18,.72); color: #E6F4EC; font: 10px var(--mono); }
+.live-caption { position: absolute; left: 0; right: 0; bottom: 0; padding: 40px 16px 14px; background: linear-gradient(transparent,rgba(7,20,15,.86)); color: #fff; }
+.live-caption b { display: block; font-size: 15px; }
+.live-caption span { display: block; margin-top: 3px; color: rgba(255,255,255,.72); font-size: 10px; }
+.detection-box { position: absolute; border: 2px solid #72D7AA; border-radius: 6px; box-shadow: 0 0 0 999px rgba(12,29,22,.08); pointer-events: none; }
+.detection-box.urgent { border-color: #F07C68; }
+.detection-box span { position: absolute; left: -2px; top: -26px; padding: 4px 7px; border-radius: 5px; background: #2F6B53; color: #fff; font-size: 10px; white-space: nowrap; }
+.detection-box.urgent span { background: var(--red); }
+.live-controls { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 13px; }
+.live-controls > span { color: var(--ink-3); font-size: 11px; }
+.live-controls > div { display: flex; gap: 8px; }
+.analysis-hero { display: grid; grid-template-columns: 58px minmax(0,1fr) auto; align-items: center; gap: 12px; padding: 14px; border-radius: 13px; background: var(--forest-wash); }
+.analysis-hero.urgent { background: #F8ECEA; }
+.analysis-hero .event-art { width: 56px; height: 56px; }
+.analysis-hero .eyebrow { margin: 0 0 4px; font-size: 9px; }
+.analysis-hero h3 { margin: 0 0 4px; font-size: 18px; color: var(--ink); }
+.analysis-hero div > span:last-child { color: var(--ink-3); font-size: 10px; }
+.analysis-ok { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 14px; background: #fff; color: var(--forest); font-size: 28px; }
+.analysis-copy { padding: 6px 2px 16px; }
+.analysis-copy p:not(.subhead) { margin: 0 0 12px; color: var(--ink-2); font-size: 12px; line-height: 1.75; }
+.analysis-copy .subhead { margin: 16px 0 6px; }
+.frame-table .event-art { width: 34px; height: 34px; border-radius: 9px; padding: 3px; }
+.frame-analysis-cell { min-width: 240px; max-width: 420px; }
+.frame-table tr.urgent-row { background: rgba(162,80,72,.045); }
+.normal-dot { width: 10px; height: 10px; margin: 0 12px; border-radius: 50%; background: var(--forest-2); }
+.frame-stat-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; }
+.frame-stat-grid > div { padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,.72); }
+.frame-stat-grid span { display: block; color: var(--ink-3); font-size: 11px; }
+.frame-stat-grid b { display: block; margin-top: 8px; color: var(--forest); font-size: 26px; }
+.frame-stat-grid b.urgent-number { color: var(--clay); }
+.frame-stat-grid em { margin-left: 4px; color: var(--ink-3); font-size: 11px; font-style: normal; font-weight: 400; }
+.frame-type-stats { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px 28px; margin-top: 18px; }
+.frame-type-stats > div { display: grid; grid-template-columns: 100px minmax(0,1fr) 28px; align-items: center; gap: 10px; font-size: 11px; }
+.frame-type-stats .bar-track { height: 6px; border-radius: 99px; background: var(--paper-3); overflow: hidden; }
+.frame-type-stats .bar-track i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg,var(--forest-2),var(--forest)); }
+.frame-type-stats b { text-align: right; }
+.result-wait { padding: 14px; border: 1px dashed var(--line-2); border-radius: 10px; color: var(--ink-3); font-size: 12px; background: rgba(255,255,255,.55); }
+.task-note { padding: 12px 14px; border-left: 3px solid var(--forest); border-radius: 7px; background: var(--forest-wash); color: var(--ink-2); font-size: 12px; }
+@media (max-width: 1120px) { .live-layout { grid-template-columns: 1fr; } }
+@media (max-width: 640px) {
+  .flow-steps { overflow-x: auto; padding-bottom: 5px; }
+  .flow-steps > i { min-width: 20px; }
+  .station-picker .select { min-width: 0; width: 100%; }
+  .station-picker .state { margin-left: 0; }
+  .live-controls { align-items: flex-start; flex-direction: column; }
+  .frame-stat-grid { grid-template-columns: 1fr 1fr; }
+  .frame-type-stats { grid-template-columns: 1fr; }
+}
+
 @media print {
   .rail, .topbar, .drawer, .toast, .scrim { display: none !important; }
   .shell { display: block; }
@@ -1331,7 +2016,7 @@ select.select { width: auto; min-width: 108px; }
 </head>
 <body>
 <div id="app">
-  <noscript><p style="padding:24px;font:14px/1.6 system-ui">此原型需要启用 JavaScript 才能读取接口与渲染界面。</p></noscript>
+  <noscript><p style="padding:24px;font:14px/1.6 system-ui">请启用 JavaScript 后访问。</p></noscript>
 </div>
 <script>
 /* ---- 00-core.js ---- */
@@ -1351,9 +2036,9 @@ const EVENT = {
 };
 
 const STATUS = {
-  new: '待研判', reviewed: '已研判', pushed: '已推送', acked: '已接单',
-  resolved: '待核销', verified: '已核销', rejected: '回退整改', suppressed: '误报抑制',
-  escalated: '已升级', closed: '已关闭'
+  new: '待分配', reviewed: '已确认', pushed: '已通知', acked: '处理中',
+  resolved: '待验收', verified: '已完成', rejected: '需整改', suppressed: '已忽略',
+  escalated: '已催办', closed: '已关闭'
 };
 
 const ROLE = { cleaner: '保洁员', property: '物业', grid: '社区网格员', admin: '管理员' };
@@ -1491,17 +2176,17 @@ const API = {
       await delay(90);
       const res = DEMO.handle(method, path, body, opts);
       if (opts.raw && typeof res === 'string') {
-        return { text: res, filename: '慧瞳净界-案件台账.csv' };
+        return { text: res, filename: '慧瞳净界-案件记录.csv' };
       }
       return res;
     }
-    if (!this.base) throw new ApiError('未配置接口地址。请在诊断面板（⌘K）填入部署域名。', 0);
+    if (!this.base) throw new ApiError('未配置接口地址。请在连接设置（⌘K）填入部署域名。', 0);
     const headers = { Accept: opts.raw ? 'text/csv, text/plain, */*' : 'application/json' };
     if (this.token) headers.Authorization = 'Bearer ' + this.token;
     let payload;
     if (body instanceof FormData) payload = body;
     else if (typeof body === 'string') {
-      /* 字符串 body(如登录的 urlencoded)必须先于 JSON 分支命中,
+      /* 字符串 body(如登录的 urlencoded)必须先于 JSON 分支发现,
          否则 POST 的字符串会被二次 JSON 化, 后端收不到表单字段(422) */
       headers['Content-Type'] = 'application/x-www-form-urlencoded';
       payload = body;
@@ -1559,9 +2244,9 @@ function apiErrorText(e) {
   if (!(e instanceof ApiError)) return String(e && e.message ? e.message : e);
   const hints = {
     401: '未登录或登录已过期，请重新登录。',
-    403: '当前角色无权访问该资源（权限矩阵见接口文档 §3.0）。',
+    403: '当前角色无权访问该资源。',
     404: '对象不存在，或超出当前账号的站点/社区范围。',
-    409: '状态冲突：工单可能已闭环（ack/handle 对已闭环返回 409）。',
+    409: '状态冲突：工单已完成。',
     413: '图片过大，请压缩后重试。',
     422: '请求参数校验失败。',
     0: ''
@@ -1626,6 +2311,8 @@ const DEMO = (() => {
       verdict: o.verdict || null,
       verify: o.verify || null,
       closed_reason: o.closed_reason || null,
+      task_created: o.task_created !== false,
+      task_note: o.task_note || '',
       timeline: o.timeline || [],
       pushes: []
     };
@@ -1643,13 +2330,13 @@ const DEMO = (() => {
       summary: '儿童乐园旁垃圾桶已满，桶口溢出并散落于桶前地面。',
       notifications: {
         cleaner: '请前往三号楼南侧垃圾桶完成清运，清运后拍照回传。',
-        property: '该点位 12 分钟内预计满溢，请关注清运时效。',
+        property: '该点位 12 分钟内预计装满，请关注清运时效。',
         grid: '该点位近三日重复满溢，建议核查投放高峰时段。'
       }
     },
     timeline: [
-      tsLine(BACK(8), 'created', '边缘相机命中 7 帧，规则引擎建单', { hit_frames: 7 }),
-      tsLine(BACK(8), 'pushed', '已推送至保洁员（app 通道，SLA 3s）', { channel: 'app' })
+      tsLine(BACK(8), 'created', '摄像头连续发现 7 次，自动生成工单', { hit_frames: 7 }),
+      tsLine(BACK(8), 'pushed', '已通知保洁员', { channel: 'app' })
     ]
   }));
 
@@ -1657,11 +2344,11 @@ const DEMO = (() => {
     id: 'C-2402', station_id: 'ST-A', event_type: 'overflow', status: 'acked',
     hit_frames: 5, avg_confidence: 0.88, duplicate_count: 1,
     created_at: BACK(22), pushed_at: BACK(21), acked_at: BACK(18), escalation_due_at: AHEAD(9),
-    verdict: { incident_category: '容器满溢', summary: '东门垃圾房 2 号桶满溢，桶盖无法闭合。', notifications: { cleaner: '请清运东门垃圾房 2 号桶并拍照回传。', property: '点位负荷 86%，已安排清运。', grid: '关注该点位夜间投放。' } },
+    verdict: { incident_category: '容器满溢', summary: '东门垃圾房 2 号桶满溢，桶盖无法闭合。', notifications: { cleaner: '请清运东门垃圾房 2 号桶并拍照回传。', property: '点位装满程度 86%，已安排清运。', grid: '关注该点位夜间投放。' } },
     timeline: [
-      tsLine(BACK(22), 'created', '命中 5 帧，建单', {}),
-      tsLine(BACK(21), 'pushed', '推送保洁员（app）', {}),
-      tsLine(BACK(18), 'acked', '陈建国 接单，计时暂停待回传', { operator: '陈建国' })
+      tsLine(BACK(22), 'created', '发现 5 次，生成工单', {}),
+      tsLine(BACK(21), 'pushed', '通知保洁员（app）', {}),
+      tsLine(BACK(18), 'acked', '陈建国 开始处理，等待回传', { operator: '陈建国' })
     ]
   }));
 
@@ -1670,17 +2357,17 @@ const DEMO = (() => {
     hit_frames: 2, avg_confidence: 0.74,
     created_at: BACK(3),
     verdict: { incident_category: '地面散落', summary: '中心广场桶站旁出现纸屑与饮料瓶。', notifications: { cleaner: '请清理中心广场桶站周边地面。', property: '暂无紧急影响。', grid: '可结合巡查提醒投放规范。' } },
-    timeline: [tsLine(BACK(3), 'created', '命中 2 帧，待研判', {})]
+    timeline: [tsLine(BACK(3), 'created', '发现 2 次，待确认', {})]
   }));
 
   cases.push(mkCase({
     id: 'C-2404', station_id: 'ST-C', event_type: 'mixed_waste', status: 'pushed',
     hit_frames: 4, avg_confidence: 0.81,
     created_at: BACK(12), pushed_at: BACK(12), escalation_due_at: AHEAD(18),
-    verdict: { incident_category: '分类错误', summary: '西门分类亭可回收物桶内混入厨余垃圾。', notifications: { cleaner: '该点位由网格员处置。', property: '分类准确率下降，建议现场宣导。', grid: '请到西门分类亭劝导并记录。' } },
+    verdict: { incident_category: '分类错误', summary: '西门分类亭可回收物桶内混入厨余垃圾。', notifications: { cleaner: '该点位由网格员处理。', property: '分类准确率下降，建议现场宣导。', grid: '请到西门分类亭劝导并记录。' } },
     timeline: [
-      tsLine(BACK(12), 'created', '命中 4 帧，建单', {}),
-      tsLine(BACK(12), 'pushed', '推送社区网格员（app）', {})
+      tsLine(BACK(12), 'created', '发现 4 次，生成工单', {}),
+      tsLine(BACK(12), 'pushed', '通知社区网格员（app）', {})
     ]
   }));
 
@@ -1690,9 +2377,9 @@ const DEMO = (() => {
     created_at: BACK(14), pushed_at: BACK(14), acked_at: BACK(11), escalation_due_at: AHEAD(16),
     verdict: { incident_category: '烟雾', summary: '食堂后门装卸区出现持续烟雾，疑似垃圾堆放阴燃。', notifications: { cleaner: '配合物业到场确认。', property: '请立即派员现场确认并留存影像。', grid: '同步社区安全员。' } },
     timeline: [
-      tsLine(BACK(14), 'created', '命中 9 帧，P0 建单', {}),
-      tsLine(BACK(14), 'pushed', '推送物业 + 网格员（app / wecom，SLA 5s）', {}),
-      tsLine(BACK(11), 'acked', '李健 接单并到场', { operator: '李健' })
+      tsLine(BACK(14), 'created', '发现 9 次，生成紧急工单', {}),
+      tsLine(BACK(14), 'pushed', '已通知物业和网格员', {}),
+      tsLine(BACK(11), 'acked', '李健 已开始处理并到场', { operator: '李健' })
     ]
   }));
 
@@ -1701,13 +2388,13 @@ const DEMO = (() => {
     hit_frames: 6, avg_confidence: 0.9,
     created_at: BACK(95), pushed_at: BACK(94), acked_at: BACK(88), escalation_due_at: BACK(64),
     verify: { passed: true, score: 0.92, reason: '现场已清理，复检未再检出目标。' },
-    verdict: { incident_category: '违规投放', summary: '西门分类亭外侧发现大件垃圾违规堆放。', notifications: { cleaner: '由网格员处置。', property: '已清理完毕。', grid: '已联系住户整改。' } },
+    verdict: { incident_category: '违规投放', summary: '西门分类亭外侧发现大件垃圾违规堆放。', notifications: { cleaner: '由网格员处理。', property: '已清理完毕。', grid: '已联系住户整改。' } },
     timeline: [
-      tsLine(BACK(95), 'created', '建单', {}),
-      tsLine(BACK(94), 'pushed', '推送网格员', {}),
-      tsLine(BACK(88), 'acked', '赵磊 接单', {}),
+      tsLine(BACK(95), 'created', '生成工单', {}),
+      tsLine(BACK(94), 'pushed', '通知网格员', {}),
+      tsLine(BACK(88), 'acked', '赵磊 开始处理', {}),
       tsLine(BACK(70), 'handled', '回传现场照片，复检通过（0.92）', { score: 0.92 }),
-      tsLine(BACK(70), 'verified', '工单转已核销，事件关闭', {})
+      tsLine(BACK(70), 'verified', '验收通过，工单完成', {})
     ]
   }));
 
@@ -1718,11 +2405,11 @@ const DEMO = (() => {
     verify: { passed: false, score: 0.41, reason: '复检仍检出桶口溢出，需继续整改。' },
     verdict: { incident_category: '容器满溢', summary: '中心广场桶站 1 号桶满溢。', notifications: { cleaner: '回传照片未通过复检，请继续清理后重新回传。', property: '该点位回退整改一次。', grid: '关注清运质量。' } },
     timeline: [
-      tsLine(BACK(64), 'created', '建单', {}),
-      tsLine(BACK(63), 'pushed', '推送保洁员', {}),
-      tsLine(BACK(58), 'acked', '陈建国 接单', {}),
+      tsLine(BACK(64), 'created', '生成工单', {}),
+      tsLine(BACK(63), 'pushed', '通知保洁员', {}),
+      tsLine(BACK(58), 'acked', '陈建国 开始处理', {}),
       tsLine(BACK(30), 'handled', '回传照片，复检未通过（0.41）', { score: 0.41 }),
-      tsLine(BACK(30), 'rejected', '工单转回退整改，重新计时并再次推送', {})
+      tsLine(BACK(30), 'rejected', '验收未通过，已通知负责人重新处理', {})
     ]
   }));
 
@@ -1730,19 +2417,19 @@ const DEMO = (() => {
     id: 'C-2408', station_id: 'ST-D', event_type: 'litter', status: 'suppressed',
     hit_frames: 1, avg_confidence: 0.42,
     created_at: BACK(140),
-    verdict: { incident_category: '误报', summary: '树影与地砖纹理被误判为落地垃圾，复核后抑制。', notifications: { cleaner: '无需处置。', property: '无需处置。', grid: '无需处置。' } },
+    verdict: { incident_category: '误报', summary: '树影与地砖纹理被误判为落地垃圾，复核后确认是误报。', notifications: { cleaner: '无需处理。', property: '无需处理。', grid: '无需处理。' } },
     timeline: [
-      tsLine(BACK(140), 'created', '单帧命中，置信度 0.42', {}),
-      tsLine(BACK(140), 'suppressed', '研判判为误报，抑制建单', {})
+      tsLine(BACK(140), 'created', '发现一次，可信度 42%', {}),
+      tsLine(BACK(140), 'suppressed', '确认是误报，无需生成工单', {})
     ]
   }));
 
   cases.push(mkCase({
     id: 'C-2409', station_id: 'ST-C', event_type: 'mixed_waste', status: 'closed',
     hit_frames: 3, avg_confidence: 0.79,
-    created_at: BACK(96), closed_reason: 'VLM 语义聚合并入 C-2406',
+    created_at: BACK(96), closed_reason: '重复问题已合并到 C-2406',
     verdict: { incident_category: '分类错误', summary: '与 C-2406 同一现场的混投行为，语义聚合。', notifications: {} },
-    timeline: [tsLine(BACK(96), 'created', '建单后语义聚合并入 C-2406', {})]
+    timeline: [tsLine(BACK(96), 'created', '生成工单后语义聚合并入 C-2406', {})]
   }));
 
   cases.push(mkCase({
@@ -1750,13 +2437,13 @@ const DEMO = (() => {
     hit_frames: 6, avg_confidence: 0.89,
     created_at: BACK(180), pushed_at: BACK(179), acked_at: BACK(172), escalation_due_at: BACK(149),
     verify: { passed: true, score: 0.88, reason: '清运到位，复检无溢出。' },
-    verdict: { incident_category: '容器满溢', summary: '东门垃圾房 1 号桶满溢。', notifications: { cleaner: '请清运 1 号桶。', property: '已闭环。', grid: '无。' } },
+    verdict: { incident_category: '容器满溢', summary: '东门垃圾房 1 号桶满溢。', notifications: { cleaner: '请清运 1 号桶。', property: '已完成。', grid: '无。' } },
     timeline: [
-      tsLine(BACK(180), 'created', '建单', {}),
-      tsLine(BACK(179), 'pushed', '推送保洁员', {}),
-      tsLine(BACK(172), 'acked', '陈建国 接单', {}),
+      tsLine(BACK(180), 'created', '生成工单', {}),
+      tsLine(BACK(179), 'pushed', '通知保洁员', {}),
+      tsLine(BACK(172), 'acked', '陈建国 开始处理', {}),
       tsLine(BACK(150), 'handled', '回传照片，复检通过（0.88）', {}),
-      tsLine(BACK(150), 'verified', '工单转已核销', {})
+      tsLine(BACK(150), 'verified', '验收通过，工单完成', {})
     ]
   }));
 
@@ -1764,11 +2451,11 @@ const DEMO = (() => {
     id: 'C-2411', station_id: 'ST-A', event_type: 'dumping', status: 'escalated', level: 'P1',
     hit_frames: 12, avg_confidence: 0.87, duplicate_count: 3,
     created_at: BACK(18), pushed_at: BACK(18), escalation_due_at: AHEAD(12),
-    verdict: { incident_category: '违规投放', summary: '东门垃圾房外连续多帧出现同一人员违规丢弃大件垃圾。', notifications: { cleaner: '由网格员处置。', property: '已升级，需现场介入。', grid: '请到场核实人员并留证。' } },
+    verdict: { incident_category: '违规投放', summary: '东门垃圾房外连续多次出现同一人员违规丢弃大件垃圾。', notifications: { cleaner: '由网格员处理。', property: '已催办，需现场介入。', grid: '请到场核实人员并留证。' } },
     timeline: [
-      tsLine(BACK(18), 'created', '命中 12 帧，P2 建单', {}),
-      tsLine(BACK(18), 'pushed', '推送网格员', {}),
-      tsLine(BACK(15), 'escalated', '人工升级：同一人员反复投放，等级 P2 → P1', { reason: '同一人员反复投放' })
+      tsLine(BACK(18), 'created', '发现 12 次，生成工单', {}),
+      tsLine(BACK(18), 'pushed', '通知网格员', {}),
+      tsLine(BACK(15), 'escalated', '催办：同一人员反复投放，紧急程度 P2 → P1', { reason: '同一人员反复投放' })
     ]
   }));
 
@@ -1777,7 +2464,7 @@ const DEMO = (() => {
     hit_frames: 2, avg_confidence: 0.7,
     created_at: BACK(1),
     verdict: { incident_category: '地面散落', summary: '儿童乐园长椅旁出现零食包装。', notifications: { cleaner: '请清理长椅周边。', property: '无。', grid: '无。' } },
-    timeline: [tsLine(BACK(1), 'created', '命中 2 帧，待研判', {})]
+    timeline: [tsLine(BACK(1), 'created', '发现 2 次，待确认', {})]
   }));
 
   const at = (h, m) => { const d = new Date(NOW); d.setHours(h, m, 0, 0); return d.toISOString(); };
@@ -1787,13 +2474,13 @@ const DEMO = (() => {
     hit_frames: 4, avg_confidence: 0.9,
     created_at: at(7, 32), pushed_at: at(7, 32), acked_at: at(7, 41), escalation_due_at: at(8, 2),
     verify: { passed: true, score: 0.9, reason: '清运到位，复检无溢出。' },
-    verdict: { incident_category: '容器满溢', summary: '中心广场桶站早高峰满溢。', notifications: { cleaner: '请清运中心广场桶站。', property: '已闭环。', grid: '早高峰投放集中。' } },
+    verdict: { incident_category: '容器满溢', summary: '中心广场桶站早高峰满溢。', notifications: { cleaner: '请清运中心广场桶站。', property: '已完成。', grid: '早高峰投放集中。' } },
     timeline: [
-      tsLine(at(7, 32), 'created', '命中 4 帧，建单', {}),
-      tsLine(at(7, 33), 'pushed', '推送保洁员', {}),
-      tsLine(at(7, 41), 'acked', '陈建国 接单', {}),
+      tsLine(at(7, 32), 'created', '发现 4 次，生成工单', {}),
+      tsLine(at(7, 33), 'pushed', '通知保洁员', {}),
+      tsLine(at(7, 41), 'acked', '陈建国 开始处理', {}),
       tsLine(at(8, 6), 'handled', '回传照片，复检通过（0.90）', {}),
-      tsLine(at(8, 6), 'verified', '工单转已核销', {})
+      tsLine(at(8, 6), 'verified', '验收通过，工单完成', {})
     ]
   }));
 
@@ -1801,8 +2488,8 @@ const DEMO = (() => {
     id: 'C-2392', station_id: 'ST-D', event_type: 'litter', status: 'suppressed',
     hit_frames: 1, avg_confidence: 0.38,
     created_at: at(8, 18),
-    verdict: { incident_category: '误报', summary: '车库坡道反光被误判为落地垃圾，研判抑制。', notifications: {} },
-    timeline: [tsLine(at(8, 18), 'created', '单帧命中，置信度 0.38', {}), tsLine(at(8, 18), 'suppressed', '研判判为误报，抑制建单', {})]
+    verdict: { incident_category: '误报', summary: '车库坡道反光被误判为落地垃圾，确认是误报。', notifications: {} },
+    timeline: [tsLine(at(8, 18), 'created', '发现一次，可信度 38%', {}), tsLine(at(8, 18), 'suppressed', '确认是误报，无需生成工单', {})]
   }));
 
   cases.push(mkCase({
@@ -1810,13 +2497,13 @@ const DEMO = (() => {
     hit_frames: 5, avg_confidence: 0.84,
     created_at: at(9, 44), pushed_at: at(9, 45), acked_at: at(9, 52), escalation_due_at: at(10, 15),
     verify: { passed: true, score: 0.93, reason: '混投已分拣，复检通过。' },
-    verdict: { incident_category: '分类错误', summary: '西门分类亭可回收桶混入厨余。', notifications: { cleaner: '由网格员处置。', property: '已闭环。', grid: '现场已宣导。' } },
+    verdict: { incident_category: '分类错误', summary: '西门分类亭可回收桶混入厨余。', notifications: { cleaner: '由网格员处理。', property: '已完成。', grid: '现场已宣导。' } },
     timeline: [
-      tsLine(at(9, 44), 'created', '命中 5 帧，建单', {}),
-      tsLine(at(9, 45), 'pushed', '推送网格员', {}),
-      tsLine(at(9, 52), 'acked', '赵磊 接单', {}),
+      tsLine(at(9, 44), 'created', '发现 5 次，生成工单', {}),
+      tsLine(at(9, 45), 'pushed', '通知网格员', {}),
+      tsLine(at(9, 52), 'acked', '赵磊 开始处理', {}),
       tsLine(at(10, 21), 'handled', '回传照片，复检通过（0.93）', {}),
-      tsLine(at(10, 21), 'verified', '工单转已核销', {})
+      tsLine(at(10, 21), 'verified', '验收通过，工单完成', {})
     ]
   }));
 
@@ -1825,13 +2512,13 @@ const DEMO = (() => {
     hit_frames: 6, avg_confidence: 0.87,
     created_at: at(10, 52), pushed_at: at(10, 53), acked_at: at(11, 1), escalation_due_at: at(11, 23),
     verify: { passed: true, score: 0.87, reason: '清运到位，复检无溢出。' },
-    verdict: { incident_category: '容器满溢', summary: '儿童乐园旁午前满溢。', notifications: { cleaner: '请清运儿童乐园旁桶站。', property: '已闭环。', grid: '该点位频次建议上调。' } },
+    verdict: { incident_category: '容器满溢', summary: '儿童乐园旁午前满溢。', notifications: { cleaner: '请清运儿童乐园旁桶站。', property: '已完成。', grid: '该点位频次建议上调。' } },
     timeline: [
-      tsLine(at(10, 52), 'created', '命中 6 帧，建单', {}),
-      tsLine(at(10, 53), 'pushed', '推送保洁员', {}),
-      tsLine(at(11, 1), 'acked', '陈建国 接单', {}),
+      tsLine(at(10, 52), 'created', '发现 6 次，生成工单', {}),
+      tsLine(at(10, 53), 'pushed', '通知保洁员', {}),
+      tsLine(at(11, 1), 'acked', '陈建国 开始处理', {}),
       tsLine(at(11, 31), 'handled', '回传照片，复检通过（0.87）', {}),
-      tsLine(at(11, 31), 'verified', '工单转已核销', {})
+      tsLine(at(11, 31), 'verified', '验收通过，工单完成', {})
     ]
   }));
 
@@ -1839,18 +2526,18 @@ const DEMO = (() => {
     id: 'C-2395', station_id: 'ST-A', event_type: 'litter', status: 'suppressed',
     hit_frames: 1, avg_confidence: 0.44,
     created_at: at(11, 28),
-    verdict: { incident_category: '误报', summary: '地砖阴影被误判为落地垃圾，研判抑制。', notifications: {} },
-    timeline: [tsLine(at(11, 28), 'created', '单帧命中，置信度 0.44', {}), tsLine(at(11, 28), 'suppressed', '研判判为误报，抑制建单', {})]
+    verdict: { incident_category: '误报', summary: '地砖阴影被误判为落地垃圾，确认是误报。', notifications: {} },
+    timeline: [tsLine(at(11, 28), 'created', '发现一次，可信度 44%', {}), tsLine(at(11, 28), 'suppressed', '确认是误报，无需生成工单', {})]
   }));
 
-  /* 推送台账 */
+  /* 通知记录 */
   const pushes = [];
   function push(caseId, channel, role, recipient, status, latency, offsetMin, detail) {
     const c = cases.find(x => x.id === caseId);
     const sent = c && c.pushed_at ? c.pushed_at : BACK(offsetMin);
     pushes.push({
       case_id: caseId, channel, role, role_name: ROLE[role], recipient,
-      title: c ? c.station_name + ' · ' + c.event_name : '推送',
+      title: c ? c.station_name + ' · ' + c.event_name : '通知',
       body: c && c.verdict ? (c.verdict.notifications && c.verdict.notifications[role]) || c.verdict.summary : '',
       status, detail: detail || '', sent_at: sent, latency_ms: latency
     });
@@ -1862,15 +2549,15 @@ const DEMO = (() => {
   push('C-2405', 'wecom', 'grid', '赵磊', 'sent', 486, 14);
   push('C-2406', 'app', 'grid', '赵磊', 'sent', 271, 94);
   push('C-2407', 'app', 'cleaner', '陈建国', 'sent', 233, 63);
-  push('C-2407', 'app', 'cleaner', '陈建国', 'sent', 198, 30, '回退整改后重新推送');
+  push('C-2407', 'app', 'cleaner', '陈建国', 'sent', 198, 30, '回退整改后重新通知');
   push('C-2410', 'app', 'cleaner', '陈建国', 'sent', 205, 179);
   push('C-2391', 'app', 'cleaner', '陈建国', 'sent', 221, 375);
   push('C-2393', 'app', 'grid', '赵磊', 'sent', 288, 252);
   push('C-2394', 'app', 'cleaner', '陈建国', 'sent', 197, 187);
   push('C-2411', 'app', 'grid', '赵磊', 'sent', 391, 18);
-  push('C-2411', 'sms', 'property', '李健', 'failed', 0, 15, '运营商返回 502，第二通道重试未成功');
+  push('C-2411', 'sms', 'property', '李健', 'failed', 0, 15, '短信发送失败，请稍后重试');
 
-  /* 逐帧记录 */
+  /* 逐次记录 */
   const frames = [
     { frame_id: 'F-98231', station_id: 'ST-E', station_name: '儿童乐园旁', ts: BACK(1), engine: 'http', infer_ms: 78, detections: [{ event_type: 'litter', event_name: '落地垃圾', confidence: 0.7, bbox: [0.41, 0.62, 0.55, 0.74] }], event_keys: ['litter'], fill_estimate: { value: 0.95, confidence: 0.9, method: 'vision' } },
     { frame_id: 'F-98230', station_id: 'ST-B', station_name: '中心广场桶站', ts: BACK(3), engine: 'http', infer_ms: 64, detections: [{ event_type: 'litter', event_name: '落地垃圾', confidence: 0.74, bbox: [0.22, 0.58, 0.36, 0.71] }], event_keys: ['litter'], fill_estimate: { value: 0.42, confidence: 0.86, method: 'vision' } },
@@ -1909,11 +2596,11 @@ const DEMO = (() => {
 
   const audits = [
     { ts: BACK(4), user: 'property@demo.local', role: 'property', action: 'ack', target: 'C-2405', detail: '接单（operator=李健）' },
-    { ts: BACK(15), user: 'property@demo.local', role: 'property', action: 'escalate', target: 'C-2411', detail: '人工升级 P2 → P1' },
+    { ts: BACK(15), user: 'property@demo.local', role: 'property', action: 'escalate', target: 'C-2411', detail: '催办 P2 → P1' },
     { ts: BACK(21), user: 'cleaner@demo.local', role: 'cleaner', action: 'ack', target: 'C-2402', detail: '接单（operator=陈建国）' },
     { ts: BACK(30), user: 'cleaner@demo.local', role: 'cleaner', action: 'handle', target: 'C-2407', detail: '回传照片，复检未通过' },
     { ts: BACK(70), user: 'grid@demo.local', role: 'grid', action: 'handle', target: 'C-2406', detail: '回传照片，复检通过' },
-    { ts: BACK(96), user: 'admin@demo.local', role: 'admin', action: 'stations.fill', target: 'ST-C', detail: '人工满溢校准 0.63' },
+    { ts: BACK(96), user: 'admin@demo.local', role: 'admin', action: 'stations.fill', target: 'ST-C', detail: '修改装满程度 0.63' },
     { ts: BACK(150), user: 'cleaner@demo.local', role: 'cleaner', action: 'handle', target: 'C-2410', detail: '回传照片，复检通过' },
     { ts: BACK(240), user: 'admin@demo.local', role: 'admin', action: 'stations.stream.stop', target: 'ST-D', detail: '停流（临时检修）' }
   ];
@@ -2054,7 +2741,7 @@ const DEMO = (() => {
     frames: s.online ? 12480 : 0,
     reader_fps: s.online ? 2 : 0,
     reconnects: s.online ? 0 : 3,
-    last_error: s.online ? null : 'RTSP 连接超时（5s），指数退避重连中'
+    last_error: s.online ? null : '画面连接中断，正在自动重连'
   }));
 
   function predictions() {
@@ -2101,7 +2788,7 @@ const DEMO = (() => {
       estimated_minutes: estimated,
       baseline_minutes: baseline,
       saved_minutes: baseline - estimated,
-      note: '按满溢预测排序，优先处理 15 分钟内满溢点位。'
+      note: '按预计装满时间排序，优先处理 15 分钟内会装满的站点。'
     };
   }
 
@@ -2152,17 +2839,17 @@ const DEMO = (() => {
 
   function digest() {
     const sum = summary();
-    const top = sum.class_stats.slice(0, 3).map(x => x.event_name + '（' + x.count + ' 单，平均置信 ' + x.avg_confidence + '）');
+    const top = sum.class_stats.slice(0, 3).map(x => x.event_name + '（' + x.count + ' 单，平均可信度 ' + Math.round(x.avg_confidence * 100) + '%）');
     return {
       date: new Date(NOW).toISOString().slice(0, 10),
       generated_at: new Date(NOW).toISOString(),
       source: 'vlm',
-      summary: '当日共生成 ' + cases.length + ' 张工单，其中满溢类占多数，集中在东门垃圾房与儿童乐园旁两个高频点位；烟雾工单已由物业到场确认，未升级为火情。推送通道除一条短信回执失败外均正常。',
+      summary: '今天共生成 ' + cases.length + ' 张工单，垃圾满溢较多，主要集中在东门垃圾房和儿童乐园旁。烟雾问题已由物业到场确认，没有发生火情。除一条短信发送失败外，其他通知均正常。',
       top_issues: top,
       suggestions: [
-        '对儿童乐园旁点位增加午间清运频次，当前负荷 95%，预测 12 分钟内满溢。',
+        '对儿童乐园旁点位增加午间清运频次，当前装满程度 95%，预测 12 分钟内满溢。',
         '西门分类亭混投集中在 17:00–19:00，建议该时段安排网格员现场宣导。',
-        '食堂后门边缘节点离线，积压 14 帧，需检查 RTSP 链路后补传。'
+        '食堂后门设备离线，有 14 张图片等待上传，请检查网络连接。'
       ],
       totals: { cases: cases.length, verified: sum.verified, suppressed: sum.suppressed, push_avg_ms: sum.push_avg_ms }
     };
@@ -2209,6 +2896,8 @@ const DEMO = (() => {
     return result;
   }
 
+  let demoLiveSeq = 0;
+
   const handlers = [
     ['GET', /^\/health$/, () => ({ status: 'ok', app: 'huitong-api', version: '1.4.0-demo', stations: stations.length, reviewer: reviewer.reviewer.engine, db: 'sqlite' })],
     ['GET', /^\/meta$/, () => ({ events: EVENT, levels: ['P0', 'P1', 'P2'], roles: ROLE, sla_targets: { P0: 5, P1: 3, P2: 3 } })],
@@ -2226,7 +2915,7 @@ const DEMO = (() => {
       const v = body && typeof body.fill_ratio === 'number' ? body.fill_ratio : null;
       if (v === null || v < 0 || v > 1) throw new ApiError('fill_ratio 需为 0–1', 400);
       s.fill_ratio = Math.round(v * 100) / 100;
-      audits.unshift({ ts: new Date().toISOString(), user: 'demo@local', role: 'property', action: 'stations.fill', target: s.id, detail: '人工满溢校准 ' + s.fill_ratio + (body.note ? '，备注：' + body.note : '') });
+      audits.unshift({ ts: new Date().toISOString(), user: 'demo@local', role: 'property', action: 'stations.fill', target: s.id, detail: '修改装满程度 ' + s.fill_ratio + (body.note ? '，备注：' + body.note : '') });
       return stationView(s);
     }],
     ['POST', /^\/stations\/([^/]+)\/edge\/(offline|online|flush)$/, (m) => {
@@ -2246,6 +2935,40 @@ const DEMO = (() => {
     ['GET', /^\/edge\/status$/, () => edge()],
     ['GET', /^\/streams$/, () => streams()],
     ['GET', /^\/frames$/, (m, b, q) => frames.slice(0, Number(q.get('limit') || 20))],
+    ['POST', /^\/demo\/live-detect$/, (m, body) => {
+      const s = stations.find(x => x.id === (body && body.station_id));
+      if (!s) throw new ApiError('站点不存在', 404);
+      const patterns = [
+        { event_type: 'smoke', confidence: 0.94, bbox: [0.62, 0.12, 0.86, 0.48], analysis: '画面右上方出现持续烟雾，需要立即到现场确认。', suggestion: '通知物业和社区网格员，优先排查是否有阴燃。' },
+        { event_type: 'overflow', confidence: 0.9, bbox: [0.48, 0.28, 0.72, 0.76], analysis: '垃圾桶口有明显堆高，继续投放可能落到地面。', suggestion: '加入本轮清运路线，暂时不需要创建紧急任务。' },
+        { event_type: 'litter', confidence: 0.79, bbox: [0.25, 0.58, 0.48, 0.79], analysis: '桶站前方有少量散落垃圾，暂未影响通行。', suggestion: '记录为普通问题，等待保洁巡检处理。' },
+        { event_type: '', confidence: 0, bbox: null, analysis: '画面清晰，未发现需要关注的问题。', suggestion: '继续保持当前巡检频率。' },
+        { event_type: 'fire', confidence: 0.91, bbox: [0.46, 0.31, 0.66, 0.63], analysis: '垃圾桶区域出现异常亮光，存在火情风险。', suggestion: '立即创建紧急处理任务并安排人员到场。' }
+      ];
+      const p = patterns[demoLiveSeq++ % patterns.length];
+      const det = p.event_type ? [{ event_type: p.event_type, event_name: EVENT[p.event_type].name, confidence: p.confidence, bbox: p.bbox }] : [];
+      const nowIso = new Date().toISOString();
+      const frame = { frame_id: 'F-L' + String(demoLiveSeq).padStart(4, '0'), station_id: s.id, station_name: s.name, ts: nowIso, engine: 'demo', infer_ms: 68 + (demoLiveSeq % 4) * 7, detections: det, event_keys: det.map(d => d.event_type), fill_estimate: { value: s.fill_ratio, confidence: 0.88, method: 'demo' }, analysis: p.analysis, suggestion: p.suggestion };
+      frames.unshift(frame);
+      let synced = null;
+      if (det.length && EVENT[p.event_type].level === 'P0') {
+        synced = cases.find(c => c.station_id === s.id && c.event_type === p.event_type && OPEN_STATES.includes(c.status));
+        if (synced) {
+          synced.hit_frames = (synced.hit_frames || 0) + 1;
+          synced.avg_confidence = Math.round(((synced.avg_confidence || p.confidence) * 0.7 + p.confidence * 0.3) * 100) / 100;
+          synced.duplicate_count = (synced.duplicate_count || 0) + 1;
+          synced.verdict = { incident_category: EVENT[p.event_type].name, summary: p.analysis, notifications: { property: p.suggestion, grid: p.suggestion } };
+          synced.timeline.push(tsLine(nowIso, 'detected', '实时画面更新紧急分析：' + p.analysis, { frame_id: frame.frame_id }));
+        } else {
+          synced = mkCase({ station_id: s.id, event_type: p.event_type, status: 'new', hit_frames: 1, avg_confidence: p.confidence, created_at: nowIso, task_created: false,
+            verdict: { incident_category: EVENT[p.event_type].name, summary: p.analysis, notifications: { property: p.suggestion, grid: p.suggestion } },
+            timeline: [tsLine(nowIso, 'created', '紧急检测结果已自动同步，等待创建处理任务', { frame_id: frame.frame_id })] });
+          synced.assignee = '';
+          cases.push(synced);
+        }
+      }
+      return { frame, detections: det, analysis: p.analysis, suggestion: p.suggestion, level: det.length ? EVENT[p.event_type].level : '', synced_case: synced ? { id: synced.id, status: synced.status, task_created: synced.task_created } : null };
+    }],
     ['POST', /^\/detections$/, (m, body) => {
       if (!body || !body.station_id) throw new ApiError('station_id 必填', 422);
       const s = stations.find(x => x.id === body.station_id);
@@ -2264,7 +2987,7 @@ const DEMO = (() => {
         fill_estimate: { value: fill, confidence: 0.88, method: 'vision' },
         station_fill_ratio: fill,
         detections: det,
-        decisions: det.length ? [{ event_type: 'overflow', level: 'P1', action: '建单并推送保洁员', reason: '同一目标命中多帧，超过置信阈值' }] : [{ action: '忽略', reason: '未检出目标或置信度低于阈值' }],
+        decisions: det.length ? [{ event_type: 'overflow', level: 'P1', action: '生成工单并通知保洁员', reason: '同一目标发现多次，超过可信度阈值' }] : [{ action: '忽略', reason: '未检出目标或可信度低于阈值' }],
         cases: det.length ? [{ id: 'C-' + (++seq), event_type: 'overflow', status: 'pushed' }] : []
       };
     }],
@@ -2291,7 +3014,7 @@ const DEMO = (() => {
     ['GET', /^\/cases\/ledger$/, (m, b, q) => ledger(q)],
     ['GET', /^\/cases\/export$/, (m, b, q) => {
       const list = matchingCases(q).filter(c => inTab(c, q.get('status') || 'all')).slice(0, Number(q.get('limit') || 2000));
-      const head = ['工单编号', '站点', '事件', '等级', '状态', '处置角色', '责任人', '命中帧', '平均置信', '重复合并', '上报时间', '推送时间', '升级时限', '核销结果'];
+      const head = ['工单编号', '站点', '问题', '紧急程度', '状态', '负责人', '责任人', '发现次数', '平均可信度', '重复次数', '上报时间', '通知时间', '处理时限', '验收结果'];
       const rows = list.map(c => [c.id, c.station_name, c.event_name, c.level, c.status_name, c.role_name, c.assignee, c.hit_frames, c.avg_confidence, c.duplicate_count, tsFull(c.created_at), tsFull(c.pushed_at), tsFull(c.escalation_due_at), c.verify ? (c.verify.passed ? '通过 ' + c.verify.score : '未通过 ' + c.verify.score) : '—']);
       return [head].concat(rows).map(r => r.map(v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"').join(',')).join('\r\n');
     }],
@@ -2301,10 +3024,26 @@ const DEMO = (() => {
       const cp = Object.assign({}, c, { pushes: pushes.filter(p => p.case_id === c.id) });
       return cp;
     }],
+    ['POST', /^\/cases\/([^/]+)\/task$/, (m, body) => {
+      const c = findCase(m[1]);
+      if (!c) throw new ApiError('事件不存在', 404);
+      if (!body || !String(body.assignee || '').trim()) throw new ApiError('请填写责任人', 422);
+      if (!ROLE[body.role] || body.role === 'admin') throw new ApiError('请选择责任角色', 422);
+      const due = body.due ? new Date(body.due) : new Date(Date.now() + Number(body.due_minutes || 30) * 60000);
+      if (isNaN(due.getTime())) throw new ApiError('请选择有效的处理时限', 422);
+      c.role = body.role; c.role_name = ROLE[body.role]; c.assignee = String(body.assignee).trim();
+      c.task_created = true; c.task_note = String(body.note || '').trim();
+      if (['new', 'reviewed'].includes(c.status)) c.status = 'pushed';
+      c.status_name = STATUS[c.status]; c.pushed_at = c.pushed_at || new Date().toISOString();
+      c.escalation_due_at = due.toISOString();
+      c.timeline.push(tsLine(new Date().toISOString(), 'task', '已创建处理任务，责任人：' + c.assignee + '（' + c.role_name + '）', { note: c.task_note }));
+      audits.unshift({ ts: new Date().toISOString(), user: App.me.email, role: App.me.role, action: 'case.task', target: c.id, detail: '责任人 ' + c.assignee });
+      return c;
+    }],
     ['POST', /^\/cases\/([^/]+)\/ack$/, (m, body) => {
       const c = findCase(m[1]);
       if (!c) throw new ApiError('工单不存在', 404);
-      if (closed(c.status) || c.status === 'acked') throw new ApiError('工单已闭环或已接单', 409);
+      if (closed(c.status) || c.status === 'acked') throw new ApiError('工单已完成或已接单', 409);
       c.status = 'acked'; c.status_name = STATUS.acked;
       c.timeline.push(tsLine(new Date().toISOString(), 'acked', ((body && body.operator) || '演示用户') + ' 接单', body || {}));
       pushes.unshift({ case_id: c.id, channel: 'app', role: c.role, role_name: c.role_name, recipient: c.assignee, title: c.station_name + ' · ' + c.event_name, body: '接单确认', status: 'acked', detail: '', sent_at: new Date().toISOString(), latency_ms: 0 });
@@ -2314,14 +3053,14 @@ const DEMO = (() => {
     ['POST', /^\/cases\/([^/]+)\/photos$/, (m, body) => {
       if (!findCase(m[1])) throw new ApiError('工单不存在', 404);
       const file = body.get('file');
-      if (!file || !file.size) throw new ApiError('请选择处置照片', 400);
+      if (!file || !file.size) throw new ApiError('请选择处理照片', 400);
       return { photo_url: '/uploads/cases/' + m[1] + '/after-demo.' + file.name.split('.').pop() };
     }],
     ['POST', /^\/cases\/([^/]+)\/handle$/, (m, body) => {
       const c = findCase(m[1]);
       if (!c) throw new ApiError('工单不存在', 404);
-      if (closed(c.status)) throw new ApiError('工单已闭环', 409);
-      if (!body || !(body.photo_url || body.photo_base64)) throw new ApiError('缺少处置照片', 422);
+      if (closed(c.status)) throw new ApiError('工单已完成', 409);
+      if (!body || !(body.photo_url || body.photo_base64)) throw new ApiError('缺少处理照片', 422);
       if (String(body.photo_base64).length > 8000000) throw new ApiError('图片过大', 413);
       if (body.note && String(body.note).length > 200) throw new ApiError('note 超过 200 字', 422);
       const score = c.id === 'C-2407' ? 0.47 : 0.91;
@@ -2329,15 +3068,15 @@ const DEMO = (() => {
       c.verify = { passed, score, reason: passed ? '现场已清理，复检未再检出目标。' : '复检仍检出桶口溢出，需继续整改。' };
       c.status = passed ? 'verified' : 'rejected';
       c.status_name = STATUS[c.status];
-      c.timeline.push(tsLine(new Date().toISOString(), 'handled', '回传处置照片，复检' + (passed ? '通过' : '未通过') + '（' + score + '）', { score, note: body.note || '' }));
-      c.timeline.push(tsLine(new Date().toISOString(), passed ? 'verified' : 'rejected', passed ? '工单转已核销' : '工单转回退整改，重新计时并再次推送', {}));
+      c.timeline.push(tsLine(new Date().toISOString(), 'handled', '回传处理照片，复检' + (passed ? '通过' : '未通过') + '（' + score + '）', { score, note: body.note || '' }));
+      c.timeline.push(tsLine(new Date().toISOString(), passed ? 'verified' : 'rejected', passed ? '验收通过，工单完成' : '验收未通过，已通知负责人重新处理', {}));
       audits.unshift({ ts: new Date().toISOString(), user: 'demo@local', role: c.role, action: 'handle', target: c.id, detail: '回传照片，复检' + (passed ? '通过' : '未通过') });
       return { case_id: c.id, passed, score, reason: c.verify.reason, case: { status: c.status } };
     }],
     ['POST', /^\/cases\/([^/]+)\/escalate$/, (m, body) => {
       const c = findCase(m[1]);
       if (!c) throw new ApiError('工单不存在', 404);
-      if (closed(c.status)) throw new ApiError('工单已闭环', 409);
+      if (closed(c.status)) throw new ApiError('工单已完成', 409);
       const next = c.level === 'P2' ? 'P1' : 'P0';
       const prev = c.level;
       c.level = next;
@@ -2345,7 +3084,7 @@ const DEMO = (() => {
       c.status = 'escalated'; c.status_name = STATUS.escalated;
       const newRole = next === 'P0' ? 'property' : 'grid';
       c.role = newRole; c.role_name = ROLE[newRole];
-      c.timeline.push(tsLine(new Date().toISOString(), 'escalated', '人工升级 ' + prev + ' → ' + next + (body && body.reason ? '：' + body.reason : ''), body || {}));
+      c.timeline.push(tsLine(new Date().toISOString(), 'escalated', '催办 ' + prev + ' → ' + next + (body && body.reason ? '：' + body.reason : ''), body || {}));
       c.escalation_due_at = AHEAD(30);
       audits.unshift({ ts: new Date().toISOString(), user: 'demo@local', role: 'property', action: 'escalate', target: c.id, detail: prev + ' → ' + next });
       return c;
@@ -2428,94 +3167,172 @@ const DEMO = (() => {
    SVG 图表（无外部依赖）
    ============================================================ */
 
+let chartUid = 0;
+
 function barChart(hourly, opts = {}) {
-  const data = Array.isArray(hourly) && hourly.length === 24 ? hourly : new Array(24).fill(0);
-  const W = opts.width || 720, H = opts.height || 186;
-  const x0 = 30, x1 = W - 10, y0 = 14, y1 = H - 38;
-  const max = Math.max.apply(null, data.concat([1]));
+  const source = Array.isArray(hourly) && hourly.length === 24 ? hourly : new Array(24).fill(0);
+  const data = source.map(v => Math.max(0, Number(v) || 0));
+  const W = opts.width || 680, H = opts.height || 230;
+  const x0 = 42, x1 = W - 18, y0 = 28, y1 = H - 42;
+  const rawMax = Math.max.apply(null, data.concat([0]));
+  const max = Math.max(4, Math.ceil(rawMax / 4) * 4);
+  const total = data.reduce((sum, v) => sum + v, 0);
+  const peak = Math.max.apply(null, data);
+  const peakHour = data.indexOf(peak);
   const slot = (x1 - x0) / 24;
-  const bw = Math.max(6, slot - 8);
+  const bw = Math.max(7, Math.min(24, slot - 8));
   const curHour = new Date().getHours();
+  const uid = 'bars-' + (++chartUid);
 
   let bars = '';
   data.forEach((v, i) => {
-    const h = v ? Math.max(2, (v / max) * (y1 - y0)) : 0;
+    const h = v ? Math.max(4, (v / max) * (y1 - y0)) : 0;
     const x = x0 + i * slot + (slot - bw) / 2;
     const y = y1 - h;
-    const cls = i === curHour ? 'bar now' : (v ? 'bar' : 'bar dim');
-    bars += '<rect class="' + cls + '" x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(h, 1).toFixed(1) + '"><title>' +
-      pad2(i) + ':00 · ' + v + ' 单</title></rect>';
+    const cls = i === curHour ? 'bar now' : (v === peak && v > 0 ? 'bar peak' : (v ? 'bar' : 'bar dim'));
+    const showValue = v > 0 && (i === curHour || v === peak) ? ' show-value' : '';
+    bars += '<g class="bar-group" tabindex="0" role="img" aria-label="' + pad2(i) + ':00，' + v + ' 单">' +
+      '<title>' + pad2(i) + ':00–' + pad2((i + 1) % 24) + ':00 · ' + v + ' 单</title>' +
+      '<rect class="bar-track" x="' + x.toFixed(1) + '" y="' + y0 + '" width="' + bw.toFixed(1) + '" height="' + (y1 - y0) + '" rx="' + Math.min(5, bw / 2) + '"/>' +
+      '<rect class="' + cls + '" fill="url(#' + uid + ')" x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(h, 1).toFixed(1) + '" rx="' + Math.min(5, bw / 2) + '"/>' +
+      (v > 0 ? '<text class="bar-value' + showValue + '" x="' + (x + bw / 2).toFixed(1) + '" y="' + Math.max(14, y - 8).toFixed(1) + '" text-anchor="middle">' + v + '</text>' : '') +
+      '<rect class="bar-hit" x="' + (x0 + i * slot).toFixed(1) + '" y="' + y0 + '" width="' + slot.toFixed(1) + '" height="' + (y1 - y0) + '"/>' +
+      '</g>';
   });
 
   let ticks = '';
   for (let i = 0; i < 24; i += 3) {
-    ticks += '<text class="tick" x="' + (x0 + i * slot + slot / 2).toFixed(1) + '" y="' + (y1 + 18) + '" text-anchor="middle">' + pad2(i) + '</text>';
+    ticks += '<text class="tick' + (i === curHour ? ' now-tick' : '') + '" x="' + (x0 + i * slot + slot / 2).toFixed(1) + '" y="' + (y1 + 20) + '" text-anchor="middle">' + pad2(i) + '</text>';
   }
 
-  const grid = [0, 0.5, 1].map(p => {
+  const grid = [0, 0.25, 0.5, 0.75, 1].map(p => {
     const y = y1 - p * (y1 - y0);
     return '<line class="axis" x1="' + x0 + '" y1="' + y.toFixed(1) + '" x2="' + x1 + '" y2="' + y.toFixed(1) + '"/>' +
-      '<text class="tick" x="' + (x0 - 8) + '" y="' + (y + 3).toFixed(1) + '" text-anchor="end">' + Math.round(max * p) + '</text>';
+      '<text class="tick" x="' + (x0 - 10) + '" y="' + (y + 3).toFixed(1) + '" text-anchor="end">' + Math.round(max * p) + '</text>';
   }).join('');
 
-  return '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(opts.label || '24 小时事件分布') + '">' +
+  return '<div class="bar-chart"><div class="chart-highlights">' +
+    '<span>今日累计 <b>' + num(total) + '</b> 单</span>' +
+    '<span>最忙时段 <b>' + (peak > 0 ? pad2(peakHour) + ':00' : '—') + '</b></span>' +
+    '<span>当前小时 <b>' + num(data[curHour]) + '</b> 单</span></div>' +
+    '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(opts.label || '24 小时事件分布') + '">' +
+    '<defs><linearGradient id="' + uid + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4E8E73"/><stop offset="1" stop-color="#245B48"/></linearGradient></defs>' +
     grid + bars + ticks +
-    '<text class="tick" x="' + x0 + '" y="' + (H - 6) + '">小时</text>' +
-    '<text class="tick" x="' + x1 + '" y="' + (H - 6) + '" text-anchor="end">单位：单</text>' +
-    '</svg>';
+    '<text class="tick" x="' + x0 + '" y="' + (H - 7) + '">时间 / 小时</text>' +
+    '<text class="tick" x="' + x1 + '" y="' + (H - 7) + '" text-anchor="end">单位：单</text>' +
+    '</svg></div>';
+}
+
+function smoothChartPath(points) {
+  if (!points.length) return '';
+  if (points.length === 1) return 'M ' + points[0].x + ' ' + points[0].y;
+  let d = 'M ' + points[0].x.toFixed(1) + ' ' + points[0].y.toFixed(1);
+  for (let i = 0; i < points.length - 1; i++) {
+    const p0 = points[i - 1] || points[i], p1 = points[i], p2 = points[i + 1], p3 = points[i + 2] || p2;
+    const c1x = p1.x + (p2.x - p0.x) / 6, c1y = p1.y + (p2.y - p0.y) / 6;
+    const c2x = p2.x - (p3.x - p1.x) / 6, c2y = p2.y - (p3.y - p1.y) / 6;
+    d += ' C ' + c1x.toFixed(1) + ' ' + c1y.toFixed(1) + ', ' + c2x.toFixed(1) + ' ' + c2y.toFixed(1) + ', ' + p2.x.toFixed(1) + ' ' + p2.y.toFixed(1);
+  }
+  return d;
 }
 
 function lineChart(series, opts = {}) {
   const list = Array.isArray(series) ? series : [];
-  const W = 720, H = 210;
-  const x0 = 34, x1 = W - 12, y0 = 16, y1 = 168;
+  const W = opts.width || 900, H = opts.height || 270;
+  const x0 = 48, x1 = W - 26, y0 = 30, y1 = H - 52;
   const n = list.reduce((m, s) => Math.max(m, (s.samples || []).length), 0) || 1;
+  const uid = 'trend-' + (++chartUid);
+  const colors = ['var(--forest)', 'var(--forest-2)', 'var(--clay)', 'var(--sand)', 'var(--ink-3)', 'var(--amber)'];
 
-  let grid = '';
+  let defs = '', grid = '';
   [0, 0.25, 0.5, 0.75, 1].forEach(p => {
     const y = y1 - p * (y1 - y0);
     grid += '<line class="axis" x1="' + x0 + '" y1="' + y.toFixed(1) + '" x2="' + x1 + '" y2="' + y.toFixed(1) + '"/>' +
-      '<text class="tick" x="' + (x0 - 8) + '" y="' + (y + 3).toFixed(1) + '" text-anchor="end">' + Math.round(p * 100) + '%</text>';
+      '<text class="tick" x="' + (x0 - 10) + '" y="' + (y + 3).toFixed(1) + '" text-anchor="end">' + Math.round(p * 100) + '%</text>';
   });
 
   const th = opts.threshold;
   if (typeof th === 'number') {
     const y = y1 - th * (y1 - y0);
-    grid += '<line class="axis" x1="' + x0 + '" y1="' + y.toFixed(1) + '" x2="' + x1 + '" y2="' + y.toFixed(1) + '" stroke-dasharray="3 3"/>' +
-      '<text class="tick" x="' + (x0 + 4) + '" y="' + (y - 6).toFixed(1) + '">阈值 ' + Math.round(th * 100) + '%</text>';
+    grid += '<line class="threshold-line" x1="' + x0 + '" y1="' + y.toFixed(1) + '" x2="' + x1 + '" y2="' + y.toFixed(1) + '"/>' +
+      '<rect class="threshold-bg" x="' + (x1 - 88) + '" y="' + (y - 19).toFixed(1) + '" width="88" height="18" rx="7"/>' +
+      '<text class="threshold-text" x="' + (x1 - 8) + '" y="' + (y - 6).toFixed(1) + '" text-anchor="end">清运提醒 ' + Math.round(th * 100) + '%</text>';
   }
 
   let lines = '';
   list.forEach((s, si) => {
     const samples = s.samples || [];
-    const pts = samples.map((p, i) => {
+    const points = samples.map((p, i) => {
       const x = x0 + (n === 1 ? 0 : (i / (n - 1)) * (x1 - x0));
-      const v = Math.max(0, Math.min(1, p.v));
+      const v = Math.max(0, Math.min(1, Number(p.v) || 0));
       const y = y1 - v * (y1 - y0);
-      return x.toFixed(1) + ',' + y.toFixed(1);
-    }).join(' ');
-    lines += '<polyline class="line line-' + (si % 6) + '" points="' + pts + '"/>';
-    const last = samples[samples.length - 1];
-    if (last) {
-      const x = x1, y = y1 - Math.max(0, Math.min(1, last.v)) * (y1 - y0);
-      lines += '<circle class="dot line-' + (si % 6) + '" cx="' + x + '" cy="' + y.toFixed(1) + '" r="2.6"/>';
-    }
+      return { x, y, v, t: p.t };
+    });
+    if (!points.length) return;
+    const d = smoothChartPath(points);
+    const first = points[0], last = points[points.length - 1];
+    const area = d + ' L ' + last.x.toFixed(1) + ' ' + y1 + ' L ' + first.x.toFixed(1) + ' ' + y1 + ' Z';
+    defs += '<linearGradient id="' + uid + '-' + si + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + colors[si % 6] + '" stop-opacity=".18"/><stop offset="1" stop-color="' + colors[si % 6] + '" stop-opacity="0"/></linearGradient>';
+    lines += '<g class="series series-' + si + '" data-series="' + si + '">' +
+      '<path class="area" fill="url(#' + uid + '-' + si + ')" d="' + area + '"/>' +
+      '<path class="line line-' + (si % 6) + '" d="' + d + '"><title>' + esc(s.station_name || s.station_id) + '</title></path>' +
+      points.map(p => '<circle class="point" stroke="' + colors[si % 6] + '" cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="3"><title>' + esc(s.station_name || s.station_id) + ' · ' + hm(p.t) + ' · ' + pct(p.v) + '</title></circle>').join('') +
+      '<circle class="dot line-' + (si % 6) + '" cx="' + last.x.toFixed(1) + '" cy="' + last.y.toFixed(1) + '" r="4"><title>' + esc(s.station_name || s.station_id) + ' · 最新 ' + pct(last.v) + '</title></circle>' +
+      '</g>';
   });
 
-  const first = list[0] && list[0].samples && list[0].samples[0];
-  const lastS = list[0] && list[0].samples && list[0].samples[list[0].samples.length - 1];
-  const xl = first && lastS
-    ? '<text class="tick" x="' + x0 + '" y="' + (y1 + 18) + '">' + hm(first.t) + '</text><text class="tick" x="' + x1 + '" y="' + (y1 + 18) + '" text-anchor="end">' + hm(lastS.t) + '</text>'
-    : '';
+  const firstSeries = list.find(s => (s.samples || []).length);
+  let xl = '';
+  if (firstSeries) {
+    [0, 0.25, 0.5, 0.75, 1].forEach(p => {
+      const samples = firstSeries.samples;
+      const index = Math.min(samples.length - 1, Math.round((samples.length - 1) * p));
+      const x = x0 + p * (x1 - x0);
+      xl += '<text class="tick" x="' + x.toFixed(1) + '" y="' + (y1 + 23) + '" text-anchor="' + (p === 0 ? 'start' : p === 1 ? 'end' : 'middle') + '">' + hm(samples[index].t) + '</text>';
+    });
+  }
 
-  return '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(opts.label || '站点负荷时序') + '">' +
-    grid + lines + xl + '</svg>';
+  return '<div class="trend-chart"><svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(opts.label || '站点装满程度变化') + '">' +
+    '<defs>' + defs + '</defs>' + grid + lines + xl +
+    '<text class="tick" x="' + x0 + '" y="' + (H - 8) + '">过去 24 小时</text>' +
+    '<text class="tick" x="' + x1 + '" y="' + (H - 8) + '" text-anchor="end">点击图例可显示或隐藏站点</text>' +
+    '</svg></div>';
 }
 
 function chartLegend(series) {
-  return '<div class="chart-legend">' + (series || []).map((s, i) =>
-    '<span><i class="line-' + (i % 6) + '"></i>' + esc(s.station_name || s.station_id) + '</span>'
-  ).join('') + '</div>';
+  return '<div class="chart-legend" aria-label="站点图例">' + (series || []).map((s, i) => {
+    const samples = s.samples || [];
+    const last = samples[samples.length - 1];
+    return '<button type="button" class="legend-item" data-act="chart-series" data-series="' + i + '" aria-pressed="true" aria-label="显示或隐藏' + esc(s.station_name || s.station_id) + '">' +
+      '<i class="line-' + (i % 6) + '"></i><span>' + esc(s.station_name || s.station_id) + '</span><b>' + (last ? pct(last.v) : '—') + '</b></button>';
+  }).join('') + '</div>';
+}
+
+function categoryChart(list) {
+  const rows = (list || []).map(c => Object.assign({}, c, { count: Math.max(0, Number(c.count) || 0) })).filter(c => c.count > 0);
+  const total = rows.reduce((sum, c) => sum + c.count, 0);
+  if (!total) return emptyPanel('暂无类别数据');
+  const colors = ['var(--forest)', 'var(--clay)', 'var(--amber)', 'var(--sand)', 'var(--forest-2)', 'var(--ink-3)'];
+  const circumference = 2 * Math.PI * 58;
+  let offset = 0;
+  const segments = rows.map((c, i) => {
+    const length = c.count / total * circumference;
+    const circle = '<circle class="donut-segment" cx="80" cy="80" r="58" stroke="' + colors[i % 6] + '" stroke-dasharray="' + length.toFixed(2) + ' ' + (circumference - length).toFixed(2) + '" stroke-dashoffset="' + (-offset).toFixed(2) + '"><title>' + esc(c.event_name || c.event_type) + ' · ' + c.count + ' 单 · ' + Math.round(c.count / total * 100) + '%</title></circle>';
+    offset += length;
+    return circle;
+  }).join('');
+  return '<div class="category-chart">' +
+    '<svg class="donut" viewBox="0 0 160 160" role="img" aria-label="问题类别占比，共 ' + total + ' 单">' +
+    '<circle class="donut-base" cx="80" cy="80" r="58"/>' +
+    '<g transform="rotate(-90 80 80)">' + segments + '</g>' +
+    '<text class="donut-total" x="80" y="77" text-anchor="middle">' + num(total) + '</text>' +
+    '<text class="donut-label" x="80" y="98" text-anchor="middle">问题总数</text></svg>' +
+    '<div class="category-list">' + rows.map((c, i) =>
+      '<div class="category-item">' + eventArt(c.event_type) +
+      '<div class="category-copy"><div><b>' + esc(c.event_name || c.event_type) + '</b><span>' + num(c.count) + ' 单 · 平均可信度 ' + pct(c.avg_confidence) + '</span></div>' +
+      '<span class="category-meter"><i style="width:' + (c.count / total * 100).toFixed(1) + '%;background:' + colors[i % 6] + '"></i></span></div>' +
+      '<b class="category-share">' + Math.round(c.count / total * 100) + '%</b></div>'
+    ).join('') + '</div></div>';
 }
 
 function siteMap(stations) {
@@ -2546,18 +3363,44 @@ function siteMap(stations) {
     const flip = x > W - 130;
     const lx = flip ? x - 18 : x + 18;
     const anchor = flip ? 'end' : 'start';
+    const X = x.toFixed(1), Y = y.toFixed(1);
+    const coord = (39.9980 + (H - y) / H * 0.0040).toFixed(4) + 'N ' + (116.4680 + x / W * 0.0040).toFixed(4) + 'E';
     body += '<g class="' + cls + '" data-act="open-station" data-id="' + esc(s.id) + '" role="button" tabindex="0" aria-label="' + esc(s.name) + '">' +
-      '<circle class="ring" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="14"/>' +
-      '<circle class="core" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="3.4"/>' +
-      '<text x="' + lx.toFixed(1) + '" y="' + (flipY ? y + 22 : y - 4).toFixed(1) + '" text-anchor="' + anchor + '">' + esc(s.name) + '</text>' +
-      '<text class="code" x="' + lx.toFixed(1) + '" y="' + (flipY ? y + 36 : y + 10).toFixed(1) + '" text-anchor="' + anchor + '">' + esc(s.code || s.id) + ' · ' + pct(Number(s.fill_ratio)) + (off ? ' · 离线' : '') + '</text>' +
+      '<circle class="pulse" cx="' + X + '" cy="' + Y + '" r="10"/>' +
+      '<circle class="pulse delay" cx="' + X + '" cy="' + Y + '" r="10"/>' +
+      '<circle class="ring" cx="' + X + '" cy="' + Y + '" r="13"/>' +
+      '<line class="tick" x1="' + (x - 20).toFixed(1) + '" y1="' + Y + '" x2="' + (x - 15).toFixed(1) + '" y2="' + Y + '"/>' +
+      '<line class="tick" x1="' + (x + 15).toFixed(1) + '" y1="' + Y + '" x2="' + (x + 20).toFixed(1) + '" y2="' + Y + '"/>' +
+      '<line class="tick" x1="' + X + '" y1="' + (y - 20).toFixed(1) + '" x2="' + X + '" y2="' + (y - 15).toFixed(1) + '"/>' +
+      '<line class="tick" x1="' + X + '" y1="' + (y + 15).toFixed(1) + '" x2="' + X + '" y2="' + (y + 20).toFixed(1) + '"/>' +
+      '<circle class="core" cx="' + X + '" cy="' + Y + '" r="3.4"/>' +
+      '<text class="label" x="' + lx.toFixed(1) + '" y="' + (flipY ? y + 22 : y - 4).toFixed(1) + '" text-anchor="' + anchor + '">' + esc(s.name) + '</text>' +
+      '<text class="code" x="' + lx.toFixed(1) + '" y="' + (flipY ? y + 36 : y + 10).toFixed(1) + '" text-anchor="' + anchor + '">' + coord + '</text>' +
       (s.open_cases ? '<text class="alert" x="' + (x + 11).toFixed(1) + '" y="' + (y - 10).toFixed(1) + '" text-anchor="middle">' + s.open_cases + '</text>' : '') +
       '</g>';
   });
 
-  return '<svg class="map" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="站点分布示意（坐标为演示数据）">' +
-    '<rect x="0.5" y="0.5" width="' + (W - 1) + '" height="' + (H - 1) + '" fill="none" stroke="none"/>' +
-    body + '</svg>';
+  let grid = '';
+  for (let gx = 68; gx < W; gx += 86) {
+    grid += '<line class="hud-grid" x1="' + gx + '" y1="0" x2="' + gx + '" y2="' + H + '"/>' +
+      '<text class="hud-coord" x="' + (gx + 3) + '" y="12">' + (116.4680 + gx / W * 0.0040).toFixed(4) + '</text>';
+  }
+  for (let gy = 62; gy < H; gy += 76) {
+    grid += '<line class="hud-grid" x1="0" y1="' + gy + '" x2="' + W + '" y2="' + gy + '"/>' +
+      '<text class="hud-coord" x="4" y="' + (gy - 4) + '">' + (39.9980 + (H - gy) / H * 0.0040).toFixed(4) + '</text>';
+  }
+
+  return '<div class="sat-map">' +
+    '<img class="sat-img" src="/static/community-satellite.jpg" alt="小区卫星图层">' +
+    '<div class="sat-scan"></div><div class="sat-vignette"></div>' +
+    '<svg class="map" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="站点卫星定位分布">' +
+      grid +
+      '<path class="hud-corner" d="M8 26V8H26 M' + (W - 26) + ' 8H' + (W - 8) + 'V26 M8 ' + (H - 26) + 'V' + (H - 8) + 'H26 M' + (W - 26) + ' ' + (H - 8) + 'H' + (W - 8) + 'V' + (H - 26) + '"/>' +
+      '<line class="hud-cross" x1="' + (W / 2) + '" y1="0" x2="' + (W / 2) + '" y2="' + H + '"/>' +
+      '<line class="hud-cross" x1="0" y1="' + (H / 2) + '" x2="' + W + '" y2="' + (H / 2) + '"/>' +
+      body +
+      '<text class="hud-badge" x="' + (W - 12) + '" y="' + (H - 12) + '" text-anchor="end">LIVE · 39.9990N 116.4700E · ZOOM 18</text>' +
+    '</svg></div>';
 }
 
 function fillBar(ratio, hot) {
@@ -2570,9 +3413,9 @@ function fillBar(ratio, hot) {
 function rankRows(rows) {
   const max = rows.reduce((m, r) => Math.max(m, r.value), 1);
   return '<div class="rank">' + rows.map(r =>
-    '<div class="rank-row"><span class="name">' + esc(r.name) + '</span>' +
+    '<button type="button" class="rank-row" data-act="open-station" data-id="' + esc(r.id) + '" aria-label="查看' + esc(r.name) + '详情"><span class="name">' + esc(r.name) + '</span>' +
     '<span class="bar-track"><i style="width:' + ((r.value / max) * 100).toFixed(0) + '%"></i></span>' +
-    '<span class="n">' + esc(r.label || r.value) + '</span></div>'
+    '<span class="n">' + esc(r.label || r.value) + '</span></button>'
   ).join('') + '</div>';
 }
 
@@ -2669,26 +3512,47 @@ function loading(label) {
 }
 
 function errorPanel(e, retryAct) {
-  return '<div class="notice" role="alert"><b>接口请求失败</b><span>' + esc(apiErrorText(e)) + '</span>' +
+  return '<div class="notice error-notice" role="alert">' +
+    '<img class="error-art" src="/static/assets/huitong/error-state.webp" alt="" width="56" height="48">' +
+    '<b>接口请求失败</b><span>' + esc(apiErrorText(e)) + '</span>' +
     (retryAct ? '<button class="btn small" data-act="' + retryAct + '">重试</button>' : '') + '</div>';
 }
 
-function emptyPanel(title, note) {
-  return '<div class="empty"><b>' + esc(title) + '</b>' + esc(note || '') + '</div>';
+function emptyPanel(title, note, art) {
+  const image = art || 'empty-state.webp';
+  return '<div class="empty">' +
+    '<img class="empty-art" src="/static/assets/huitong/' + esc(image) + '" alt="" width="156" height="120" loading="lazy">' +
+    '<b>' + esc(title) + '</b><span>' + esc(note || '') + '</span></div>';
+}
+
+function eventArt(type) {
+  const assets = {
+    overflow: 'overflow', litter: 'ground-litter', mixed_waste: 'mixed-waste',
+    dumping: 'illegal-dumping', fire: 'fire', smoke: 'smoke'
+  };
+  const key = assets[type];
+  return key ? '<img class="event-art" src="/static/assets/huitong/event-' + key + '.webp" alt="" width="52" height="52" loading="eager" draggable="false">' : '';
 }
 
 function stateTag(status) {
-  return '<span class="state" data-tone="' + (TONE[status] || 'muted') + '"><i></i>' + esc(STATUS[status] || status || '—') + '</span>';
+  const assets = {
+    new: 'processing', reviewed: 'processing', pushed: 'online', acked: 'processing',
+    resolved: 'processing', verified: 'completed', rejected: 'overtime',
+    suppressed: 'offline-cache', escalated: 'overtime', closed: 'completed'
+  };
+  const art = assets[status]
+    ? '<img class="state-art" src="/static/assets/huitong/state-' + assets[status] + '.webp" alt="" width="14" height="14">'
+    : '<i></i>';
+  return '<span class="state" data-tone="' + (TONE[status] || 'muted') + '">' + art + esc(STATUS[status] || status || '—') + '</span>';
 }
 
 function levelTag(level) {
-  return '<span class="lvl" data-l="' + esc(level || 'P2') + '">' + esc(level || '—') + '</span>';
-}
-
-function jsonBlock(obj) {
-  let text = '';
-  try { text = JSON.stringify(obj, null, 2); } catch (e) { text = String(obj); }
-  return '<details class="raw"><summary>原始响应</summary><pre class="json">' + esc(text) + '</pre></details>';
+  const assets = { P0: 'critical', P1: 'high', P2: 'medium' };
+  const names = { P0: '紧急', P1: '优先', P2: '普通' };
+  const art = assets[level]
+    ? '<img class="level-art" src="/static/assets/huitong/level-' + assets[level] + '.webp" alt="" width="15" height="15">'
+    : '';
+  return '<span class="lvl" data-l="' + esc(level || 'P2') + '">' + art + '<span>' + esc(names[level] || level || '—') + '</span></span>';
 }
 
 function kvBlock(pairs) {
@@ -2711,19 +3575,42 @@ function readFileAsDataURL(file) {
 
 const ACT = window.ACT || (window.ACT = {});
 
+ACT['chart-series'] = (d, btn) => {
+  const panel = btn && btn.closest('.panel');
+  const target = panel && panel.querySelector('.series-' + d.series);
+  if (!target) return;
+  const muted = target.classList.toggle('is-muted');
+  btn.setAttribute('aria-pressed', String(!muted));
+};
+
 function demoNotice(extra) {
   if (API.mode !== 'demo') return '';
-  return '<div class="notice" role="status"><b>演示数据</b><span>' +
-    esc(extra || '当前为内置示例数据，字段结构对齐正式接口文档；数字由示例工单计算，不代表真实运行情况。') +
-    '</span><button class="btn small" data-act="open-panel">连接接口</button></div>';
+  return '<div class="notice demo-notice" role="status">' +
+    '<img class="demo-mascot" src="/static/assets/huitong/mascot.webp" alt="" width="32" height="32"><b>演示数据</b><span>' +
+    esc(extra || '内置示例数据') +
+    '</span><button class="btn small" data-act="open-panel">连接数据</button></div>';
+}
+
+function kpiArt(label) {
+  const asset = ({
+    '待处理工单': 'state-processing.webp', '今日新增': 'event-overflow.webp',
+    '平均通知耗时': 'state-online.webp', '验收通过率': 'state-completed.webp'
+  })[label];
+  return asset ? '<img class="kpi-art" src="/static/assets/huitong/' + asset + '" alt="" width="40" height="40">' : '';
 }
 
 function pageHead(o) {
-  return '<div class="page-head"><div>' +
+  const art = ({
+    overview: 'page-overview.webp', stations: 'page-stations.webp', edge: 'page-edge.webp',
+    frames: 'page-frames.webp', cases: 'page-cases.webp', dispatch: 'page-dispatch.webp', reports: 'page-reports.webp'
+  })[App.view] || 'page-overview.webp';
+  return '<div class="page-head"><div class="page-heading">' +
+    '<img class="page-head-art" src="/static/assets/huitong/' + art + '" alt="" width="84" height="84">' +
+    '<div class="page-heading-copy">' +
     '<p class="eyebrow">' + esc(o.eyebrow || '') + '</p>' +
     '<h1>' + esc(o.title) + '</h1>' +
     (o.lede ? '<p class="lede">' + o.lede + '</p>' : '') +
-    '</div>' +
+    '</div></div>' +
     '<div class="head-actions">' + (o.actions || '') + '</div>' +
     '</div>';
 }
@@ -2736,7 +3623,7 @@ async function viewOverview(el) {
   try {
     ov = await API.get('/overview/dashboard');
   } catch (e) {
-    el.innerHTML = pageHead({ eyebrow: '01 / 总览', title: '城市清运态势' }) + errorPanel(e, 'reload');
+    el.innerHTML = pageHead({ eyebrow: '01 / 总览', title: '社区清运总览' }) + errorPanel(e, 'reload');
     return;
   }
 
@@ -2745,58 +3632,57 @@ async function viewOverview(el) {
 
   const kpis =
     '<div class="kpis">' +
-    '<div class="kpi"><span class="label">未闭环工单</span><b>' + num(stats.open_cases) + '<em>单</em></b><small>含待核销与回退整改工单</small></div>' +
-    '<div class="kpi"><span class="label">今日新增</span><b>' + num(stats.today_cases) + '<em>单</em></b><small>共 ' + num(stats.total_cases) + ' 单，抑制 ' + num(stats.suppressed) + ' 单</small></div>' +
-    '<div class="kpi"><span class="label">推送平均时延</span><b>' + num(stats.push_avg_ms) + '<em>ms</em></b><small>SLA 目标 P0 5s / P1·P2 3s</small></div>' +
-    '<div class="kpi"><span class="label">核销通过率</span><b>' + pct(stats.verify_rate) + '</b><small>通过 ' + num(stats.verify_pass) + ' · 回退 ' + num(stats.verify_fail) + '</small></div>' +
+    '<a class="kpi" href="#/cases" aria-label="查看待处理工单">' + kpiArt('待处理工单') + '<span class="label">待处理工单</span><b>' + num(stats.open_cases) + '<em>单</em></b><span class="kpi-go">查看' + ICON.chevron + '</span></a>' +
+    '<a class="kpi" href="#/reports" aria-label="查看今日新增统计">' + kpiArt('今日新增') + '<span class="label">今日新增</span><b>' + num(stats.today_cases) + '<em>单</em></b><span class="kpi-go">统计' + ICON.chevron + '</span></a>' +
+    '<a class="kpi" href="#/reports?tab=metrics" aria-label="查看通知耗时">' + kpiArt('平均通知耗时') + '<span class="label">平均通知耗时</span><b>' + num(stats.push_avg_ms) + '<em>毫秒</em></b><span class="kpi-go">详情' + ICON.chevron + '</span></a>' +
+    '<a class="kpi" href="#/reports" aria-label="查看验收通过率">' + kpiArt('验收通过率') + '<span class="label">验收通过率</span><b>' + pct(stats.verify_rate) + '</b><span class="kpi-go">统计' + ICON.chevron + '</span></a>' +
     '</div>';
 
   const mapPanel =
-    '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">A</span>站点分布与负荷</h2>' +
-    '<span class="panel-note">在线 ' + onlineCount + '/' + stations.length + ' · 点击站点查看详情</span></div>' +
+    '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">A</span>站点地图</h2>' +
+    '<span class="flex align-c gap8"><span class="panel-note">在线 ' + onlineCount + '/' + stations.length + '</span><a class="panel-link" href="#/stations">管理站点' + ICON.chevron + '</a></span></div>' +
     '<div class="map-box">' + siteMap(stations) +
-    '<div class="map-legend"><span><i></i>正常</span><span><i class="hot"></i>负荷 ≥ 85%</span><span><i class="off"></i>离线</span>' +
-    '<span>角标数字＝未闭环工单数</span></div></div></section>';
+    '<div class="map-legend"><span><i></i>正常</span><span><i class="hot"></i>较满</span><span><i class="off"></i>离线</span>' +
+    '</div></div></section>';
 
   const activePanel =
-    '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">B</span>当前激活事件</h2>' +
-    '<span class="panel-note">按站点 + 类型聚合</span></div>' +
+    '<section class="panel visual-panel" style="--panel-art:url(\'/static/assets/huitong/watercolor-garden-wide.webp\')"><div class="panel-head"><h2 class="panel-title"><span class="idx">B</span>正在处理的问题</h2>' +
+    '<a class="panel-link" href="#/cases">全部问题' + ICON.chevron + '</a></div>' +
     (active.length ? '<div class="ev-list">' + active.map(a =>
-      '<div class="ev"><div class="ev-main"><b>' + esc(a.station_name) + ' · ' + esc(a.event_name) + '</b>' +
-      '<span>' + esc(a.station_id) + ' · 命中 ' + num(a.hits) + ' 帧 · 平均置信 ' + dec(a.avg_confidence) + '</span></div>' +
+      '<button type="button" class="ev" data-act="event-cases" data-station="' + esc(a.station_id) + '" data-event="' + esc(a.event_type) + '">' + eventArt(a.event_type) + '<div class="ev-main"><b>' + esc(a.station_name) + ' · ' + esc(a.event_name) + '</b>' +
+      '<span>发现 ' + num(a.hits) + ' 次</span></div>' +
       '<div class="ev-meta">' + levelTag(a.level || (EVENT[a.event_type] && EVENT[a.event_type].level)) +
-      '<em>' + ago(a.since) + '</em></div></div>').join('') + '</div>'
-      : emptyPanel('当前无激活事件', '所有事件均已闭环或抑制')) +
+      '<em>' + ago(a.since) + '</em></div></button>').join('') + '</div>'
+      : emptyPanel('暂无待处理问题', '发现新问题后会显示在这里')) +
     '</section>';
 
   const pushPanel =
-    '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">C</span>推送通道</h2>' +
+    '<section class="panel visual-panel" style="--panel-art:url(\'/static/assets/huitong/mascot.webp\')"><div class="panel-head"><h2 class="panel-title"><span class="idx">C</span>通知记录</h2>' +
     '<span class="panel-note">最近 ' + pushList.length + ' 条</span></div>' +
     (pushList.length ? '<div class="feed">' + pushList.map(p =>
       '<div class="feed-item' + (p.status === 'failed' ? ' fail' : '') + '"><span class="dot"></span>' +
-      '<div><b>' + esc(p.channel) + ' → ' + esc(p.recipient || p.role_name) + ' · ' + esc(p.title || p.case_id) + '</b>' +
-      '<span>' + esc(p.status || '') + (p.latency_ms ? ' · ' + num(p.latency_ms) + 'ms' : '') + (p.detail ? ' · ' + esc(p.detail) : '') + '</span></div>' +
+      '<div><b>' + esc(p.recipient || p.role_name) + ' · ' + esc(p.title || p.case_id) + '</b>' +
+      '<span>' + esc(p.status === 'sent' ? '已送达' : p.status === 'acked' ? '处理中' : p.status === 'failed' ? '发送失败' : p.status || '') + (p.latency_ms ? ' · ' + num(p.latency_ms) + ' 毫秒' : '') + '</span></div>' +
       '<time>' + ts(p.sent_at) + '</time></div>').join('') + '</div>'
-      : emptyPanel('暂无推送记录')) +
+      : emptyPanel('暂无通知记录')) +
     '</section>';
 
   const chartPanel =
-    '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">D</span>24 小时事件分布</h2>' +
+    '<section class="panel visual-panel" style="--panel-art:url(\'/static/assets/huitong/login-community.webp\')"><div class="panel-head"><h2 class="panel-title"><span class="idx">D</span>24 小时事件分布</h2>' +
     '<span class="panel-note">' + esc(ov.date) + ' · 单位：单</span></div>' +
-    barChart(ov.hourly_cases, { width: 1180, height: 236 }) +
-    '<p class="foot-note">当日按小时汇总建单数量；终色柱为当前小时。根因比例与阈值见运行指标。</p></section>';
+    barChart(ov.hourly_cases, { width: 920, height: 270 }) +
+    '</section>';
 
   const rankRowsData = stations.slice().sort((a, b) => (b.fill_ratio || 0) - (a.fill_ratio || 0))
-    .map(s => ({ name: s.name, value: Math.round((s.fill_ratio || 0) * 100), label: pct(s.fill_ratio) }));
+    .map(s => ({ id: s.id, name: s.name, value: Math.round((s.fill_ratio || 0) * 100), label: pct(s.fill_ratio) }));
   const rankPanel =
-    '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">E</span>站点负荷排行</h2>' +
-    '<span class="panel-note">满溢度</span></div>' +
+    '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">E</span>最需要清运的站点</h2>' +
+    '<a class="panel-link" href="#/stations">全部站点' + ICON.chevron + '</a></div>' +
     (rankRowsData.length ? rankRows(rankRowsData) : emptyPanel('暂无站点数据')) +
-    '<hr class="hr"><p class="foot-note">负荷率来自视觉反推（FILL_SOURCE=vision）或人工校准；' +
-    '≥ 85% 视为临近满溢。</p></section>';
+    '</section>';
 
   const caseRows = (ov.cases || []).slice(0, 8).map(c =>
-    '<tr class="clickable" data-act="open-case" data-id="' + esc(c.id) + '">' +
+    '<tr class="clickable" data-act="open-case" data-id="' + esc(c.id) + '" tabindex="0" role="button" aria-label="查看工单 ' + esc(c.id) + '">' +
     '<td class="mono">' + esc(c.id) + '</td>' +
     '<td><span class="cell-station"><b>' + esc(c.station_name) + '</b><span>' + esc(c.station_id) + '</span></span></td>' +
     '<td>' + esc(c.event_name) + '</td>' +
@@ -2811,18 +3697,18 @@ async function viewOverview(el) {
     '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">F</span>待处理工单</h2>' +
     '<a class="btn small" href="#/cases">全部工单' + ICON.chevron + '</a></div>' +
     (caseRows ? '<div class="tw"><table class="data compact"><thead><tr>' +
-      '<th>工单</th><th>站点</th><th>事件</th><th>等级</th><th>状态</th><th>处置角色</th><th>上报</th><th class="right">升级时限</th>' +
+      '<th>工单</th><th>站点</th><th>事件</th><th>紧急程度</th><th>状态</th><th>负责人</th><th>上报</th><th class="right">处理时限</th>' +
       '</tr></thead><tbody>' + caseRows + '</tbody></table></div>'
-      : emptyPanel('当前没有待处理工单', '新的命中会自动出现在这里')) +
+      : emptyPanel('暂无待处理工单')) +
     '</section>';
 
   el.innerHTML =
     pageHead({
       eyebrow: '01 / 总览',
-      title: '社区清运态势',
+      title: '社区清运总览',
       actions: '<span class="head-meta">' + tsFull(ov.server_time) + ' 更新</span>' +
         '<button class="btn" data-act="reload">' + ICON.refresh + '刷新</button>' +
-        '<button class="btn" data-act="open-panel">' + ICON.terminal + '诊断</button>'
+        '<a class="btn primary" href="#/frames">' + ICON.frames + '图片检测</a>'
     }) +
     demoNotice() +
     kpis +
@@ -2837,10 +3723,10 @@ async function viewOverview(el) {
 const STATIONS = { list: [], q: '', online: '', load: '' };
 
 async function viewStations(el, ctx) {
-  el.innerHTML = loading('正在读取 /stations');
+  el.innerHTML = loading('正在读取站点');
   let list;
   try { list = await API.get('/stations'); }
-  catch (e) { el.innerHTML = pageHead({ eyebrow: '02 / 站点管理', title: '站点与点位' }) + errorPanel(e, 'reload'); return; }
+  catch (e) { el.innerHTML = pageHead({ eyebrow: '02 / 站点管理', title: '垃圾站点' }) + errorPanel(e, 'reload'); return; }
   if (!el.isConnected) return;
   STATIONS.list = Array.isArray(list) ? list : (list.items || []);
   STATIONS.q = ''; STATIONS.online = ''; STATIONS.load = '';
@@ -2852,18 +3738,18 @@ async function viewStations(el, ctx) {
 function stationsShell() {
   return pageHead({
     eyebrow: '02 / 站点管理',
-    title: '站点与点位',
-    lede: '站点是派单与数据范围的最小单位。可在此校准满溢度、查看点位责任人与未闭环工单。',
+    title: '垃圾站点',
+    lede: '查看位置、装满程度和负责人。',
     actions: (can('stationsWrite') ? '<button class="btn" data-act="new-station">' + ICON.plus + '新建站点</button>' : '') +
       '<button class="btn" data-act="reload">' + ICON.refresh + '刷新</button>'
   }) + demoNotice() +
     '<div class="filters">' +
     '<input class="input" id="stQ" type="search" placeholder="搜索站点名称 / 编号 / 地址" aria-label="搜索站点" style="min-width:220px">' +
     '<select class="select" id="stOnline" aria-label="在线状态"><option value="">全部状态</option><option value="1">在线</option><option value="0">离线</option></select>' +
-    '<select class="select" id="stLoad" aria-label="负荷区间"><option value="">全部负荷</option><option value="hot">≥ 85%</option><option value="mid">50%–85%</option><option value="low">&lt; 50%</option></select>' +
+    '<select class="select" id="stLoad" aria-label="装满程度区间"><option value="">全部装满程度</option><option value="hot">≥ 85%</option><option value="mid">50%–85%</option><option value="low">&lt; 50%</option></select>' +
     '<span class="grow"></span><span class="head-meta" id="stCount"></span>' +
     '</div>' +
-    '<div id="stTable"></div>';
+    '<div id="stTable" class="panel visual-panel" style="--panel-art:url(\'/static/assets/huitong/login-community.webp\')"></div>';
 }
 
 function stationRows() {
@@ -2888,10 +3774,10 @@ function paintStations() {
   if (cnt) cnt.textContent = '共 ' + rows.length + ' / ' + STATIONS.list.length + ' 个站点';
   if (!rows.length) { box.innerHTML = emptyPanel('没有匹配的站点', '调整搜索或筛选条件'); return; }
   box.innerHTML = '<div class="tw"><table class="data"><thead><tr>' +
-    '<th>站点</th><th>地址</th><th>状态</th><th>满溢度</th><th class="right">未闭环</th><th>责任人</th><th class="right">预计满溢</th><th class="right">操作</th>' +
+    '<th>站点</th><th>地址</th><th>状态</th><th>装满程度</th><th class="right">待处理</th><th>责任人</th><th class="right">预计装满</th><th class="right">操作</th>' +
     '</tr></thead><tbody>' +
     rows.map(s =>
-      '<tr class="clickable" data-act="open-station" data-id="' + esc(s.id) + '">' +
+      '<tr class="clickable" data-act="open-station" data-id="' + esc(s.id) + '" tabindex="0" role="button" aria-label="查看' + esc(s.name) + '详情">' +
       '<td><span class="cell-station"><b>' + esc(s.name) + '</b><span>' + esc(s.code || s.id) + ' · ' + esc(s.camera || '—') + '</span></span></td>' +
       '<td>' + esc(s.address || '—') + '</td>' +
       '<td>' + (s.online ? '<span class="state" data-tone="ok"><i></i>在线</span>' : '<span class="state" data-tone="danger"><i></i>离线</span>') + '</td>' +
@@ -2900,12 +3786,11 @@ function paintStations() {
       '<td class="typeset">' + esc(s.cleaner || '—') + ' / ' + esc(s.grid_member || '—') + ' / ' + esc(s.property_owner || '—') + '</td>' +
       '<td class="right mono">' + (s.eta_minutes != null ? num(s.eta_minutes) + ' 分' : '—') + '</td>' +
       '<td><div class="actions">' +
-      '<button class="btn small" data-act="fill" data-id="' + esc(s.id) + '">校准</button>' +
+      '<button class="btn small" data-act="fill" data-id="' + esc(s.id) + '">修改</button>' +
       '<button class="btn small ghost" data-act="open-station" data-id="' + esc(s.id) + '">详情</button>' +
       '</div></td></tr>').join('') +
     '</tbody></table></div>' +
-    '<p class="foot-note">责任人顺序：保洁员 / 社区网格员 / 物业。满溢度 ≥ 85% 时标为陶土色。' +
-    '点击行或“详情”打开站点抽屉；校准调用 <code>POST /stations/{id}/fill</code>。</p>';
+    '';
 }
 
 async function openStation(id) {
@@ -2925,26 +3810,24 @@ async function openStation(id) {
       kvBlock([
         ['站点编号', esc(s.code || s.id), 'mono'],
         ['地址', esc(s.address || '—')],
-        ['相机 / 边缘设备', esc(s.camera || '—') + ' · ' + esc(s.edge_device || '—'), 'mono'],
-        ['责任人', esc(s.cleaner || '—') + '（保洁） / ' + esc(s.grid_member || '—') + '（网格） / ' + esc(s.property_owner || '—') + '（物业）'],
-        ['未闭环工单', num(s.open_cases) + ' 单'],
-        ['预计满溢', s.eta_minutes != null ? num(s.eta_minutes) + ' 分钟' : '—'],
-        ['拉流地址', esc(s.rtsp_url || '—'), 'mono'],
-        ['时段', esc(s.phase || '—'), 'mono']
+        ['相机 / 检测设备', esc(s.camera || '—') + ' · ' + esc(s.edge_device || '—'), 'mono'],
+        ['负责人', esc(s.cleaner || '—') + '（保洁） / ' + esc(s.grid_member || '—') + '（网格） / ' + esc(s.property_owner || '—') + '（物业）'],
+        ['待处理工单', num(s.open_cases) + ' 单'],
+        ['预计多久后装满', s.eta_minutes != null ? num(s.eta_minutes) + ' 分钟' : '—'],
+        ['当前时段', esc(s.phase || '—')]
       ]) +
       '<hr class="hr">' +
-      '<p class="subhead">边缘节点</p>' +
+      '<p class="subhead">设备状态</p>' +
       (edgeRow ? kvBlock([
-        ['在线', edgeRow.online ? '是' : '否'],
-        ['帧 / 帧率', num(edgeRow.frames) + ' · ' + dec(edgeRow.fps, 1) + ' fps'],
-        ['推理时延', num(edgeRow.infer_ms_avg) + ' ms'],
-        ['缓存积压', num(edgeRow.backlog) + ' 帧'],
-        ['最近帧', ts(edgeRow.last_frame_at)]
-      ]) : '<p class="muted" style="font-size:12px">未取得该站点的边缘状态。</p>') +
+        ['在线状态', edgeRow.online ? '在线' : '离线'],
+        ['已处理图片', num(edgeRow.frames) + ' 张'],
+        ['平均检测耗时', num(edgeRow.infer_ms_avg) + ' 毫秒'],
+        ['等待上传', num(edgeRow.backlog) + ' 张'],
+        ['最近图片', ts(edgeRow.last_frame_at)]
+      ]) : '<p class="muted" style="font-size:12px">暂时没有这台设备的状态。</p>') +
       '<hr class="hr">' +
-      '<p class="subhead">可执行操作</p>' +
-      '<p class="foot-note">校准写入 <code>POST /stations/{id}/fill</code>（source=manual）；' +
-      '拉流启停写入 <code>POST /stations/{id}/stream/{start|stop}</code>；停用为软删除，历史保留。</p>';
+      '<p class="subhead">操作</p>' +
+      '';
     openDrawer({
       eyebrow: 'STATION / ' + esc(s.id),
       title: esc(s.name),
@@ -2952,8 +3835,8 @@ async function openStation(id) {
       body,
       foot: '<button class="btn" data-act="goto-cases" data-id="' + esc(s.id) + '">该站点工单</button>' +
         '<button class="btn" data-act="stream" data-id="' + esc(s.id) + '" data-on="' + (s.online ? '0' : '1') + '">' +
-        (s.online ? '停止拉流' : '启动拉流') + '</button>' +
-        '<button class="btn primary" data-act="fill" data-id="' + esc(s.id) + '">校准满溢度</button>'
+        (s.online ? '停止画面' : '启动画面') + '</button>' +
+        '<button class="btn primary" data-act="fill" data-id="' + esc(s.id) + '">修改装满程度</button>'
     });
   } catch (e) {
     openDrawer({ title: '站点详情', eyebrow: 'STATION', body: errorPanel(e) });
@@ -2976,7 +3859,7 @@ ACT['stream'] = async (d) => {
   const on = d.on === '1';
   try {
     await API.post('/stations/' + encodeURIComponent(d.id) + '/stream/' + (on ? 'start' : 'stop'));
-    toast((on ? '已启动拉流：' : '已停止拉流：') + d.id);
+    toast((on ? '已启动画面：' : '已停止画面：') + d.id);
     closeDrawer();
     route(true);
   } catch (e) { toast(apiErrorText(e), true); }
@@ -2985,16 +3868,15 @@ ACT['stream'] = async (d) => {
 ACT['fill'] = (d) => {
   const s = STATIONS.list.find(x => x.id === d.id) || {};
   openModal({
-    title: '人工满溢校准',
+    title: '修改装满程度',
     body:
-      '<p class="foot-note" style="margin-top:0">写入 <code>POST /stations/' + esc(d.id) + '/fill</code>，' +
-      'body <code>{fill_ratio, note?}</code>，同时生成 source=manual 的采样。</p>' +
-      '<label class="field"><span>满溢度（0–100%）</span>' +
+      '' +
+      '<label class="field"><span>装满程度（0–100%）</span>' +
       '<input id="fillRange" type="range" min="0" max="100" step="1" value="' + Math.round((s.fill_ratio || 0) * 100) + '">' +
-      '<em>当前读数 <b id="fillVal">' + pct(s.fill_ratio) + '</b>；90% 以上视为临近满溢。</em></label>' +
-      '<label class="field"><span>备注（可选）</span><input id="fillNote" type="text" maxlength="80" placeholder="如：现场人工复核，桶内已近桶口"></label>',
+      '<em>当前读数 <b id="fillVal">' + pct(s.fill_ratio) + '</b></em></label>' +
+      '<label class="field"><span>备注</span><input id="fillNote" type="text" maxlength="80" placeholder="如：现场人工复核，桶内已近桶口"></label>',
     foot: '<button class="btn" data-act="close-modal">取消</button>' +
-      '<button class="btn primary" data-act="fill-submit" data-id="' + esc(d.id) + '">提交校准</button>'
+      '<button class="btn primary" data-act="fill-submit" data-id="' + esc(d.id) + '">提交修改</button>'
   });
   const r = $('#fillRange');
   if (r) r.addEventListener('input', () => { $('#fillVal').textContent = r.value + '%'; });
@@ -3007,7 +3889,7 @@ ACT['fill-submit'] = async (d) => {
   try {
     await API.post('/stations/' + encodeURIComponent(d.id) + '/fill', { fill_ratio: v, note: note && note.value ? note.value : undefined });
     closeModal();
-    toast('已校准 ' + d.id + ' 满溢度 ' + pct(v));
+    toast('已修改 ' + d.id + ' 装满程度 ' + pct(v));
     route(true);
   } catch (e) { toast(apiErrorText(e), true); }
 };
@@ -3016,12 +3898,12 @@ ACT['new-station'] = () => {
   openDrawer({
     eyebrow: 'STATION / NEW',
     title: '接入新点位',
-    body: '<p class="foot-note" style="margin-top:0">写入 <code>POST /stations</code>；编号由服务端生成（HT-00X），社区取当前账号所属社区。</p>' +
+    body: '' +
       '<label class="field"><span>站点名称</span><input id="nsName" type="text" placeholder="如：北门垃圾分类房" maxlength="24"></label>' +
       '<label class="field"><span>地址</span><input id="nsAddr" type="text" placeholder="如：北门内侧 2 米" maxlength="40"></label>' +
       '<div class="grid even" style="gap:12px">' +
       '<label class="field"><span>相机编号</span><input id="nsCam" type="text" placeholder="CAM-07"></label>' +
-      '<label class="field"><span>边缘设备</span><input id="nsEdge" type="text" placeholder="EDGE-04"></label>' +
+      '<label class="field"><span>检测设备</span><input id="nsEdge" type="text" placeholder="EDGE-04"></label>' +
       '</div>' +
       '<label class="field"><span>保洁员</span><input id="nsCleaner" type="text" placeholder="责任人姓名"></label>' +
       '<label class="field"><span>社区网格员</span><input id="nsGrid" type="text" placeholder="责任人姓名"></label>' +
@@ -3054,247 +3936,249 @@ ACT['new-station-submit'] = async () => {
 
 /* ---------------- 边缘与检测 ---------------- */
 
-function kvPanel(title, idx, obj) {
-  const skip = new Set(['labels']);
-  const rows = Object.keys(obj || {}).filter(k => !skip.has(k)).map(k => {
-    const v = obj[k];
-    let html;
-    if (v && typeof v === 'object' && !Array.isArray(v)) {
-      html = '<span class="mono" style="font-size:10.5px">' +
-        Object.keys(v).map(kk => esc(kk) + '=' + esc(typeof v[kk] === 'object' ? JSON.stringify(v[kk]) : v[kk])).join(' · ') + '</span>';
-    } else if (Array.isArray(v)) {
-      html = esc(v.join(' / '));
-    } else if (typeof v === 'boolean') {
-      html = v ? '是' : '否';
-    } else {
-      html = esc(v);
-    }
-    return [k, html, typeof v === 'object' ? '' : 'mono'];
-  });
-  return '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">' + idx + '</span>' + esc(title) + '</h2>' +
-    '<span class="panel-note">自述字段</span></div>' +
-    (rows.length ? kvBlock(rows) : emptyPanel('未返回字段')) + '</section>';
-}
-
 async function viewEdge(el) {
-  el.innerHTML = loading('正在读取 /edge/status、/streams、/detector、/reviewer');
-  let ed, st, det, rev;
+  el.innerHTML = loading('正在读取设备状态');
+  let ed, st;
   try {
-    const r = await Promise.all([API.get('/edge/status'), API.get('/streams'), API.get('/detector'), API.get('/reviewer')]);
-    ed = r[0]; st = r[1]; det = r[2]; rev = r[3];
+    const r = await Promise.all([API.get('/edge/status'), API.get('/streams')]);
+    ed = r[0]; st = r[1];
   } catch (e) {
-    el.innerHTML = pageHead({ eyebrow: '03 / 边缘与检测', title: '边缘节点与检测引擎' }) + errorPanel(e, 'reload');
+    el.innerHTML = pageHead({ eyebrow: '03 / 设备状态', title: '设备与实时画面' }) + errorPanel(e, 'reload');
     return;
   }
 
   const stations = ed.stations || [];
   const backlog = typeof ed.backlog_total === 'number' ? ed.backlog_total : stations.reduce((a, s) => a + (s.backlog || 0), 0);
-
   const notice = backlog > 0
-    ? '<div class="notice" role="status"><b>缓存积压 ' + num(backlog) + ' 帧</b><span>离线站点恢复后可执行“补传”，补传帧会重新过规则引擎。</span></div>'
+    ? '<div class="notice" role="status"><b>' + num(backlog) + ' 张图片等待上传</b><span>设备恢复在线后会自动补发。</span></div>'
     : '';
 
-  const edgeTable = '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">C</span>边缘节点</h2>' +
-    '<span class="panel-note">目标帧率 ' + dec(ed.target_fps, 1) + ' fps</span></div>' +
+  const edgeTable = '<section class="panel visual-panel" style="--panel-art:url(\'/static/assets/huitong/watercolor-worker-wide.webp\')"><div class="panel-head"><h2 class="panel-title"><span class="idx">A</span>设备状态</h2>' +
+    '<span class="panel-note">每秒检测 ' + dec(ed.target_fps, 1) + ' 张</span></div>' +
     (stations.length ? '<div class="tw"><table class="data compact"><thead><tr>' +
-      '<th>站点</th><th>在线</th><th class="right">帧数</th><th class="right">帧率</th><th class="right">推理时延</th><th class="right">积压</th><th class="right">最近帧</th><th class="right">操作</th>' +
+      '<th>站点</th><th>状态</th><th class="right">已处理图片</th><th class="right">检测速度</th><th class="right">平均耗时</th><th class="right">等待上传</th><th class="right">最近图片</th><th class="right">操作</th>' +
       '</tr></thead><tbody>' + stations.map(s =>
         '<tr><td><span class="cell-station"><b>' + esc(s.station_name || s.station_id) + '</b><span>' + esc(s.station_id) + '</span></span></td>' +
         '<td>' + (s.online ? '<span class="state" data-tone="ok"><i></i>在线</span>' : '<span class="state" data-tone="danger"><i></i>离线</span>') + '</td>' +
-        '<td class="right mono">' + num(s.frames) + '</td>' +
-        '<td class="right mono">' + dec(s.fps, 1) + '</td>' +
-        '<td class="right mono">' + num(s.infer_ms_avg) + ' ms</td>' +
-        '<td class="right mono">' + num(s.backlog) + '</td>' +
+        '<td class="right mono">' + num(s.frames) + ' 张</td>' +
+        '<td class="right mono">' + dec(s.fps, 1) + ' 张/秒</td>' +
+        '<td class="right mono">' + num(s.infer_ms_avg) + ' 毫秒</td>' +
+        '<td class="right mono">' + num(s.backlog) + ' 张</td>' +
         '<td class="right mono">' + ts(s.last_frame_at) + '</td>' +
         '<td><div class="actions">' +
         (s.online
-          ? '<button class="btn small ghost" data-act="edge" data-id="' + esc(s.station_id) + '" data-mode="offline">置为离线</button>'
-          : '<button class="btn small" data-act="edge" data-id="' + esc(s.station_id) + '" data-mode="online">恢复</button>' +
-            '<button class="btn small ghost" data-act="edge" data-id="' + esc(s.station_id) + '" data-mode="flush">补传</button>') +
+          ? '<button class="btn small ghost" data-act="edge" data-id="' + esc(s.station_id) + '" data-mode="offline">标记离线</button>'
+          : '<button class="btn small" data-act="edge" data-id="' + esc(s.station_id) + '" data-mode="online">恢复在线</button>' +
+            '<button class="btn small ghost" data-act="edge" data-id="' + esc(s.station_id) + '" data-mode="flush">补发图片</button>') +
         '</div></td></tr>').join('') + '</tbody></table></div>'
-      : emptyPanel('当前账号可见范围内没有站点')) +
+      : emptyPanel('暂无可见站点')) +
     '</section>';
 
-  const streamTable = '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">D</span>实时拉流</h2>' +
-    '<span class="panel-note">OpenCV + FFmpeg，失败指数退避重连</span></div>' +
+  const streamTable = '<section class="panel visual-panel" style="--panel-art:url(\'/static/assets/huitong/watercolor-garden-wide.webp\')"><div class="panel-head"><h2 class="panel-title"><span class="idx">B</span>实时画面</h2></div>' +
     (Array.isArray(st) && st.length ? '<div class="tw"><table class="data compact"><thead><tr>' +
-      '<th>站点</th><th>状态</th><th class="right">帧数</th><th class="right">读帧 fps</th><th class="right">重连</th><th>最近错误</th><th class="right">操作</th>' +
+      '<th>站点</th><th>状态</th><th class="right">已读取图片</th><th class="right">读取速度</th><th class="right">重连次数</th><th>最近异常</th><th class="right">操作</th>' +
       '</tr></thead><tbody>' + st.map(s => {
         const tone = s.state === 'running' ? 'ok' : s.state === 'error' ? 'danger' : 'warn';
+        const state = { running: '运行中', error: '异常', stopped: '已停止' }[s.state] || s.state || '—';
         return '<tr><td class="mono">' + esc(s.station_id) + '</td>' +
-          '<td><span class="state" data-tone="' + tone + '"><i></i>' + esc(s.state || '—') + '</span></td>' +
-          '<td class="right mono">' + num(s.frames) + '</td>' +
-          '<td class="right mono">' + dec(s.reader_fps, 1) + '</td>' +
+          '<td><span class="state" data-tone="' + tone + '"><i></i>' + esc(state) + '</span></td>' +
+          '<td class="right mono">' + num(s.frames) + ' 张</td>' +
+          '<td class="right mono">' + dec(s.reader_fps, 1) + ' 张/秒</td>' +
           '<td class="right mono">' + num(s.reconnects) + '</td>' +
           '<td class="typeset">' + (s.last_error ? esc(s.last_error) : '—') + '</td>' +
           '<td><div class="actions">' +
-          '<button class="btn small ghost" data-act="stream" data-id="' + esc(s.station_id) + '" data-on="1">启动</button>' +
+          '<button class="btn small ghost" data-act="stream" data-id="' + esc(s.station_id) + '" data-on="1">开启</button>' +
           '<button class="btn small ghost" data-act="stream" data-id="' + esc(s.station_id) + '" data-on="0">停止</button>' +
           '</div></td></tr>';
       }).join('') + '</tbody></table></div>'
-      : emptyPanel('暂无拉流状态', 'FILL_SOURCE=rtsp 或按站点启动后出现')) +
+      : emptyPanel('暂无实时画面', '开启站点画面后会显示在这里')) +
     '</section>';
 
   el.innerHTML = pageHead({
-    eyebrow: '03 / 边缘与检测',
-    title: '边缘节点与检测引擎',
-    lede: '感知层健康度：帧率、推理时延、缓存积压与拉流状态。生产推荐 <code>DETECTOR_MODE=http</code>，降级到 <code>twin</code> 需告警。',
-    actions: '<span class="head-meta">帧率目标 ' + dec(ed.target_fps, 1) + ' fps</span>' +
-      '<button class="btn" data-act="reload">' + ICON.refresh + '刷新</button>'
-  }) + demoNotice() + notice +
-    '<div class="grid even">' + kvPanel('检测引擎 /detector', 'A', det) + kvPanel('研判与核销 /reviewer', 'B', rev) + '</div>' +
-    '<div class="mt20">' + edgeTable + '</div>' +
-    '<div class="mt20">' + streamTable + '</div>';
+    eyebrow: '03 / 设备状态',
+    title: '设备与实时画面',
+    lede: '查看设备是否在线，以及现场画面是否正常。',
+    actions: '<button class="btn" data-act="reload">' + ICON.refresh + '刷新</button>'
+  }) + demoNotice() + notice + edgeTable + '<div class="mt20">' + streamTable + '</div>';
 }
 
 ACT['edge'] = async (d) => {
   try {
     const r = await API.post('/stations/' + encodeURIComponent(d.id) + '/edge/' + d.mode);
-    toast(d.id + ' ' + ({ offline: '已置为离线，帧进入积压', online: '已恢复在线', flush: '已补传 ' + (r.replayed_frames != null ? r.replayed_frames : '') + ' 帧' }[d.mode]));
+    toast(d.id + ' ' + ({ offline: '已标记为离线', online: '已恢复在线', flush: '已补发 ' + (r.replayed_frames != null ? r.replayed_frames : '') + ' 张图片' }[d.mode]));
     route(true);
   } catch (e) { toast(apiErrorText(e), true); }
 };
 
 /* ---- 40-views-b.js ---- */
 /* ============================================================
-   视图 B：送帧验证 / 事件中心
+   视图 B：送次验证 / 事件中心
    ============================================================ */
 
-const FRAMES = { file: null, fileName: '', stations: [] };
+const FRAMES = { stations: [], selected: '', rows: [], running: false, pending: false, timer: null, clock: null, request: 0 };
 
-async function viewFrames(el) {
-  el.innerHTML = loading('正在读取 /frames');
-  let frames;
-  try {
-    const r = await Promise.all([API.get('/frames?limit=12'), API.get('/stations')]);
-    if (!el.isConnected) return;
-    frames = Array.isArray(r[0]) ? r[0] : ((r[0] && r[0].frames) || []);
-    FRAMES.stations = Array.isArray(r[1]) ? r[1] : (r[1].items || []);
-  } catch (e) {
-    el.innerHTML = pageHead({ eyebrow: '04 / 送帧验证', title: '逐帧检测与研判' }) + errorPanel(e, 'reload');
-    return;
-  }
-  FRAMES.file = null;
+function frameStation() { return FRAMES.stations.find(s => s.id === FRAMES.selected) || FRAMES.stations[0] || {}; }
 
-  const frameRows = (Array.isArray(frames) ? frames : []).map(f => {
-    const dets = f.detections || [];
-    const keys = (f.event_keys && f.event_keys.length) ? f.event_keys : dets.map(d => d.event_type);
-    const names = keys.map(k => (EVENT[k] && EVENT[k].name) || k);
-    return '<tr><td class="mono">' + esc(f.frame_id || '—') + '</td>' +
-      '<td><span class="cell-station"><b>' + esc(f.station_name || f.station_id) + '</b><span>' + esc(f.station_id) + '</span></span></td>' +
-      '<td class="mono">' + ts(f.ts) + '</td>' +
-      '<td class="mono">' + esc(f.engine || '—') + '</td>' +
-      '<td class="right mono">' + num(f.infer_ms) + ' ms</td>' +
-      '<td class="typeset">' + (names.length ? names.map(n => '<b>' + esc(n) + '</b>').join('、') : '<span class="muted">无命中</span>') + '</td>' +
-      '<td class="right mono">' + (dets.length ? dec(Math.max.apply(null, dets.map(d => d.confidence || 0))) : '—') + '</td>' +
-      '</tr>';
-  }).join('');
-
-  el.innerHTML = pageHead({
-    eyebrow: '04 / 送帧验证',
-    title: '送帧验证与逐帧回放',
-    lede: '手动送一帧到 <code>POST /detections</code>，查看引擎时延、满溢估计、检测框与规则决策；下方为最近逐帧记录。',
-    actions: '<button class="btn" data-act="reload">' + ICON.refresh + '刷新</button>'
-  }) + demoNotice() +
-    '<div class="lab">' +
-    '<div class="lab-side">' +
-    '<label class="field"><span>站点</span><select class="select" id="labStation" style="width:100%">' +
-    FRAMES.stations.map(s => '<option value="' + esc(s.id) + '">' + esc(s.name) + ' · ' + esc(s.id) + '</option>').join('') +
-    '</select></label>' +
-    '<div class="grid even" style="gap:12px">' +
-    '<label class="field"><span>满溢覆盖（可选）</span><input id="labFill" type="number" min="0" max="100" step="1" placeholder="0–100"></label>' +
-    '<label class="field"><span>时段</span><select class="select" id="labPhase" style="width:100%"><option value="">自动</option><option value="day">白天 day</option><option value="night">夜间 night</option><option value="rain">雨天 rain</option></select></label>' +
-    '</div>' +
-    '<label class="drop" id="labDrop" for="labFile">' +
-    '<input type="file" id="labFile" accept="image/*" class="sr-only">' +
-    '<span id="labThumbWrap"></span>' +
-    '<b>选择一张现场画面</b>' +
-    '<span>不选图片时，服务端按该站点实时状态推理。图片以 <code>image_base64</code> 提交，超过 8,000,000 字符返回 413。</span>' +
-    '</label>' +
-    '<p class="foot-note" id="labFileNote">未选择文件</p>' +
-    '<button class="btn primary wide" data-act="lab-submit">' + ICON.frames + '送帧并检测</button>' +
-    '</div>' +
-    '<div class="lab-result" id="labResult">' + emptyPanel('等待送帧', '提交后在此展示 engine / infer_ms / fill_estimate / detections / decisions') + '</div>' +
-    '</div>' +
-    '<section class="panel mt20"><div class="panel-head"><h2 class="panel-title"><span class="idx">B</span>最近逐帧记录</h2>' +
-    '<span class="panel-note">GET /frames?limit=12</span></div>' +
-    (frameRows ? '<div class="tw"><table class="data compact"><thead><tr>' +
-      '<th>帧</th><th>站点</th><th>时间</th><th>引擎</th><th class="right">时延</th><th>命中</th><th class="right">最高置信</th>' +
-      '</tr></thead><tbody>' + frameRows + '</tbody></table></div>'
-      : emptyPanel('暂无逐帧记录')) +
-    '</section>';
-
-  const drop = $('#labDrop');
-  const input = $('#labFile');
-  input.addEventListener('change', async () => {
-    const f = input.files && input.files[0];
-    if (!f) return;
-    FRAMES.fileName = f.name;
-    try {
-      FRAMES.file = await readFileAsDataURL(f);
-      const wrap = $('#labThumbWrap');
-      wrap.innerHTML = '<img class="thumb" alt="待送帧预览" src="' + FRAMES.file + '">';
-      $('#labFileNote').textContent = f.name + ' · ' + Math.round(f.size / 1024) + ' KB · base64 ' + num(FRAMES.file.length) + ' 字符';
-      drop.classList.add('hot');
-    } catch (e) { toast('读取图片失败', true); }
-  });
+function stopFrameLoop() {
+  FRAMES.running = false;
+  clearInterval(FRAMES.timer); clearInterval(FRAMES.clock);
+  FRAMES.timer = FRAMES.clock = null;
+  updateFrameControls();
 }
 
-ACT['lab-submit'] = async () => {
-  const sid = $('#labStation') && $('#labStation').value;
-  if (!sid) { toast('请选择站点', true); return; }
-  const fillRaw = $('#labFill') && $('#labFill').value;
-  const phase = $('#labPhase') && $('#labPhase').value;
-  const body = { station_id: sid };
-  if (fillRaw !== '' && fillRaw != null) body.fill_ratio = Math.max(0, Math.min(1, Number(fillRaw) / 100));
-  if (phase) body.phase = phase;
-  if (FRAMES.file) {
-    if (FRAMES.file.length > 8000000) { toast('图片过大：base64 超过 8,000,000 字符', true); return; }
-    body.image_base64 = FRAMES.file;
-  }
-  const box = $('#labResult');
-  box.innerHTML = loading('推理中…');
+function updateFrameControls() {
+  const toggle = $('[data-act="frame-toggle"]');
+  if (toggle) toggle.innerHTML = (FRAMES.running ? '暂停更新' : '继续更新');
+  const now = $('[data-act="frame-now"]');
+  if (now) { now.disabled = FRAMES.pending; now.setAttribute('aria-busy', String(FRAMES.pending)); }
+}
+
+function frameRowsHtml() {
+  if (!FRAMES.rows.length) return emptyPanel('等待第一次检测', '演示画面会自动更新检测结果');
+  return '<div class="tw"><table class="data compact frame-table"><thead><tr><th>时间</th><th>事件</th><th>检测分析</th><th>紧急程度</th><th class="right">可信度</th><th>事件中心</th></tr></thead><tbody>' +
+    FRAMES.rows.map(r => {
+      const d = (r.detections || [])[0];
+      const level = d ? ((EVENT[d.event_type] && EVENT[d.event_type].level) || '') : '';
+      return '<tr class="' + (level === 'P0' ? 'urgent-row' : '') + '"><td class="mono nowrap">' + tsFull(r.ts) + '</td>' +
+        '<td><span class="table-event">' + (d ? eventArt(d.event_type) : '<span class="normal-dot"></span>') + '<b>' + esc(d ? d.event_name : '未发现问题') + '</b></span></td>' +
+        '<td class="typeset frame-analysis-cell">' + esc(r.analysis || '已完成检测') + '</td>' +
+        '<td>' + (level ? levelTag(level) : '<span class="state" data-tone="ok"><i></i>正常</span>') + '</td>' +
+        '<td class="right mono">' + (d ? pct(d.confidence) : '—') + '</td>' +
+        '<td>' + (r.synced_case ? '<a class="panel-link" href="#/cases/' + esc(r.synced_case.id) + '">已同步 ' + esc(r.synced_case.id) + ICON.chevron + '</a>' : '<span class="muted">仅保留检测记录</span>') + '</td></tr>';
+    }).join('') + '</tbody></table></div>';
+}
+
+function frameStatsHtml() {
+  const rows = FRAMES.rows, detected = rows.filter(r => (r.detections || []).length), urgent = rows.filter(r => r.synced_case);
+  const confidence = detected.length ? detected.reduce((sum, r) => sum + (r.detections[0].confidence || 0), 0) / detected.length : null;
+  const counts = {};
+  detected.forEach(r => { const d = r.detections[0]; counts[d.event_name] = (counts[d.event_name] || 0) + 1; });
+  const max = Math.max(1, ...Object.values(counts));
+  return '<div class="frame-stat-grid">' +
+    '<div><span>已检测画面</span><b>' + rows.length + '<em>次</em></b></div>' +
+    '<div><span>发现问题</span><b>' + detected.length + '<em>次</em></b></div>' +
+    '<div><span>紧急已同步</span><b class="urgent-number">' + urgent.length + '<em>次</em></b></div>' +
+    '<div><span>平均可信度</span><b>' + (confidence == null ? '—' : pct(confidence)) + '</b></div></div>' +
+    '<div class="frame-type-stats">' + (Object.keys(counts).length ? Object.entries(counts).map(([name, count]) =>
+      '<div><span>' + esc(name) + '</span><span class="bar-track"><i style="width:' + (count / max * 100) + '%"></i></span><b>' + count + '</b></div>').join('') : '<span class="muted">暂无事件分类数据</span>') + '</div>';
+}
+
+function frameAnalysisHtml(r) {
+  if (!r) return emptyPanel('正在等待检测结果', '选择站点后会自动开始', 'page-frames.webp');
+  const d = (r.detections || [])[0];
+  return '<div class="analysis-hero ' + (r.level === 'P0' ? 'urgent' : '') + '">' + (d ? eventArt(d.event_type) : '<span class="analysis-ok">✓</span>') +
+    '<div><span class="eyebrow">最新检测 · ' + tsFull(r.frame.ts) + '</span><h3>' + esc(d ? d.event_name : '现场正常') + '</h3>' +
+    '<span>' + (d ? '可信度 ' + pct(d.confidence) + ' · 检测耗时 ' + num(r.frame.infer_ms) + ' 毫秒' : '未发现需要处理的问题') + '</span></div>' + (r.level ? levelTag(r.level) : '') + '</div>' +
+    '<div class="analysis-copy"><p class="subhead">检测分析</p><p>' + esc(r.analysis) + '</p><p class="subhead">建议</p><p>' + esc(r.suggestion) + '</p></div>' +
+    (r.synced_case ? '<a class="btn primary wide" href="#/cases/' + esc(r.synced_case.id) + '">在事件中心查看 ' + esc(r.synced_case.id) + ICON.chevron + '</a>' : '<p class="foot-note">非紧急结果只保留在当前页面，不进入事件中心。</p>');
+}
+
+function paintFrames() {
+  const s = frameStation();
+  FRAMES.selected = s.id || '';
+  const name = $('#frameStationName'); if (name) name.textContent = s.name || '未选择站点';
+  const camera = $('#frameCamera'); if (camera) camera.textContent = (s.camera || 'CAM-DEMO') + ' · ' + (s.address || '演示站点');
+  const rows = $('#frameRows'); if (rows) rows.innerHTML = frameRowsHtml();
+  const stats = $('#frameStats'); if (stats) stats.innerHTML = frameStatsHtml();
+  updateFrameControls();
+}
+
+async function runFrameDetection() {
+  if (FRAMES.pending || !FRAMES.selected) return;
+  if (App.mode !== 'demo') { toast('当前实时画面为演示模式，请切换到演示数据后体验', true); return; }
+  const sid = FRAMES.selected, request = ++FRAMES.request;
+  FRAMES.pending = true; updateFrameControls();
+  const status = $('#frameLastRun'); if (status) status.textContent = '正在分析最新画面…';
   try {
-    const r = await API.post('/detections', body);
-    const dets = r.detections || [];
-    const decisions = r.decisions || [];
-    const fe = r.fill_estimate || {};
-    box.innerHTML =
-      '<div class="flex between align-c" style="margin-bottom:12px">' +
-      '<span class="state" data-tone="ok"><i></i>' + (dets.length ? '检出目标' : '未检出目标') + '</span>' +
-      '<span class="head-meta">' + esc(r.engine || '') + ' · ' + num(r.infer_ms) + ' ms</span></div>' +
-      kvBlock([
-        ['满溢估计', pct(fe.value != null ? fe.value : r.station_fill_ratio) + '（置信 ' + dec(fe.confidence) + '，' + esc(fe.method || '—') + '）', 'mono'],
-        ['站点满溢度', pct(r.station_fill_ratio), 'mono'],
-        ['检测框', dets.length ? dets.length + ' 个（bbox 归一化）' : '无', 'mono']
-      ]) +
-      '<hr class="hr">' +
-      '<p class="subhead">检测结果</p>' +
-      (dets.length ? '<div class="detect-list">' + dets.map(d =>
-        '<div class="detect"><b>' + esc(d.event_name || (EVENT[d.event_type] && EVENT[d.event_type].name) || d.event_type) + '</b>' +
-        '<span>' + dec(d.confidence) + '</span>' +
-        '<span class="bbox">' + esc((d.bbox || []).map(v => dec(v, 2)).join(', ')) + '</span></div>').join('') + '</div>'
-        : '<p class="muted" style="font-size:12px">无目标通过阈值。</p>') +
-      '<hr class="hr">' +
-      '<p class="subhead">规则决策</p>' +
-      (decisions.length ? '<ul class="decisions">' + decisions.map(d =>
-        '<li>' + levelTag(d.level || (EVENT[d.event_type] && EVENT[d.event_type].level) || '—') +
-        '<span>' + esc(d.action || '') + (d.reason ? ' · ' + esc(d.reason) : '') + '</span></li>').join('') + '</ul>'
-        : '<p class="muted" style="font-size:12px">无决策输出。</p>') +
-      ((r.cases || []).length ? '<p class="foot-note">本次生成工单：' + r.cases.map(c => '<code>' + esc(c.case_id || c.id) + '</code>').join('、') + '</p>' : '') +
-      jsonBlock(r);
+    const r = await API.post('/demo/live-detect', { station_id: sid });
+    if (request !== FRAMES.request || sid !== FRAMES.selected || !location.hash.startsWith('#/frames')) return;
+    FRAMES.rows.unshift(Object.assign({}, r.frame, { analysis: r.analysis, suggestion: r.suggestion, level: r.level, synced_case: r.synced_case }));
+    FRAMES.rows = FRAMES.rows.slice(0, 10);
+    const analysis = $('#frameAnalysis'); if (analysis) analysis.innerHTML = frameAnalysisHtml(r);
+    const box = $('#frameDetectionBox');
+    if (box) {
+      const d = r.detections[0];
+      box.hidden = !d;
+      if (d && d.bbox) {
+        box.style.left = (d.bbox[0] * 100) + '%'; box.style.top = (d.bbox[1] * 100) + '%';
+        box.style.width = ((d.bbox[2] - d.bbox[0]) * 100) + '%'; box.style.height = ((d.bbox[3] - d.bbox[1]) * 100) + '%';
+        box.classList.toggle('urgent', r.level === 'P0');
+        box.querySelector('span').textContent = d.event_name + ' ' + pct(d.confidence);
+      }
+    }
+    if (status) status.textContent = '刚刚完成检测 · 每 6 秒更新';
+    paintFrames();
+    if (r.synced_case) toast('紧急' + r.detections[0].event_name + '已同步到事件中心：' + r.synced_case.id);
   } catch (e) {
-    box.innerHTML = errorPanel(e);
+    if (request === FRAMES.request && status) status.textContent = '本次检测失败，下一轮自动重试';
+  } finally {
+    if (request === FRAMES.request) { FRAMES.pending = false; updateFrameControls(); }
   }
-};
+}
+
+function startFrameLoop() {
+  if (FRAMES.running) return;
+  FRAMES.running = true;
+  runFrameDetection();
+  FRAMES.timer = setInterval(() => {
+    if (!location.hash.startsWith('#/frames')) { stopFrameLoop(); return; }
+    runFrameDetection();
+  }, 6000);
+  FRAMES.clock = setInterval(() => { const t = $('#frameClock'); if (t) t.textContent = tsFull(new Date().toISOString()); }, 1000);
+  updateFrameControls();
+}
+
+async function viewFrames(el) {
+  stopFrameLoop(); FRAMES.request++;
+  el.innerHTML = loading('正在连接演示站点');
+  try {
+    const r = await API.get('/stations');
+    if (!el.isConnected) return;
+    FRAMES.stations = Array.isArray(r) ? r : (r.items || []);
+    if (!FRAMES.stations.some(s => s.id === FRAMES.selected)) FRAMES.selected = (FRAMES.stations[0] || {}).id || '';
+    FRAMES.rows = [];
+  } catch (e) {
+    el.innerHTML = pageHead({ eyebrow: '04 / 图片检测', title: '图片检测' }) + errorPanel(e, 'reload');
+    return;
+  }
+  el.innerHTML = pageHead({
+    eyebrow: '04 / 图片检测', title: '看着现场，及时发现并处理问题',
+    lede: '选择站点后自动更新演示画面、检测分析和统计；紧急结果会同步到事件中心。',
+    actions: '<button class="btn" data-act="reload">' + ICON.refresh + '刷新</button>'
+  }) + demoNotice() +
+    '<div class="flow-steps"><span class="active"><b>1</b>选择站点</span><i></i><span><b>2</b>查看实时画面</span><i></i><span><b>3</b>接收检测分析</span><i></i><span><b>4</b>查看初步统计</span></div>' +
+    '<div class="station-picker"><label for="frameStation">当前站点</label><select class="select" id="frameStation">' +
+    FRAMES.stations.map(s => '<option value="' + esc(s.id) + '"' + (s.id === FRAMES.selected ? ' selected' : '') + '>' + esc(s.name) + ' · ' + esc(s.id) + (s.online ? '' : '（离线演示）') + '</option>').join('') + '</select>' +
+    '<span class="state" data-tone="ok"><i></i>演示画面自动更新</span></div>' +
+    '<div class="live-layout"><section class="panel live-panel"><div class="panel-head"><h2 class="panel-title">站点实时画面</h2><span class="live-label"><i></i>LIVE · 演示</span></div>' +
+    '<div class="live-stage"><img src="/static/assets/huitong/demo-station-camera.jpg" alt="演示站点监控画面" width="1080" height="484">' +
+    '<div class="live-scan"></div><time class="live-clock" id="frameClock">' + tsFull(new Date().toISOString()) + '</time>' +
+    '<div class="detection-box" id="frameDetectionBox" hidden><span></span></div>' +
+    '<div class="live-caption"><b id="frameStationName"></b><span id="frameCamera"></span></div></div>' +
+    '<div class="live-controls"><span id="frameLastRun">正在准备第一次检测</span><div><button class="btn" data-act="frame-toggle">暂停更新</button><button class="btn primary" data-act="frame-now">' + ICON.frames + '立即检测</button></div></div></section>' +
+    '<section class="panel analysis-panel"><div class="panel-head"><h2 class="panel-title">最新结果与分析</h2><span class="panel-note">紧急自动同步</span></div><div id="frameAnalysis">' + frameAnalysisHtml(null) + '</div></section></div>' +
+    '<section class="panel mt20"><div class="panel-head"><h2 class="panel-title">最新检测记录</h2><span class="panel-note">新结果显示在最上方</span></div><div id="frameRows">' + frameRowsHtml() + '</div></section>' +
+    '<section class="panel mt20"><div class="panel-head"><h2 class="panel-title">初步统计</h2><span class="panel-note">当前站点的本次演示数据</span></div><div id="frameStats">' + frameStatsHtml() + '</div></section>';
+  paintFrames();
+  $('#frameStation').addEventListener('change', e => {
+    FRAMES.request++; FRAMES.pending = false; FRAMES.selected = e.target.value; FRAMES.rows = [];
+    $('#frameAnalysis').innerHTML = frameAnalysisHtml(null);
+    const box = $('#frameDetectionBox'); if (box) box.hidden = true;
+    paintFrames(); runFrameDetection();
+  });
+  startFrameLoop();
+}
+
+ACT['frame-toggle'] = () => { if (FRAMES.running) stopFrameLoop(); else startFrameLoop(); };
+ACT['frame-now'] = () => runFrameDetection();
 
 /* ---------------- 事件中心 ---------------- */
 
 const CASE_TABS = [
-  ['open', '未闭环'], ['all', '全部'], ['new', '待研判'], ['reviewed', '已研判'],
-  ['pushed', '已推送'], ['acked', '已接单'], ['resolved', '待核销'],
-  ['verified', '已核销'], ['rejected', '回退整改'],
-  ['suppressed', '误报抑制'], ['escalated', '已升级']
+  ['open', '待处理'], ['all', '全部'], ['new', '待分配'], ['reviewed', '已确认'],
+  ['pushed', '已通知'], ['resolved', '待验收'],
+  ['verified', '已完成'], ['rejected', '需整改'],
+  ['suppressed', '已忽略'], ['escalated', '已催办']
 ];
 const OPEN_STATES = ['new', 'reviewed', 'pushed', 'acked', 'resolved', 'rejected', 'escalated'];
 
@@ -3317,6 +4201,14 @@ function caseQuery() {
 }
 
 async function viewCases(el, ctx) {
+  if (ctx.station || ctx.event) {
+    CASES.filters.station = ctx.station || '';
+    CASES.filters.event = ctx.event || '';
+    CASES.filters.role = '';
+    CASES.q = '';
+    CASES.tab = 'all';
+    CASES.stations = null;
+  }
   CASES.selected = ctx.id || null;
   CASES.detail = null;
   paintCases(el);
@@ -3330,8 +4222,8 @@ function paintCases(el) {
 
   el.innerHTML = pageHead({
     eyebrow: '05 / 事件中心',
-    title: '工单台账与闭环',
-    actions: '<button class="btn" data-act="export-cases">' + ICON.download + '导出台账</button>' +
+    title: '问题处理记录',
+    actions: '<button class="btn" data-act="export-cases">' + ICON.download + '导出记录</button>' +
       '<button class="btn" data-act="reload">' + ICON.refresh + '刷新</button>'
   }) + demoNotice() +
     '<div class="tabs" role="tablist">' + CASE_TABS.map(t =>
@@ -3341,12 +4233,12 @@ function paintCases(el) {
     '<input class="input" id="caseQ" type="search" maxlength="160" placeholder="搜索工单号 / 站点 / 事件 / 责任人" aria-label="搜索工单" value="' + esc(CASES.q) + '" style="min-width:200px">' +
     '<select class="select" id="caseStation" aria-label="站点">' + opts(stationOpts, CASES.filters.station, '全部站点') + '</select>' +
     '<select class="select" id="caseEvent" aria-label="事件类型">' + opts(eventOpts, CASES.filters.event, '全部类型') + '</select>' +
-    '<select class="select" id="caseRole" aria-label="处置角色">' + opts(roleOpts, CASES.filters.role, '全部角色') + '</select>' +
+    '<select class="select" id="caseRole" aria-label="负责人">' + opts(roleOpts, CASES.filters.role, '全部角色') + '</select>' +
     '<span class="grow"></span><span class="head-meta" id="caseCount" aria-live="polite"></span>' +
     '<button class="btn small" data-act="case-prev" disabled>上一页</button>' +
     '<button class="btn small" data-act="case-next" disabled>下一页</button>' +
     '</div>' +
-    '<div class="split">' +
+    '<div class="split visual-panel" style="--panel-art:url(\'/static/assets/huitong/watercolor-water-wide.webp\')">' +
     '<div class="list-pane" id="caseList"></div>' +
     '<div class="detail-pane" id="caseDetail">' + caseDetailHtml() + '</div>' +
     '</div>';
@@ -3442,17 +4334,18 @@ function caseListHtml(list) {
   if (!list.length) return emptyPanel('没有匹配的工单', '调整筛选条件或切换标签');
   return list.map(c =>
     '<button class="list-item" data-act="select-case" data-id="' + esc(c.id) + '" aria-current="' + (CASES.selected === c.id) + '">' +
+    '<span class="case-item-grid">' + eventArt(c.event_type) + '<span class="case-item-copy">' +
     '<span class="li-top"><span class="mono">' + esc(c.id) + ' · ' + esc(c.station_id) + '</span>' + levelTag(c.level) + '</span>' +
     '<b>' + esc((c.station_name || '') + ' · ' + (c.event_name || '')) + '</b>' +
     '<span class="li-sub"><span>' + stateTag(c.status) + '</span><span>' + ago(c.created_at) + '</span></span>' +
-    '</button>').join('');
+    '</span></span></button>').join('');
 }
 
 function caseDetailHtml() {
   if (!CASES.selected) {
-    return '<div class="empty" style="padding-top:80px"><b>选择左侧工单</b>查看研判、处置时间线与推送台账</div>';
+    return '<div class="case-empty">' + emptyPanel('选择左侧工单', '查看确认、处理进度与通知记录', 'page-cases.webp') + '</div>';
   }
-  if (CASES.loadingDetail || !CASES.detail) return loading('正在读取 /cases/' + CASES.selected);
+  if (CASES.loadingDetail || !CASES.detail) return loading('正在读取工单');
   return renderCaseDetail(CASES.detail);
 }
 
@@ -3465,21 +4358,21 @@ async function loadCaseDetail(id) {
     const c = await API.get('/cases/' + encodeURIComponent(id));
     if (request !== CASES.detailRequest || CASES.selected !== id || !box || !box.isConnected) return;
     CASES.detail = c;
+    c.task_created = c.task_created != null ? c.task_created : Boolean(c.assignee && c.pushed_at);
+    c.task_note = c.task_note || c.workorder_body || '';
     CASES.loadingDetail = false;
     box.innerHTML = renderCaseDetail(c);
   } catch (e) {
     if (request !== CASES.detailRequest || CASES.selected !== id || !box || !box.isConnected) return;
     CASES.loadingDetail = false;
-    box.innerHTML = errorPanel(e);
+    box.innerHTML = errorPanel(e, 'retry-case-detail');
   }
 }
 
 function renderCaseDetail(c) {
   const verdict = c.verdict || {};
   const notes = verdict.notifications || {};
-  const canAck = !['acked', 'verified', 'rejected', 'suppressed', 'closed'].includes(c.status);
-  const canHandle = !['verified', 'suppressed', 'closed'].includes(c.status);
-  const canEscalate = !['verified', 'suppressed', 'closed'].includes(c.status) && c.level !== 'P0' && Number(c.escalated) < 2;
+  const canTask = !['verified', 'suppressed', 'closed'].includes(c.status);
   const due = toDate(c.escalation_due_at);
   const overdue = due && due.getTime() < Date.now() && OPEN_STATES.includes(c.status);
   const tlp = (c.timeline || []).map(t =>
@@ -3487,57 +4380,56 @@ function renderCaseDetail(c) {
     '<b>' + esc(t.message || t.kind) + '</b>' + '</div>').join('');
 
   const pushes = (c.pushes || []).map(p =>
-    '<tr><td class="mono">' + esc(p.channel) + '</td><td>' + esc(p.role_name || ROLE[p.role] || p.role) + '</td>' +
+    '<tr><td>' + esc(({ app: '应用内', wecom: '企业微信', sms: '短信' }[p.channel] || p.channel)) + '</td><td>' + esc(p.role_name || ROLE[p.role] || p.role) + '</td>' +
     '<td>' + esc(p.recipient || '—') + '</td>' +
-    '<td>' + (p.status === 'failed' ? '<span class="state" data-tone="danger"><i></i>失败</span>' : p.status === 'acked' ? '<span class="state" data-tone="ok"><i></i>已接单</span>' : '<span class="state" data-tone="active"><i></i>已送达</span>') + '</td>' +
-    '<td class="right mono">' + (p.latency_ms ? num(p.latency_ms) + ' ms' : '—') + '</td>' +
+    '<td>' + (p.status === 'failed' ? '<span class="state" data-tone="danger"><i></i>失败</span>' : p.status === 'acked' ? '<span class="state" data-tone="ok"><i></i>处理中</span>' : '<span class="state" data-tone="active"><i></i>已送达</span>') + '</td>' +
+    '<td class="right mono">' + (p.latency_ms ? num(p.latency_ms) + ' 毫秒' : '—') + '</td>' +
     '<td class="mono">' + ts(p.sent_at) + '</td>' +
     '<td class="typeset">' + esc(p.detail || '—') + '</td></tr>').join('');
 
   return '<div class="detail-head"><div>' +
     '<p class="eyebrow">CASE / ' + esc(c.id) + '</p>' +
     '<h2 class="detail-title">' + esc(c.station_name || c.station_id) + ' · ' + esc(c.event_name || c.event_type) + '</h2>' +
-    '<p class="detail-sub">' + levelTag(c.level) + ' · ' + stateTag(c.status) + ' · 处置角色 ' + esc(c.role_name || ROLE[c.role] || '—') +
-    ' · 上报 ' + ts(c.created_at) + (overdue ? ' · <span style="color:var(--clay)">已超升级时限</span>' : '') + '</p>' +
+    '<p class="detail-sub">' + levelTag(c.level) + ' · ' + stateTag(c.status) + ' · 负责人 ' + esc(c.role_name || ROLE[c.role] || '—') +
+    ' · 上报 ' + ts(c.created_at) + (overdue ? ' · <span style="color:var(--clay)">已超处理时限</span>' : '') + '</p>' +
     '</div><div class="detail-actions">' +
-    (canAck ? '<button class="btn primary" data-act="ack" data-id="' + esc(c.id) + '">接单</button>' : '') +
-    (canHandle ? '<button class="btn' + (canAck ? '' : ' primary') + '" data-act="handle" data-id="' + esc(c.id) + '">处置回传</button>' : '') +
-    (canEscalate ? '<button class="btn" data-act="escalate" data-id="' + esc(c.id) + '">人工升级</button>' : '') +
+    (canTask ? '<button class="btn' + (c.task_created ? '' : ' primary') + '" data-act="case-task" data-id="' + esc(c.id) + '">' + ICON.plus + (c.task_created ? '调整责任人' : '创建处理任务') + '</button>' : '') +
     '</div></div>' +
     kvBlock([
       ['工单编号', esc(c.id), 'mono'],
       ['站点', esc(c.station_name || '—') + '（' + esc(c.station_id) + '）'],
-      ['等级', levelTag(c.level) + ' ' + esc(c.level_name || '')],
+      ['紧急程度', levelTag(c.level)],
       ['状态', stateTag(c.status)],
       ['责任人', esc(c.assignee || '—')],
-      ['命中 / 置信', num(c.hit_frames) + ' 帧 · ' + dec(c.avg_confidence)],
-      ['重复合并', num(c.duplicate_count) + ' 次'],
-      ['推送时间', c.pushed_at ? tsFull(c.pushed_at) : '—', 'mono'],
-      ['升级时限', c.escalation_due_at ? tsFull(c.escalation_due_at) : '—', 'mono']
+      ['识别次数 / 可信度', num(c.hit_frames) + ' 次 · ' + pct(c.avg_confidence)],
+      ['重复次数', num(c.duplicate_count) + ' 次'],
+      ['通知时间', c.pushed_at ? tsFull(c.pushed_at) : '—', 'mono'],
+      ['处理时限', c.escalation_due_at ? tsFull(c.escalation_due_at) : '—', 'mono']
     ]) +
-    (c.closed_reason ? '<p class="foot-note">闭环说明：' + esc(c.closed_reason) + '</p>' : '') +
-    (c.verify ? '<hr class="hr"><div class="verify ' + (c.verify.passed ? 'pass' : 'fail') + '">' +
-      '<b>' + (c.verify.passed ? '核销通过' : '核销未通过') + '</b>' +
-      '<p>复检得分 ' + dec(c.verify.score) + ' · ' + esc(c.verify.reason || '') + '</p></div>' : '') +
+    (c.task_note ? '<p class="task-note">任务要求：' + esc(c.task_note) + '</p>' : '') +
+    '<hr class="hr"><p class="subhead">处理结果</p>' +
+    (c.verify ? '<div class="verify ' + (c.verify.passed ? 'pass' : 'fail') + '">' +
+      '<b>' + (c.verify.passed ? '验收通过' : '验收未通过') + '</b>' +
+      '<p>复检得分 ' + dec(c.verify.score) + ' · ' + esc(c.verify.reason || '') + '</p></div>' :
+      '<div class="result-wait">暂无处理结果。负责人完成处理后，结果会显示在这里。</div>') +
     (verdict.summary || verdict.incident_category ? '<hr class="hr">' +
-      '<p class="subhead">研判结论</p>' +
-      '<div class="verdict"><div class="vk"><b>' + esc(verdict.incident_category || '研判') + '</b>' +
-      '<span class="micro">' + esc((verdict.notifications ? 'VLM' : '') || '') + '</span></div>' +
+      '<p class="subhead">问题判断</p>' +
+      '<div class="verdict"><div class="vk"><b>' + esc(verdict.incident_category || '问题类型') + '</b></div>' +
       '<p>' + esc(verdict.summary || '') + '</p></div>' +
       '<dl class="notify mt14">' +
       ['cleaner', 'property', 'grid'].filter(k => notes[k]).map(k =>
         '<dt>' + esc(ROLE[k]) + '</dt><dd>' + esc(notes[k]) + '</dd>').join('') +
       '</dl>' : '') +
     '<hr class="hr">' +
-    '<p class="subhead">处置时间线</p>' +
+    '<p class="subhead">处理进度</p>' +
     (tlp ? '<div class="timeline">' + tlp + '</div>' : '<p class="muted" style="font-size:12px">暂无时间线记录。</p>') +
     '<hr class="hr">' +
-    '<p class="subhead">推送台账</p>' +
+    '<p class="subhead">通知记录</p>' +
     (pushes ? '<div class="tw"><table class="data compact"><thead><tr>' +
-      '<th>通道</th><th>角色</th><th>接收人</th><th>状态</th><th class="right">时延</th><th>发送时间</th><th>说明</th>' +
+      '<th>方式</th><th>角色</th><th>接收人</th><th>状态</th><th class="right">耗时</th><th>发送时间</th><th>说明</th>' +
       '</tr></thead><tbody>' + pushes + '</tbody></table></div>'
-      : '<p class="muted" style="font-size:12px">该工单尚无推送记录。</p>') +
-    jsonBlock(c);
+      : '<p class="muted" style="font-size:12px">该工单尚无通知记录。</p>') +
+    '';
 }
 
 ACT['case-tab'] = d => {
@@ -3560,23 +4452,65 @@ ACT['select-case'] = d => {
   loadCaseDetail(d.id);
 };
 
-ACT['open-case'] = d => { location.hash = '#/cases/' + d.id; };
+ACT['case-task'] = d => {
+  const c = CASES.detail && CASES.detail.id === d.id ? CASES.detail : {};
+  const roleNames = { cleaner: ['陈建国', '赵秀兰', '周明'], property: ['李健', '王敏', '刘芳'], grid: ['网格三组', '网格一组', '应急专员'] };
+  const role = c.role && roleNames[c.role] ? c.role : 'cleaner';
+  const dueDate = toDate(c.escalation_due_at) || new Date(Date.now() + 4 * 3600000);
+  const dueValue = new Date(dueDate.getTime() - dueDate.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  openModal({
+    title: c.task_created ? '调整处理任务' : '创建处理任务',
+    body: '<p class="foot-note">事件由图片检测自动同步。这里只分配处理任务，处理结果由负责人提交后供你查看。</p>' +
+      '<label class="field"><span>负责角色</span><select class="select" id="taskRole" style="width:100%">' +
+      Object.keys(roleNames).map(k => '<option value="' + k + '"' + (k === role ? ' selected' : '') + '>' + esc(ROLE[k]) + '</option>').join('') + '</select></label>' +
+      '<label class="field"><span>责任人</span><select class="select" id="taskAssignee" style="width:100%"></select></label>' +
+      '<label class="field"><span>处理时限</span><input class="select" style="width:100%" id="taskDue" type="datetime-local" required value="' + dueValue + '"></label>' +
+      '<label class="field"><span>任务要求</span><textarea class="textarea" id="taskNote" maxlength="300" placeholder="例如：请到场确认情况，处理后上传现场照片">' + esc(c.task_note || '') + '</textarea></label>',
+    foot: '<button class="btn" data-act="close-modal">取消</button><button class="btn primary" data-act="case-task-save" data-id="' + esc(d.id) + '" aria-busy="false">保存任务</button>'
+  });
+  const roleSelect = $('#taskRole'), assigneeSelect = $('#taskAssignee');
+  const updateAssignees = () => {
+    const names = roleNames[roleSelect.value] || [];
+    assigneeSelect.innerHTML = names.map(name => '<option value="' + esc(name) + '"' + (name === c.assignee ? ' selected' : '') + '>' + esc(name) + '</option>').join('');
+  };
+  roleSelect.addEventListener('change', updateAssignees);
+  updateAssignees();
+};
 
-ACT['ack'] = async (d) => {
+ACT['case-task-save'] = async d => {
+  const submit = $('[data-act="case-task-save"]');
+  const due = $('#taskDue').value;
+  if (!due) { toast('请选择处理时限', true); return; }
+  submit.disabled = true; submit.setAttribute('aria-busy', 'true');
   try {
-    await API.post('/cases/' + encodeURIComponent(d.id) + '/ack', { operator: App.me.name });
-    toast('已接单：' + d.id);
+    const body = { role: $('#taskRole').value, assignee: $('#taskAssignee').value, due, note: $('#taskNote').value.trim() };
+    const r = await API.post('/cases/' + encodeURIComponent(d.id) + '/task', body);
+    closeModal();
+    toast('处理任务已保存，责任人：' + body.assignee);
     reloadCase(d.id);
-  } catch (e) { toast(apiErrorText(e), true); }
+  } catch (e) {
+    toast(apiErrorText(e), true);
+    if (submit.isConnected) { submit.disabled = false; submit.setAttribute('aria-busy', 'false'); }
+  }
+};
+
+ACT['retry-case-detail'] = () => { if (CASES.selected) loadCaseDetail(CASES.selected); };
+
+ACT['open-case'] = d => { location.hash = '#/cases/' + d.id; };
+ACT['event-cases'] = d => {
+  const q = new URLSearchParams();
+  if (d.station) q.set('station', d.station);
+  if (d.event) q.set('event', d.event);
+  location.hash = '#/cases?' + q.toString();
 };
 
 ACT['escalate'] = d => {
   openModal({
-    title: '人工升级',
-    body: '<p class="foot-note" style="margin-top:0">写入 <code>POST /cases/' + esc(d.id) + '/escalate</code>，等级 +1 后重新推送给更高角色；reason 可选。</p>' +
-      '<label class="field"><span>升级原因（可选）</span><textarea class="textarea" id="escReason" maxlength="200" placeholder="如：同一人员反复违规投放，需要网格员到场"></textarea></label>',
+    title: '催办',
+    body: '' +
+      '<label class="field"><span>催办原因</span><textarea class="textarea" id="escReason" maxlength="200" placeholder="如：同一人员反复违规投放，需要网格员到场"></textarea></label>',
     foot: '<button class="btn" data-act="close-modal">取消</button>' +
-      '<button class="btn primary" data-act="escalate-submit" data-id="' + esc(d.id) + '">确认升级</button>'
+      '<button class="btn primary" data-act="escalate-submit" data-id="' + esc(d.id) + '">确认催办</button>'
   });
 };
 
@@ -3585,21 +4519,21 @@ ACT['escalate-submit'] = async (d) => {
   try {
     await API.post('/cases/' + encodeURIComponent(d.id) + '/escalate', r && r.value ? { reason: r.value } : {});
     closeModal();
-    toast('已升级：' + d.id);
+    toast('已催办：' + d.id);
     reloadCase(d.id);
   } catch (e) { toast(apiErrorText(e), true); }
 };
 
 ACT['handle'] = d => {
   openModal({
-    title: '处置回传',
+    title: '提交处理结果',
     body: '<label class="drop" for="hdFile" style="padding:18px 14px">' +
       '<input type="file" id="hdFile" accept="image/jpeg,image/png,image/webp" class="sr-only">' +
       '<span id="hdThumb"></span><b>选择现场照片</b><span>JPG、PNG 或 WebP，最大 6 MB</span></label>' +
       '<p class="foot-note" id="hdNote">未选择照片</p>' +
-      '<label class="field"><span>处置说明（可选，≤200 字）</span><textarea class="textarea" id="hdText" maxlength="200" placeholder="如：已清运 2 号桶并冲洗地面"></textarea></label>',
+      '<label class="field"><span>处理说明</span><textarea class="textarea" id="hdText" maxlength="200" placeholder="如：已清运 2 号桶并冲洗地面"></textarea></label>',
     foot: '<button class="btn" data-act="close-modal">取消</button>' +
-      '<button class="btn primary" data-act="handle-submit" data-id="' + esc(d.id) + '" aria-busy="false">提交核销</button>'
+      '<button class="btn primary" data-act="handle-submit" data-id="' + esc(d.id) + '" aria-busy="false">提交验收</button>'
   });
   const input = $('#hdFile');
   input.addEventListener('change', () => {
@@ -3617,7 +4551,7 @@ ACT['handle'] = d => {
     const img = new Image();
     const url = URL.createObjectURL(file);
     img.onload = img.onerror = () => URL.revokeObjectURL(url);
-    img.className = 'thumb'; img.alt = '处置照片预览'; img.src = url;
+    img.className = 'thumb'; img.alt = '处理照片预览'; img.src = url;
     thumb.append(img);
     note.textContent = file.name + ' · ' + Math.round(file.size / 1024) + ' KB';
   });
@@ -3626,7 +4560,7 @@ ACT['handle'] = d => {
 ACT['handle-submit'] = async (d) => {
   const input = $('#hdFile');
   const file = input && input.files[0];
-  if (!file) { toast('请先选择处置照片', true); return; }
+  if (!file) { toast('请先选择处理照片', true); return; }
   const note = $('#hdText').value;
   const btn = $('[data-act="handle-submit"]');
   if (btn.disabled) return;
@@ -3645,7 +4579,7 @@ ACT['handle-submit'] = async (d) => {
     }
     const r = await API.post(path + '/handle', { photo_url: input.dataset.photoUrl, note, operator: App.me.name });
     if (input.isConnected) closeModal();
-    toast((r.passed ? (r.degraded ? '按复检结论核销（VLM 降级）' : '核销通过') : '退回整改') + ' · ' + (r.reason || '—'), !r.passed);
+    toast((r.passed ? (r.degraded ? '验收通过（自动复核暂不可用）' : '验收通过') : '需要整改') + ' · ' + (r.reason || '—'), !r.passed);
     reloadCase(d.id);
   } catch (e) {
     if (input.isConnected) toast(apiErrorText(e), true);
@@ -3667,8 +4601,8 @@ ACT['export-cases'] = async () => {
     const q = caseQuery();
     q.set('limit', '10000');
     const r = await API.get('/cases/export?' + q, { raw: true });
-    download(r.filename || '慧瞳净界-案件台账.csv', r.text);
-    toast('台账已导出（CSV，UTF-8 BOM）');
+    download(r.filename || '慧瞳净界-案件记录.csv', r.text);
+    toast('工单表已导出');
   } catch (e) { toast(apiErrorText(e), true); }
 };
 
@@ -3683,7 +4617,7 @@ const normalizePlan = p => Object.assign({}, p || {}, (p && p.payload) || {}, {
 });
 
 async function viewDispatch(el) {
-  el.innerHTML = loading('正在读取 /dispatch/predictions、/dispatch/plans、/dispatch/series');
+  el.innerHTML = loading('正在读取清运安排');
   try {
     const r = await Promise.all([
       API.get('/dispatch/predictions'),
@@ -3696,7 +4630,7 @@ async function viewDispatch(el) {
     DP.series = (r[2] && r[2].series) || [];
     DP.loaded = true;
   } catch (e) {
-    el.innerHTML = pageHead({ eyebrow: '06 / 调度中心', title: '满溢预测与清运编排' }) + errorPanel(e, 'reload');
+    el.innerHTML = pageHead({ eyebrow: '06 / 清运调度', title: '清运安排' }) + errorPanel(e, 'reload');
     return;
   }
   paintDispatch(el);
@@ -3712,25 +4646,23 @@ function paintDispatch(el) {
 
   const summary =
     '<div class="plan-summary">' +
-    '<div><span>总里程</span><b>' + (base.total_distance_km != null ? dec(base.total_distance_km, 1) + '<em>km</em>' : '—') + '</b></div>' +
-    '<div><span>预计耗时</span><b>' + (base.estimated_minutes != null ? num(base.estimated_minutes) + '<em>min</em>' : '—') + '</b></div>' +
-    '<div><span>较基线节省</span><b>' + (base.saved_minutes != null ? num(base.saved_minutes) + '<em>min</em>' : '—') + '</b></div>' +
+    '<div><span>总里程</span><b>' + (base.total_distance_km != null ? dec(base.total_distance_km, 1) + '<em>公里</em>' : '—') + '</b></div>' +
+    '<div><span>预计耗时</span><b>' + (base.estimated_minutes != null ? num(base.estimated_minutes) + '<em>分钟</em>' : '—') + '</b></div>' +
+    '<div><span>节省时间</span><b>' + (base.saved_minutes != null ? num(base.saved_minutes) + '<em>分钟</em>' : '—') + '</b></div>' +
     '</div>' +
-    '<p class="foot-note" style="margin-top:0">' + (plan
-      ? '本次由 <code>' + esc(plan.solver || 'ortools-cvrptw') + '</code> 求解，' + esc(plan.note || '')
-      : (DP.plans.length ? '尚未生成本次路线，以上为最近一次计划（' + ts(DP.plans[0].created_at) + '）。' : '尚未生成路线计划。')) + '</p>';
+    '';
 
   const stopsHtml = stops.length
     ? '<ol class="plan-stops">' + stops.map(s =>
       '<li><span class="n">' + esc(s.order) + '</span>' +
       '<div><b>' + esc(s.station_name || s.station_id) + '</b>' +
-      '<span>预测满溢 ' + ts(s.predicted_full_at) + ' · ' + dec(s.distance_km, 1) + ' km · 紧迫度 ' + esc(s.urgency || '—') + '</span></div>' +
+      '<span>预计装满 ' + ts(s.predicted_full_at) + ' · 距离 ' + dec(s.distance_km, 1) + ' 公里</span></div>' +
       '<span class="eta">' + num(s.eta_minutes) + ' 分</span></li>').join('') + '</ol>'
-    : '<div class="empty"><b>点击“生成清运路线”</b>调用 <code>POST /dispatch/plan</code>，由 OR-Tools CVRPTW 按 ETA 与距离求解停靠顺序</div>';
+    : emptyPanel('点击“生成清运路线”', '规划清运停靠顺序', 'page-dispatch.webp');
 
   const predRows = pred.map(p =>
     '<tr><td><span class="cell-station"><b>' + esc(p.station_name || p.station_id) + '</b>' +
-    '<span>' + esc(p.station_id) + ' · ' + dec(p.slope_per_hour, 4) + '/h · 置信 ' + dec(p.confidence) + '</span></span></td>' +
+    '<span>' + esc(p.station_id) + '</span></span></td>' +
     '<td>' + fillBar(p.current_fill) + '</td>' +
     '<td class="right mono nowrap">' + num(p.eta_minutes) + ' 分</td>' +
     '<td class="right mono">' + ts(p.predicted_full_at) + '</td></tr>').join('');
@@ -3744,30 +4676,30 @@ function paintDispatch(el) {
     '<td class="right mono">' + num(p.stops) + ' 站</td></tr>').join('');
 
   el.innerHTML = pageHead({
-    eyebrow: '06 / 调度中心',
-    title: '满溢预测与清运编排',
-    lede: '按站点负荷斜率预测满溢时间窗，再由 OR-Tools CVRPTW 求解清运顺序。阈值 <code>' + pct(threshold) + '</code>，方法 <code>' + esc((DP.predictions && DP.predictions.method) || '—') + '</code>。',
+    eyebrow: '06 / 清运调度',
+    title: '今天先清哪里，一目了然',
+    lede: '根据垃圾桶的装满程度，安排清运顺序。',
     actions: '<button class="btn" data-act="reload">' + ICON.refresh + '刷新</button>' +
       '<button class="btn primary" data-act="plan">' + ICON.dispatch + '生成清运路线</button>'
   }) + demoNotice() +
     summary +
-    '<div class="grid two">' +
-    '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">A</span>路线停靠</h2>' +
-    '<span class="panel-note">' + (plan ? esc(plan.solver || '') : '待求解') + '</span></div>' + stopsHtml + '</section>' +
-    '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">B</span>满溢预测</h2>' +
-    '<span class="panel-note">按 ETA 升序</span></div>' +
+    '<div class="grid two dispatch-grid">' +
+    '<section class="panel visual-panel" style="--panel-art:url(\'/static/assets/huitong/watercolor-worker-wide.webp\')"><div class="panel-head"><h2 class="panel-title"><span class="idx">A</span>路线停靠</h2>' +
+    '<span class="panel-note">' + (plan ? '已生成' : '待生成') + '</span></div>' + stopsHtml + '</section>' +
+    '<section class="panel visual-panel" style="--panel-art:url(\'/static/assets/huitong/login-community.webp\')"><div class="panel-head"><h2 class="panel-title"><span class="idx">B</span>清运建议</h2>' +
+    '<span class="panel-note">按装满时间排序</span></div>' +
     (predRows ? '<div class="tw"><table class="data compact"><thead><tr>' +
-      '<th>站点</th><th>当前负荷</th><th class="right">ETA</th><th class="right">预测满溢</th>' +
-      '</tr></thead><tbody>' + predRows + '</tbody></table></div>' : emptyPanel('暂无预测', '需要足够的负荷采样')) +
+      '<th>站点</th><th>当前装满</th><th class="right">多久后装满</th><th class="right">预计时间</th>' +
+      '</tr></thead><tbody>' + predRows + '</tbody></table></div>' : emptyPanel('暂无清运建议')) +
     '</section></div>' +
-    '<div class="mt20"><section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">C</span>站点负荷时序</h2>' +
-    '<span class="panel-note">过去 24 小时 · 每 2 小时采样</span></div>' +
-    (series.length ? lineChart(series, { threshold }) + chartLegend(series) : emptyPanel('暂无时序数据', 'GET /dispatch/series')) +
+    '<div class="mt20"><section class="panel visual-panel" style="--panel-art:url(\'/static/assets/huitong/watercolor-garden-wide.webp\')"><div class="panel-head"><h2 class="panel-title"><span class="idx">C</span>装满程度变化</h2>' +
+    '<span class="panel-note">过去 24 小时 · 每 2 小时记录一次</span></div>' +
+    (series.length ? lineChart(series, { threshold }) + chartLegend(series) : emptyPanel('暂无变化记录')) +
     '</section></div>' +
-    '<div class="mt20"><section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">D</span>历史计划</h2>' +
-    '<span class="panel-note">GET /dispatch/plans</span></div>' +
+    '<div class="mt20"><section class="panel visual-panel" style="--panel-art:url(\'/static/assets/huitong/watercolor-water-wide.webp\')"><div class="panel-head"><h2 class="panel-title"><span class="idx">D</span>历史计划</h2>' +
+    '</div>' +
     (planRows ? '<div class="tw"><table class="data compact"><thead><tr>' +
-      '<th>生成时间</th><th class="right">总里程</th><th class="right">预计耗时</th><th class="right">基线耗时</th><th class="right">节省</th><th class="right">站点数</th>' +
+      '<th>生成时间</th><th class="right">总里程</th><th class="right">预计耗时</th><th class="right">原来耗时</th><th class="right">节省</th><th class="right">站点数</th>' +
       '</tr></thead><tbody>' + planRows + '</tbody></table></div>' : emptyPanel('暂无历史计划')) +
     '</section></div>';
 }
@@ -3799,13 +4731,13 @@ async function viewReports(el, ctx) {
   const tab = (ctx && ctx.tab) || 'summary';
   RP.tab = tab;
   el.innerHTML = pageHead({
-    eyebrow: '07 / 监管视图',
-    title: '日报、运营总结与审计',
-    lede: '面向物业与管理的汇总视图：日报分布、VLM 运营总结、运行指标、操作审计与本社区账号。',
+    eyebrow: '07 / 运营统计',
+    title: '运营统计',
+    lede: '查看每天的问题、处理进度和通知情况。',
     actions: '<button class="btn" data-act="reload">' + ICON.refresh + '刷新</button>'
   }) + demoNotice() + '<div id="rpBody">' + loading() + '</div>';
 
-  const tabs = [['summary', '日报'], ['digest', '运营总结'], ['metrics', '运行指标'], ['audit', '审计日志'], ['users', '账号']]
+  const tabs = [['summary', '每日概况'], ['digest', '运营总结'], ['metrics', '运行情况'], ['audit', '操作记录'], ['users', '账号']]
     .filter(t => (t[0] === 'users' ? can('users') : t[0] === 'audit' ? can('audit') : true));
 
   let body = '';
@@ -3826,7 +4758,7 @@ async function viewReports(el, ctx) {
   if (box) {
     box.innerHTML = head + body;
   } else {
-    el.innerHTML = pageHead({ eyebrow: '07 / 监管视图', title: '日报、运营总结与审计' }) + head + body;
+    el.innerHTML = pageHead({ eyebrow: '07 / 运营统计', title: '运营统计' }) + head + body;
   }
 }
 
@@ -3838,85 +4770,85 @@ async function rpSummary() {
   const s = await API.get('/reports/summary');
   const cls = s.class_stats || [];
   const stRows = Object.keys(s.status_counts || {}).map(k => [k, s.status_counts[k]]);
+  const stTotal = stRows.reduce((sum, r) => sum + (Number(r[1]) || 0), 0) || 1;
   return '<div class="grid two">' +
-    '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">A</span>24 小时事件分布</h2>' +
+    '<section class="panel visual-panel" style="--panel-art:url(\'/static/assets/huitong/login-community.webp\')"><div class="panel-head"><h2 class="panel-title"><span class="idx">A</span>24 小时事件分布</h2>' +
     '<span class="panel-note">' + esc(s.date || '') + '</span></div>' + barChart(s.hourly_cases) +
-    '<p class="foot-note">总工单 ' + num(s.total_cases) + ' · 今日 ' + num(s.today_cases) + ' · 核销 ' + num(s.verified) + ' · 抑制 ' + num(s.suppressed) + '</p></section>' +
-    '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">B</span>类别统计</h2>' +
-    '<span class="panel-note">按事件类型</span></div>' +
-    (cls.length ? '<div class="tw"><table class="data compact"><thead><tr><th>事件</th><th class="right">单量</th><th class="right">平均置信</th></tr></thead><tbody>' +
-      cls.map(c => '<tr><td>' + esc(c.event_name || c.event_type) + '</td><td class="right mono">' + num(c.count) + '</td><td class="right mono">' + dec(c.avg_confidence) + '</td></tr>').join('') +
-      '</tbody></table></div>' : emptyPanel('暂无类别数据')) +
-    '</section></div>' +
+    '<p class="foot-note">总工单 ' + num(s.total_cases) + ' · 今日 ' + num(s.today_cases) + ' · 完成 ' + num(s.verified) + ' · 忽略 ' + num(s.suppressed) + '</p></section>' +
+    '<section class="panel visual-panel" style="--panel-art:url(\'/static/assets/huitong/watercolor-water-wide.webp\')"><div class="panel-head"><h2 class="panel-title"><span class="idx">B</span>问题类别</h2><span class="panel-note">数量与占比</span></div>' +
+    categoryChart(cls) + '</section></div>' +
     '<div class="grid even mt20">' +
-    '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">C</span>状态计数</h2><span class="panel-note">status_counts</span></div>' +
-    (stRows.length ? kvBlock(stRows.map(r => [STATUS[r[0]] || r[0], num(r[1]), 'mono'])) : emptyPanel('暂无')) + '</section>' +
-    '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">D</span>推送与等级</h2><span class="panel-note">push / level</span></div>' +
+    '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">C</span>处理状态</h2></div>' +
+    (stRows.length ? '<div class="status-grid">' + stRows.map(r =>
+      '<div class="status-card"><div class="status-card-head">' + stateTag(r[0]) + '<b>' + num(r[1]) + '</b></div>' +
+      '<span class="status-meter"><i style="width:' + (Number(r[1]) / stTotal * 100).toFixed(1) + '%"></i></span>' +
+      '<small>占全部工单 ' + Math.round(Number(r[1]) / stTotal * 100) + '%</small></div>').join('') + '</div>' : emptyPanel('暂无')) + '</section>' +
+    '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">D</span>通知与紧急程度</h2></div>' +
     kvBlock([
-      ['推送总数', num(s.push_total), 'mono'],
-      ['平均时延', num(s.push_avg_ms) + ' ms', 'mono'],
-      ['P0 / P1 / P2', num((s.level_counts || {}).P0) + ' / ' + num((s.level_counts || {}).P1) + ' / ' + num((s.level_counts || {}).P2), 'mono'],
-      ['核销 / 抑制', num(s.verified) + ' / ' + num(s.suppressed), 'mono']
+      ['通知总数', num(s.push_total), 'mono'],
+      ['平均通知耗时', num(s.push_avg_ms) + ' 毫秒', 'mono'],
+      ['紧急程度', '<span class="level-summary">' + ['P0', 'P1', 'P2'].map(k =>
+        '<span>' + levelTag(k) + '<b>' + num((s.level_counts || {})[k]) + '</b></span>').join('') + '</span>'],
+      ['完成 / 忽略', num(s.verified) + ' / ' + num(s.suppressed), 'mono']
     ]) + '</section></div>';
 }
 
 async function rpDigest() {
   const d = await API.get('/reports/digest');
   const totals = d.totals || {};
+  const labels = { cases: '工单总数', verified: '已完成', suppressed: '已忽略', push_avg_ms: '平均通知耗时（毫秒）' };
   return '<div class="report-grid">' +
-    '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">A</span>当日运营总结</h2>' +
-    '<span class="panel-note">' + esc(d.source === 'vlm' ? 'VLM 生成' : '规则生成') + ' · ' + ts(d.generated_at) + '</span></div>' +
+    '<section class="panel visual-panel" style="--panel-art:url(\'/static/assets/huitong/watercolor-garden-wide.webp\')"><div class="panel-head"><h2 class="panel-title"><span class="idx">A</span>当日运营总结</h2>' +
+    '<span class="panel-note">' + (d.source === 'vlm' ? '智能整理' : '自动整理') + ' · ' + ts(d.generated_at) + '</span></div>' +
     '<div class="digest"><p>' + esc(d.summary || '') + '</p>' +
     '<p class="subhead">主要问题</p>' +
     ((d.top_issues || []).length ? '<ul>' + d.top_issues.map(t => '<li>' + esc(t) + '</li>').join('') + '</ul>' : '<p class="muted" style="font-size:12px">无</p>') +
-    '<p class="subhead">处置建议</p>' +
+    '<p class="subhead">处理建议</p>' +
     ((d.suggestions || []).length ? '<ul>' + d.suggestions.map(t => '<li>' + esc(t) + '</li>').join('') + '</ul>' : '<p class="muted" style="font-size:12px">无</p>') +
-    '<p class="source">来源：' + esc(d.source || '—') + ' · 日期 ' + esc(d.date || '—') + ' · 生成于 ' + tsFull(d.generated_at) + '</p></div>' +
+    '<p class="source">日期 ' + esc(d.date || '—') + ' · 生成于 ' + tsFull(d.generated_at) + '</p></div>' +
     '</section>' +
-    '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">B</span>当日合计</h2><span class="panel-note">totals</span></div>' +
-    kvBlock(Object.keys(totals).map(k => [k, String(totals[k]), 'mono'])) +
-    '<p class="foot-note">总结由 VLM 基于当日工单生成；VLM 不可用时退回规则化总结（source=rule）。</p>' +
+    '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">B</span>当日合计</h2></div>' +
+    kvBlock(Object.keys(totals).map(k => [labels[k] || k, String(totals[k]), 'mono'])) +
+    '' +
     '</section></div>';
 }
 
 async function rpMetrics() {
   const m = await API.get('/metrics');
   const edge = m.edge || {}, intel = m.intel || {}, ops = m.ops || {};
+  const levelNames = { P0: '紧急', P1: '优先', P2: '普通' };
   return '<div class="grid three">' +
-    '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">A</span>感知层</h2><span class="panel-note">edge</span></div>' +
+    '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">A</span>设备</h2></div>' +
     kvBlock([
-      ['站点 / 在线', num(edge.stations) + ' / ' + num(edge.online), 'mono'],
-      ['平均帧率', dec(edge.avg_fps, 1) + ' fps', 'mono'],
-      ['平均推理', num(edge.avg_infer_ms) + ' ms', 'mono'],
-      ['累计帧', num(edge.frames_total), 'mono'],
-      ['今日帧', num(edge.frames_today), 'mono'],
-      ['缓存积压', num(edge.backlog) + ' 帧', 'mono'],
-      ['引擎', esc(edge.detector || '—'), 'mono']
+      ['站点 / 在线', num(edge.stations) + ' / ' + num(edge.online)],
+      ['平均检测速度', dec(edge.avg_fps, 1) + ' 张/秒'],
+      ['平均检测耗时', num(edge.avg_infer_ms) + ' 毫秒'],
+      ['累计处理图片', num(edge.frames_total) + ' 张'],
+      ['今日处理图片', num(edge.frames_today) + ' 张'],
+      ['等待上传', num(edge.backlog) + ' 张']
     ]) + '</section>' +
-    '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">B</span>智能层</h2><span class="panel-note">intel</span></div>' +
+    '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">B</span>识别结果</h2></div>' +
     kvBlock([
-      ['研判引擎', esc(intel.reviewer || '—'), 'mono'],
-      ['已研判', num(intel.reviewed), 'mono'],
-      ['抑制 / 抑制率', num(intel.suppressed) + ' / ' + pct(intel.suppression_rate), 'mono'],
-      ['等级分布', Object.keys(intel.cases_by_level || {}).map(k => k + ' ' + intel.cases_by_level[k]).join(' · ') || '—', 'mono']
+      ['已确认', num(intel.reviewed)],
+      ['已忽略 / 忽略比例', num(intel.suppressed) + ' / ' + pct(intel.suppression_rate)],
+      ['紧急程度', Object.keys(intel.cases_by_level || {}).map(k => (levelNames[k] || k) + ' ' + intel.cases_by_level[k]).join(' · ') || '—']
     ]) + '</section>' +
-    '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">C</span>运营层</h2><span class="panel-note">ops / SLA</span></div>' +
+    '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">C</span>通知与处理</h2></div>' +
     kvBlock([
-      ['推送总数', num(ops.push_total), 'mono'],
-      ['平均 / P95', num(ops.push_avg_ms) + ' / ' + num(ops.push_p95_ms) + ' ms', 'mono'],
-      ['核销通过 / 回退', num(ops.verify_pass) + ' / ' + num(ops.verify_fail), 'mono'],
-      ['核销通过率', pct(ops.verify_rate), 'mono'],
-      ['SLA 目标', 'P0 ' + num((m.sla_targets || {}).P0) + 's · P1/P2 ' + num((m.sla_targets || {}).P1) + 's', 'mono']
-    ]) + '</section></div>' +
-    '<p class="foot-note">指标定义见接口文档 §3.6；VLM 不可用或输出不可解析时回落复检结论并标记降级，不推翻已通过的复检。</p>';
+      ['通知总数', num(ops.push_total)],
+      ['平均通知耗时', num(ops.push_avg_ms) + ' 毫秒'],
+      ['较慢通知耗时', num(ops.push_p95_ms) + ' 毫秒'],
+      ['验收通过 / 需整改', num(ops.verify_pass) + ' / ' + num(ops.verify_fail)],
+      ['验收通过率', pct(ops.verify_rate)],
+      ['处理时限', '紧急 ' + num((m.sla_targets || {}).P0) + ' 秒 · 优先/普通 ' + num((m.sla_targets || {}).P1) + ' 秒']
+    ]) + '</section></div>';
 }
 
 async function rpAudit() {
   const logs = await API.get('/audit/logs?limit=50');
   const list = Array.isArray(logs) ? logs : ((logs && logs.logs) || []);
-  if (!list.length) return emptyPanel('暂无审计记录');
-  return '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">A</span>操作审计</h2>' +
-    '<span class="panel-note">按站点范围收窄 · admin/property</span></div>' +
+  if (!list.length) return emptyPanel('暂无操作记录');
+  return '<section class="panel"><div class="panel-head"><h2 class="panel-title"><span class="idx">A</span>操作记录</h2></div>' +
     '<div class="tw"><table class="data compact"><thead><tr>' +
     '<th>时间</th><th>账号</th><th>角色</th><th>动作</th><th>对象</th><th>说明</th>' +
     '</tr></thead><tbody>' + list.map(l =>
@@ -3943,8 +4875,7 @@ async function rpUsers() {
       '<td>' + (u.is_active === false ? '<span class="state" data-tone="muted"><i></i>已停用</span>' : '<span class="state" data-tone="ok"><i></i>正常</span>') + '</td>' +
       '<td class="right"><button class="btn small ghost" data-act="user-edit" data-id="' + esc(u.id || '') + '" data-email="' + esc(u.email || '') + '">改绑定</button></td></tr>').join('') +
     '</tbody></table></div>' +
-    '<p class="foot-note">新建 / 更新走 <code>POST /users</code>、<code>PATCH /users/{id}</code>，仅 admin 且限本社区；' +
-    (App.mode === 'live' ? '保存后即时写入接口。' : '原型演示不落库，勾选后仅提示将提交的字段。') + '</p></section>';
+    '</section>';
 }
 
 ACT['user-edit'] = async d => {
@@ -3965,8 +4896,7 @@ ACT['user-edit'] = async d => {
   }
   openModal({
     title: '改绑定站点',
-    body: '<p class="foot-note" style="margin-top:0">写入 <code>PATCH /users/' + esc(d.id || '{id}') + '</code>，body <code>{station_ids}</code>。仅 admin 且限本社区。</p>' +
-      '<p class="micro" style="margin-bottom:8px">' + esc(d.email || '') + '</p>' +
+    body: '<p class="micro" style="margin:0 0 8px">' + esc(d.email || '') + '</p>' +
       '<div class="acct-list" style="grid-template-columns:1fr 1fr">' + stations.map(sid =>
         '<label class="acct" style="display:flex;align-items:center;gap:7px"><input type="checkbox" value="' + esc(sid) + '"' +
         (u && (u.station_ids || []).includes(sid) ? ' checked' : '') + '><b>' + esc(sid) + '</b></label>').join('') + '</div>',
@@ -3979,7 +4909,7 @@ ACT['user-save'] = async (d) => {
   const checked = $$('#modalWrap input[type="checkbox"]:checked').map(x => x.value);
   closeModal();
   if (App.mode !== 'live') {
-    toast('演示模式不落库：将提交 PATCH /users/' + d.id + ' station_ids=' + JSON.stringify(checked));
+    toast('绑定已更新');
     return;
   }
   try {
@@ -3993,7 +4923,7 @@ ACT['user-save'] = async (d) => {
 
 /* ---- 60-shell.js ---- */
 /* ============================================================
-   外壳：登录 / 导航 / 路由 / 诊断面板 / 快捷键
+   外壳：登录 / 导航 / 路由 / 连接设置 / 快捷键
    ============================================================ */
 
 const App = {
@@ -4005,13 +4935,13 @@ const App = {
 };
 
 const NAV = [
-  { key: 'overview', no: '01', label: '总览', perm: 'dash', sub: '态势与工单' },
-  { key: 'stations', no: '02', label: '站点管理', sub: '点位与满溢' },
-  { key: 'edge', no: '03', label: '边缘与检测', sub: '节点与引擎' },
-  { key: 'frames', no: '04', label: '送帧验证', sub: '逐帧与决策' },
-  { key: 'cases', no: '05', label: '事件中心', sub: '工单闭环' },
-  { key: 'dispatch', no: '06', label: '调度中心', perm: 'dispatch', sub: '预测与路线' },
-  { key: 'reports', no: '07', label: '监管视图', perm: 'reports', sub: '日报与审计' }
+  { key: 'overview', no: '01', label: '总览', perm: 'dash', sub: '站点与工单' },
+  { key: 'stations', no: '02', label: '站点管理', sub: '位置与装满程度' },
+  { key: 'edge', no: '03', label: '设备状态', sub: '设备与画面' },
+  { key: 'frames', no: '04', label: '图片检测', sub: '上传与识别' },
+  { key: 'cases', no: '05', label: '事件中心', sub: '问题处理' },
+  { key: 'dispatch', no: '06', label: '清运调度', perm: 'dispatch', sub: '顺序与路线' },
+  { key: 'reports', no: '07', label: '运营统计', perm: 'reports', sub: '日报与记录' }
 ];
 
 const VIEWS = {
@@ -4052,49 +4982,48 @@ function renderLogin() {
     '<aside class="login-aside">' +
     brandMark(true, '慧瞳净界', 'HUITONG · CLEAR-VIEW CONSOLE') +
     '<div class="login-statement">' +
-    '<p class="eyebrow">社区清运 · 视觉监管平台</p>' +
+    '<p class="eyebrow">社区垃圾清运管理</p>' +
     '<h1>看得见的清运<br>管得住的现场</h1>' +
-    '<p class="login-lede">边缘相机逐帧识别满溢、落地垃圾与违规投放，研判后按角色派单到人；' +
-    '处置照片回到平台自动核销。管理端汇总站点、工单、推送与清运调度。</p>' +
+    '<p class="login-lede">自动发现垃圾满溢、落地垃圾和违规投放，通知负责人处理，并记录处理结果。</p>' +
     '</div>' +
+    '<figure class="login-visual">' +
+    '<img class="login-community" src="/static/assets/huitong/login-community.webp" alt="绿树成荫、整洁有序的社区街道" width="1280" height="640">' +
+    '<figcaption><img class="login-mascot" src="/static/assets/huitong/mascot.webp" alt="" width="52" height="52">' +
+    '<span><b>小瞳在线巡查</b><span>发现问题、通知处理、拍照验收，进度随时可查。</span></span></figcaption>' +
+    '</figure>' +
     '<div class="login-meta">' +
     '<div><span>事件类型</span><b>6</b></div>' +
-    '<div><span>闭环状态</span><b>9</b></div>' +
+    '<div><span>处理状态</span><b>9</b></div>' +
     '<div><span>角色</span><b>4</b></div>' +
-    '<div><span>推送 SLA</span><b>3–5s</b></div>' +
+    '<div><span>通知速度</span><b>3–5 秒</b></div>' +
     '</div>' +
     '</aside>' +
     '<main class="login-main"><form class="login-form" id="loginForm" novalidate>' +
     '<div class="login-form-head"><p class="eyebrow">ADMIN CONSOLE</p><h2>登录管理端</h2>' +
-    '<p>与《接口说明-正式版》一致：<code>POST /auth/jwt/login</code> 表单登录，之后所有请求带 <code>Authorization: Bearer</code>。</p></div>' +
+    '</div>' +
     '<div class="seg" role="group" aria-label="数据来源">' +
     '<button type="button" data-act="login-mode" data-mode="demo" aria-pressed="' + (App.mode === 'demo') + '">演示数据</button>' +
-    '<button type="button" data-act="login-mode" data-mode="live" aria-pressed="' + (App.mode === 'live') + '">连接接口</button>' +
+    '<button type="button" data-act="login-mode" data-mode="live" aria-pressed="' + (App.mode === 'live') + '">连接数据</button>' +
     '</div>' +
-    '<label class="field" id="baseField"' + (App.mode === 'live' ? '' : ' hidden') + '><span>接口地址 Base URL</span>' +
+    '<label class="field" id="baseField"' + (App.mode === 'live' ? '' : ' hidden') + '><span>服务地址</span>' +
     '<input id="loginBase" type="url" autocomplete="off" placeholder="https://<部署域名>/api/v1" value="' + esc(App.base) + '">' +
-    '<em>正式环境必须 HTTPS，路径含 <code>/api/v1</code>；本地联调可填 http://127.0.0.1:8020/api/v1。</em></label>' +
+    '</label>' +
     '<label class="field"><span>账号</span><input id="loginUser" type="text" autocomplete="username" placeholder="name@demo.local" value="' + (App.mode === 'demo' ? 'property@demo.local' : '') + '"></label>' +
     '<label class="field"><span>密码</span><input id="loginPass" type="password" autocomplete="current-password" placeholder="' + (App.mode === 'demo' ? 'Property@123' : '••••••••') + '"></label>' +
     '<p class="form-error" id="loginErr" hidden></p>' +
     '<button class="btn primary wide" type="submit" data-act="login">进入管理端</button>' +
     '<div class="demo-accounts" id="demoAccounts"' + (App.mode === 'demo' ? '' : ' hidden') + '>' +
-    '<p class="micro">演示账号 · 一键填入</p><div class="acct-list">' +
+    '<p class="micro">演示账号</p><div class="acct-list">' +
     DEMO_ACCTS.map(a => '<button type="button" class="acct" data-act="fill-acct" data-u="' + a[0] + '" data-p="' + a[1] + '">' +
       '<b>' + a[2] + '</b><span>' + a[0] + '</span></button>').join('') +
     '</div></div>' +
-    '<p class="login-foot">演示模式使用内置示例数据，字段与枚举对齐接口文档；' +
-    '切到“连接接口”后所有请求直连真实服务，失败会如实显示错误，不伪造联通。</p>' +
+    '' +
     '</form></main></div>';
 }
 
 function brandMark(lg, name, sub) {
   return '<span class="brand' + (lg ? ' brand-lg' : '') + '">' +
-    '<span class="mark" aria-hidden="true"><svg viewBox="0 0 40 40" fill="none">' +
-    '<rect x="1.5" y="1.5" width="37" height="37" stroke="currentColor" stroke-width="1"/>' +
-    '<path d="M20 8.5c5.4 4.2 8.4 8 8.4 12.4 0 5-3.7 8.6-8.4 8.6s-8.4-3.6-8.4-8.6C11.6 16.5 14.6 12.7 20 8.5Z" stroke="currentColor" stroke-width="1.2"/>' +
-    '<circle cx="20" cy="21.4" r="2.6" fill="currentColor"/>' +
-    '</svg></span>' +
+    '<span class="mark" aria-hidden="true"><img src="/static/assets/huitong/brand-mark.webp" alt="" width="40" height="40"></span>' +
     '<span class="brand-text"><b>' + esc(name) + '</b><em>' + esc(sub) + '</em></span></span>';
 }
 
@@ -4131,7 +5060,7 @@ async function doLogin() {
 
   if (err) { err.hidden = true; err.textContent = ''; }
   if (!user || !pass) { showErr('请填写账号与密码'); return; }
-  if (App.mode === 'live' && !base.trim()) { showErr('请填写接口地址 Base URL，例如 https://<部署域名>/api/v1'); return; }
+  if (App.mode === 'live' && !base.trim()) { showErr('请填写服务地址，例如 https://<部署域名>/api/v1'); return; }
   if (btn) btn.setAttribute('aria-busy', 'true');
 
   API.mode = App.mode;
@@ -4186,9 +5115,11 @@ function renderShell() {
     '<nav class="nav" aria-label="主导航">' + navItems.map(n =>
       '<a class="nav-item" href="#/' + n.key + '" data-nav="' + n.key + '">' +
       '<span class="ic">' + ICON[n.key === 'overview' ? 'overview' : n.key] + '</span>' +
-      '<span>' + n.label + '</span><span class="no">' + n.no + '</span></a>').join('') + '</nav>' +
+      '<span>' + n.label + '</span></a>').join('') + '</nav>' +
     '<div class="rail-foot"><div class="rail-meta"><span>数据源</span><b>' + (App.mode === 'demo' ? 'DEMO' : 'LIVE') + '</b></div>' +
-    '<div class="userbox"><span class="avatar">' + esc((roleName() || '用')[0]) + '</span>' +
+    '<div class="userbox"><span class="avatar"><img class="avatar-art" src="/static/assets/huitong/role-' +
+    ({ admin: 'admin', property: 'dispatcher', cleaner: 'cleaner', grid: 'reviewer' }[App.me.role] || 'admin') +
+    '.webp" alt="" width="28" height="28"></span>' +
     '<div><b>' + esc(App.me.name) + '</b><em>' + esc(roleName()) +
     (App.me.community_id ? ' · ' + esc(App.me.community_id) : '') + '</em></div>' +
     '<button class="icon-btn" data-act="logout" aria-label="退出登录" title="退出登录">' + ICON.logout + '</button></div>' +
@@ -4201,7 +5132,7 @@ function renderShell() {
     '<span class="sync" id="syncAt"></span>' +
     '<span class="conn" id="conn" data-state="' + (App.mode === 'demo' ? 'demo' : 'warn') + '"><i></i><span>' +
     (App.mode === 'demo' ? '演示数据' : '待探测') + '</span></span>' +
-    '<button class="icon-btn" data-act="open-panel" aria-label="诊断面板（⌘K）" title="诊断面板 ⌘K">' + ICON.terminal + '</button>' +
+    '<button class="icon-btn" data-act="open-panel" aria-label="连接设置（⌘K）" title="连接设置 ⌘K">' + ICON.terminal + '</button>' +
     '</div>' +
     '<div class="loadbar" id="loadbar" hidden></div>' +
     '</header>' +
@@ -4307,8 +5238,8 @@ async function route(force) {
 
   if (nav && !can(nav.perm)) {
     view.innerHTML = '<div class="notice" role="alert"><b>权限不足</b><span>' + esc(roleName()) +
-      ' 无权访问「' + esc(nav.label) + '」：看板与调度仅 admin/property 可读（接口文档 §3.0）。</span></div>' +
-      '<div class="empty"><b>可用的视图</b>事件中心、站点管理、边缘与检测、送帧验证</div>';
+      ' 无权访问「' + esc(nav.label) + '」。</span></div>' +
+      '<div class="empty"><b>你可以使用</b>事件中心、站点管理、设备状态、图片检测</div>';
     return;
   }
 
@@ -4317,7 +5248,7 @@ async function route(force) {
   window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' });
   view.setAttribute('aria-busy', 'true');
   try {
-    await VIEWS[key](view, { id, tab: q.get('tab') });
+    await VIEWS[key](view, { id, tab: q.get('tab'), station: q.get('station'), event: q.get('event') });
   } finally {
     view.removeAttribute('aria-busy');
   }
@@ -4332,30 +5263,30 @@ ACT['reload'] = () => {
   route(true);
 };
 
-/* ---------------- 诊断面板 ---------------- */
+/* ---------------- 连接设置 ---------------- */
 
 function openPanel() {
   if (!App.me) return;
   const me = App.me || {};
   openModal({
-    title: '诊断与数据源',
+    title: '连接设置',
     body:
-      '<p class="foot-note" style="margin-top:0">面板只影响本地客户端设置。live 模式下的失败会原样显示，不替换为演示数据。</p>' +
+      '' +
       '<div class="seg" role="group" aria-label="数据源"><button type="button" data-act="panel-mode" data-mode="demo" aria-pressed="' + (App.mode === 'demo') + '">演示数据</button>' +
-      '<button type="button" data-act="panel-mode" data-mode="live" aria-pressed="' + (App.mode === 'live') + '">连接接口</button></div>' +
-      '<label class="field"><span>Base URL</span><input id="pnBase" type="url" placeholder="https://<部署域名>/api/v1" value="' + esc(App.base) + '">' +
-      '<em>正式环境必须 HTTPS；本地联调 http://127.0.0.1:8020/api/v1。</em></label>' +
+      '<button type="button" data-act="panel-mode" data-mode="live" aria-pressed="' + (App.mode === 'live') + '">连接数据</button></div>' +
+      '<label class="field"><span>服务地址</span><input id="pnBase" type="url" placeholder="https://<部署域名>/api/v1" value="' + esc(App.base) + '">' +
+      '</label>' +
       '<p class="subhead">当前身份</p>' +
       kvBlock([
         ['用户', esc(me.name || '—'), 'mono'],
         ['角色', esc(me.role_name || ROLE[me.role] || '—'), 'mono'],
         ['社区', esc(me.community_id || '—'), 'mono'],
         ['可见站点', esc((me.station_ids || []).join(' / ') || '—'), 'mono'],
-        ['鉴权', API.token ? 'Bearer 已就绪' : '未持有 token', 'mono']
+        ['登录状态', API.token ? '已登录' : '未登录']
       ]) +
       '<hr class="hr">' +
-      '<p class="subhead">连通性</p>' +
-      '<div class="flex gap8 align-c"><button class="btn small" data-act="panel-test">测试 /health</button>' +
+      '<p class="subhead">连接状态</p>' +
+      '<div class="flex gap8 align-c"><button class="btn small" data-act="panel-test">测试连接</button>' +
       '<span class="head-meta" id="pnTestResult">未测试</span></div>' +
       '<hr class="hr">' +
       '<p class="subhead">快捷键</p>' +
@@ -4376,7 +5307,7 @@ ACT['panel-mode'] = d => {
 ACT['panel-test'] = async () => {
   const out = $('#pnTestResult');
   const base = ($('#pnBase') || {}).value || '';
-  if (!base) { if (out) out.textContent = '请先填写 Base URL'; return; }
+  if (!base) { if (out) out.textContent = '请先填写 服务地址'; return; }
   if (out) out.textContent = '请求中…';
   try {
     const h = await API.req.call({ mode: 'live', base, token: null }, 'GET', '/health');
@@ -4389,7 +5320,7 @@ ACT['panel-test'] = async () => {
 ACT['panel-save'] = () => {
   const base = ($('#pnBase') || {}).value || '';
   const mode = $('[data-act="panel-mode"][aria-pressed="true"]').dataset.mode;
-  if (mode === 'live' && !base.trim()) { toast('live 模式需要填写 Base URL', true); return; }
+  if (mode === 'live' && !base.trim()) { toast('live 模式需要填写 服务地址', true); return; }
   App.base = base.trim();
   store.set('ht.mode', mode);
   if (App.base) store.set('ht.base', App.base);
@@ -4401,6 +5332,21 @@ ACT['panel-reset'] = () => {
   store.del('ht.base');
   restartSession(App.me && App.me.email);
 };
+
+document.addEventListener('input', e => {
+  if (e.target && e.target.id === 'stQ') {
+    STATIONS.q = e.target.value;
+    paintStations();
+  }
+});
+
+document.addEventListener('change', e => {
+  if (!e.target) return;
+  if (e.target.id === 'stOnline') STATIONS.online = e.target.value;
+  else if (e.target.id === 'stLoad') STATIONS.load = e.target.value;
+  else return;
+  paintStations();
+});
 
 /* ---------------- 键盘与委托 ---------------- */
 
