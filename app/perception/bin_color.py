@@ -140,7 +140,7 @@ class BinColorService:
                 self.service = _ResNet18Classifier(self.checkpoint)
                 self._loaded = True
                 self.labels = sorted(self.service.idx_to_class.values())
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - torch 未安装或权重损坏时静默降级
                 self.errors.append(f"{type(exc).__name__}: {exc}")
 
     @property

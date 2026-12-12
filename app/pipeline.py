@@ -30,7 +30,6 @@ from app.core.contracts import (
     FillSample,
     FramePacket,
     ReviewRequest,
-    ReviewVerdict,
     RuleContext,
     Station,
     VerifyRequest,
@@ -270,7 +269,6 @@ class Pipeline:
                 cases.append(self._review_and_dispatch(item["case"], item["request"]))
             if cases:
                 self._record_case_latency(frame, cases)
-
         return {
             "station_id": station.id,
             "station_name": station.name,
@@ -457,7 +455,6 @@ class Pipeline:
             if remaining <= 0:
                 return False
             wait_futures(pending, timeout=remaining)
-
     def _review_and_dispatch(self, case: dict[str, Any], request: ReviewRequest) -> dict[str, Any]:
         """锁外执行: VLM 研判 -> 状态落定 -> 分级推送.
 

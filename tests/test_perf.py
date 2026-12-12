@@ -142,7 +142,6 @@ def test_slow_review_blocks_neither_station(api, monkeypatch):
     """
     import time
     from threading import Event
-
     ctx = api.app.state.ctx
     review = ctx.pipeline.reviewer.review
     entered, release = Event(), Event()

@@ -355,7 +355,6 @@ def test_worker_case_scope_is_shared_by_actions_exports_and_photos(auth_on):
 def test_push_sla_uses_each_channel_completion_and_result(api, monkeypatch):
     """并行派单: 总墙钟远低于串行和, 但台账顺序/SLA/状态语义保持确定."""
     import time as time_mod
-
     from app.core.contracts import PushReceipt, ReviewVerdict
 
     ctx = api.app.state.ctx

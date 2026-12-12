@@ -262,12 +262,16 @@
         <select id="case-filter" onchange="refreshCases()" style="font:inherit;padding:5px 8px;border-radius:8px;border:1px solid var(--line)">
           <option value="all">全部状态</option>
           <option value="open">未闭环</option>
+          <option value="new">待研判</option>
+          <option value="reviewed">已研判</option>
           <option value="pushed">已推送</option>
           <option value="acked">已接单</option>
+          <option value="resolved">待核销</option>
           <option value="verified">已核销</option>
           <option value="rejected">回退整改</option>
           <option value="suppressed">误报抑制</option>
           <option value="escalated">已升级</option>
+          <option value="closed">已关闭</option>
         </select>
       </div>
       <div class="bd" style="padding:0"><table id="case-table"></table></div>
@@ -421,7 +425,8 @@ function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&l
 function toast(msg){const el=document.getElementById("toast");el.textContent=msg;el.classList.add("on");
   clearTimeout(el._t);el._t=setTimeout(()=>el.classList.remove("on"),2600);}
 async function api(path, opts={}){
-  const headers = {"Content-Type":"application/json", ...(authToken?{Authorization:"Bearer "+authToken}:{}), ...(opts.headers||{})};
+  const isForm = opts.body instanceof FormData;
+  const headers = {...(isForm?{}:{"Content-Type":"application/json"}), ...(authToken?{Authorization:"Bearer "+authToken}:{}), ...(opts.headers||{})};
   const res = await fetch(API+path, {...opts, headers});
   if(res.status===401 && authToken){ authToken=""; localStorage.removeItem("ht_token"); showLogin("登录已过期，请重新登录"); }
   if(!res.ok){ let detail; try{ detail = (await res.json()).detail || (await res.json()).error; }catch(e){ detail = res.statusText; }
@@ -499,7 +504,7 @@ function fmtTime(s){ if(!s) return "—"; return String(s).replace("T"," ").slic
 function fmtEta(m){ if(m===null||m===undefined) return "不计"; if(m<=0) return "已满溢"; if(m<60) return Math.round(m)+" 分"; return (m/60).toFixed(1)+" 小时"; }
 function pct(v){ return Math.round(v*100)+"%"; }
 function levelBadge(c){ return `<span class="badge ${LEVEL_CLASS[c.level]||"gray"}">${esc(c.level_name||c.level)}</span>`; }
-function statusBadge(c){ const map={verified:"ok",pushed:"blue",acked:"purple",suppressed:"gray",rejected:"p1",escalated:"p0",new:"gray"};
+function statusBadge(c){ const map={verified:"ok",pushed:"blue",acked:"purple",suppressed:"gray",rejected:"p1",escalated:"p0",new:"gray",reviewed:"blue",resolved:"purple",closed:"gray"};
   return `<span class="badge ${map[c.status]||"gray"}">${esc(c.status_name||c.status)}</span>`; }
 
 /* ---------------- 总览 ---------------- */
@@ -704,13 +709,13 @@ async function openCase(id){
   const footer = document.getElementById("d-footer");
   const closed = ["verified","closed","suppressed"].includes(c.status);
   footer.innerHTML = closed ? `<span class="small muted">该工单已闭环，不可再次处置。</span>` : `
-    <button class="ghost" onclick="ackCase('${c.id}')" ${c.status!=="pushed"&&c.status!=="escalated"?"disabled":""}>接单</button>
+    <button class="ghost" onclick="ackCase('${c.id}')">接单</button>
     <label class="small muted" style="display:flex;align-items:center;gap:6px">
       <input type="checkbox" id="unresolved"> 模拟未整改（演示回退分支）</label>
     <input type="file" id="d-photo" accept="image/*" style="display:none" onchange="handleCase('${c.id}')">
     <button class="primary" onclick="document.getElementById('d-photo').click()">拍照回传并核销</button>
     <button class="ghost" onclick="generatePhoto('${c.id}')">模拟拍照</button>
-    <button class="danger" onclick="escalateCase('${c.id}')">升级</button>`;
+    <button class="danger" onclick="escalateCase('${c.id}')" ${c.level==="P0"||Number(c.escalated)>=2?"disabled":""}>升级</button>`;
   document.getElementById("mask").classList.add("on");
   document.getElementById("drawer").classList.add("on");
 }
@@ -732,14 +737,24 @@ function generatePhoto(id){
 }
 async function handleCase(id, dataUrl, note){
   const unresolved = document.getElementById("unresolved")?.checked || false;
-  if(!dataUrl){
-    const file = document.getElementById("d-photo").files[0]; if(!file) return;
-    dataUrl = await new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result);fr.readAsDataURL(file);});
+  let file;
+  if(dataUrl){
+    const blob = await (await fetch(dataUrl)).blob();
+    file = new File([blob], "simulated-photo.png", {type: blob.type || "image/png"});
+  }else{
+    file = document.getElementById("d-photo")?.files[0]; if(!file) return;
+    if(!/\.(jpe?g|png|webp)$/i.test(file.name) || !file.size || file.size > 6000000){
+      toast("请选择不超过 6 MB 的 JPG、PNG 或 WebP 照片"); return;
+    }
   }
+  const path = "/cases/"+encodeURIComponent(id);
   try{
-    const res = await api("/cases/"+id+"/handle",{method:"POST",body:JSON.stringify({
-      photo_base64:dataUrl, note: note||"现场已处置", simulate_unresolved:unresolved })});
-    toast(res.passed ? "复检通过，已自动核销" : "复检未通过：" + res.reason);
+    const form = new FormData();
+    form.append("file", file, file.name);
+    const up = await api(path+"/photos",{method:"POST",body:form});
+    const res = await api(path+"/handle",{method:"POST",body:JSON.stringify({
+      photo_url: up.photo_url, note: note||"现场已处置", simulate_unresolved:unresolved })});
+    toast(res.degraded ? "VLM 不可用 · 按复检结论核销" : (res.passed ? "复检通过，已自动核销" : "复检未通过：" + res.reason));
     openCase(id); refreshOverview(); refreshCases(); refreshInbox();
   }catch(e){ toast("处置失败："+e.message); }
 }

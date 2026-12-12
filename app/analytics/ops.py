@@ -25,7 +25,6 @@ from app.core.contracts import (
 from app.core.utils import now, ts
 from app.storage.db import Store
 
-
 class InAppChannel:
     """站内消息: Web 后台 + 微信小程序红点 (同一份推送表)."""
 
@@ -157,7 +156,6 @@ class DispatchService:
     def _send(self, message: PushMessage, origin: datetime, sla_seconds: float) -> dict[str, Any]:
         """单发串行路径 (保留给测试与调用方直接使用)."""
         return self._record(message, self._transmit(message), origin, sla_seconds)
-
     def dispatch(self, case: dict[str, Any], verdict: ReviewVerdict) -> dict[str, Any]:
         title = (f"【{taxonomy.LEVELS[verdict.level]['name']}】"
                  f"{verdict.incident_category + '·' if verdict.incident_category else ''}{verdict.workorder_title}")
