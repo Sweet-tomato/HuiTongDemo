@@ -32,11 +32,14 @@ jobs:
       - name: 同步源码到服务器
         run: |
           SSH="ssh -i ~/.ssh/deploy_key -o BatchMode=yes"
+          # 注意: 源路径不能带尾斜杠 —— app/ tools/ samples/ 会把内容摊平进
+          # /opt/huitong/src/ 根目录, 导致 docker build 的 COPY app ./app 找不到目录.
+          # mobile/ 是历史遗留目录(含被排除的 __pycache__), 加 exclude 防 --delete 删不掉而报错.
           rsync -az --delete -e "$SSH" \
             --exclude '.git' --exclude '.venv' --exclude 'data' --exclude 'model' \
-            --exclude '__pycache__' --exclude '*.pyc' --exclude 'tests' \
-            app/ requirements.txt Dockerfile .dockerignore samples/ tools/ \
-            root@${{ secrets.SERVER_HOST }}:/opt/huitong/src/ 2>/dev/null || {
+            --exclude '__pycache__' --exclude '*.pyc' --exclude 'tests' --exclude 'mobile' \
+            app requirements.txt Dockerfile .dockerignore samples tools \
+            root@${{ secrets.SERVER_HOST }}:/opt/huitong/src/ || {
             # rsync 可能未装于服务器, 退化 tar+ssh 管道
             tar czf - app requirements.txt Dockerfile .dockerignore samples tools | \
               $SSH root@${{ secrets.SERVER_HOST }} \
