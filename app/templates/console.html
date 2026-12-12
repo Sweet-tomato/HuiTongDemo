@@ -485,11 +485,15 @@ async function bootstrapAuth(){
   }
   showLogin();
 }
-let pollTimer = null;
+let pollingStarted = false;
 function startPolling(){
-  if(pollTimer) return;
-  tick();
-  pollTimer = setInterval(tick, 2500);
+  if(pollingStarted) return;
+  pollingStarted = true;
+  async function poll(){
+    try { await tick(); }
+    finally { setTimeout(poll, 2500); }
+  }
+  poll();
 }
 function fmtTime(s){ if(!s) return "—"; return String(s).replace("T"," ").slice(5,19); }
 function fmtEta(m){ if(m===null||m===undefined) return "不计"; if(m<=0) return "已满溢"; if(m<60) return Math.round(m)+" 分"; return (m/60).toFixed(1)+" 小时"; }
@@ -505,11 +509,15 @@ async function refreshOverview(){
   document.getElementById("reviewer").textContent = data.reviewer;
   const det = data.detector || {};
   const loadedModels = (det.models || []).length;
+  // 感知层已改为按需懒加载: 首帧推理前是 loaded=false 且 lazy=true,
+  // 此时不能报"未加载", 否则演示期会被误读成 ONNX 不可用
+  const pending = !det.loaded && det.lazy === true;
   document.getElementById("detector").textContent = det.loaded
-    ? `ONNX × ${loadedModels}` : "数字孪生";
+    ? `ONNX × ${loadedModels}` : (pending ? "数字孪生（待首帧）" : "数字孪生");
   const badge = document.getElementById("detector-badge");
   if(badge){
-    badge.textContent = det.loaded ? `${det.engine} · ${loadedModels} 个模型` : "未加载 ONNX（仅用数字孪生）";
+    badge.textContent = det.loaded ? `${det.engine} · ${loadedModels} 个模型`
+      : (pending ? `${det.engine} · 按需加载（首帧触发）` : "未加载 ONNX（仅用数字孪生）");
     badge.className = "sub";
   }
   document.getElementById("health-text").textContent = "运行中 · " + fmtTime(data.server_time);
@@ -564,7 +572,7 @@ async function refreshOverview(){
   renderCaseTable(data.cases||[], "ov-cases");
   fillStationSelect(data.stations);
   renderStationTable();
-  refreshTrend();
+  await refreshTrend();
 }
 
 /* ---------------- ECharts ---------------- */

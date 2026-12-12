@@ -17,7 +17,8 @@ def test_resolve_ort_threads_shares_cpu_between_models():
     assert resolve_ort_threads(8, 3) == 2
     assert resolve_ort_threads(4, 3) == 1
     assert resolve_ort_threads(2, 3) == 1
-    assert resolve_ort_threads(16, 1) == 4
+    # 集中式多路并发实测上限 2 最优; 单流边缘场景用 override 显式调大
+    assert resolve_ort_threads(16, 1) == 2
     assert resolve_ort_threads(8, 3, override=6) == 6
 
 
@@ -131,3 +132,149 @@ def test_preprocess_returns_contiguous_blob_for_dynamic_size():
     blob, *_ = backend.preprocess(np.zeros((480, 640, 3), dtype=np.uint8))
     assert blob.shape == (1, 3, 640, 640)
     assert blob.flags["C_CONTIGUOUS"]
+
+
+def test_slow_review_blocks_neither_station(api, monkeypatch):
+    """慢研判既不卡同站送帧也不卡别站送帧: 异步模式下 ingest 与研判完全解耦.
+
+    异步化后的更强保证: 送帧线程只完成落库与去抖 (毫秒级), 研判在后台线程池执行;
+    工单仍只开一单、只推一次, 且最终结论必须在研判放行后正确回写.
+    """
+    import time
+    from threading import Event
+
+    ctx = api.app.state.ctx
+    review = ctx.pipeline.reviewer.review
+    entered, release = Event(), Event()
+
+    def held_review(request):
+        if request.station_id == "ST-A":
+            entered.set()
+            assert release.wait(timeout=10)
+        return review(request)
+
+    def post(sid, events):
+        resp = api.post(
+            "/api/v1/detections",
+            json={"station_id": sid, "forced_events": events, "forced_confidence": 0.9},
+        )
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    monkeypatch.setattr(ctx.pipeline.reviewer, "review", held_review)
+    for sid in ("ST-A", "ST-B"):
+        ctx.store.update_station(sid, fill_ratio=0.95)
+
+    # ST-A 凑满 3 帧开单, 研判在后台被人为按住
+    for _ in range(2):
+        post("ST-A", ["overflow"])
+    started = time.perf_counter()
+    opening = post("ST-A", ["overflow"])
+    assert opening["cases"][0]["action"] == "pending_review", "异步模式立案应立即返回占位"
+    assert entered.wait(timeout=5), "后台研判应已开始并被按住"
+
+    # 同站后续帧与别站开单都不再等研判: 响应都是毫秒级返回
+    same = post("ST-A", ["overflow"])
+    assert same["cases"][0]["action"] in ("sustain", "aggregate")
+    for _ in range(2):
+        post("ST-B", ["overflow"])
+    other = post("ST-B", ["overflow"])
+    assert other["cases"][0]["action"] == "pending_review"
+    assert time.perf_counter() - started < 3, "送帧线程不得被慢研判拖住"
+
+    # 放行后两边研判都正确落地: 各产一单, 各推一次
+    release.set()
+    assert ctx.pipeline.wait_reviews(timeout=10)
+    outcome_a = ctx.pipeline.review_outcome(opening["cases"][0]["case_id"])
+    outcome_b = ctx.pipeline.review_outcome(other["cases"][0]["case_id"])
+    assert outcome_a and outcome_a["action"] == "pushed"
+    assert outcome_b and outcome_b["action"] == "pushed"
+    cases = ctx.store.list_cases(station_id="ST-A")
+    assert len(cases) == 1 and len(ctx.store.list_pushes(case_id=cases[0]["id"])) == 1
+
+
+def test_station_cards_batch_each_stations_recent_window(api):
+    from datetime import datetime, timedelta
+
+    ctx = api.app.state.ctx
+    store = ctx.store
+    ids = [s.id for s in store.list_stations()]
+    start = datetime(2025, 1, 1)
+    for i in range(45):
+        store.add_fill_sample("ST-A", i / 100, at=start + timedelta(minutes=i))
+        store.add_fill_sample("ST-B", (i + 1) / 100, at=start + timedelta(minutes=i))
+    history = store.fill_samples_by_station(["ST-A", "ST-B", "missing"])
+    for sid, offset in (("ST-A", 0), ("ST-B", 1)):
+        assert history[sid] == [(start + timedelta(minutes=i), (i + offset) / 100) for i in range(5, 45)]
+    assert history["missing"] == [] and store.fill_samples_by_station([]) == {}
+    for count in (1, 4, 8):
+        queries = []
+        store._conn.set_trace_callback(queries.append)
+        try:
+            cards = ctx.pipeline.stations_payload(ids[:count])
+        finally:
+            store._conn.set_trace_callback(None)
+        assert [card["id"] for card in cards] == ids[:count]
+        assert len(queries) <= 4 and sum("FROM fill_samples" in query for query in queries) == 1
+
+
+def test_probe_image_size_parses_jpeg_and_png_headers():
+    import cv2
+    import numpy as np
+
+    from app.media.imageutil import probe_b64_image_size, probe_image_size
+
+    image = np.zeros((720, 1280, 3), dtype=np.uint8)
+    for ext in (".jpg", ".png"):
+        ok, buf = cv2.imencode(ext, image)
+        assert ok
+        assert probe_image_size(buf.tobytes()) == (1280, 720)
+        import base64
+
+        payload = "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode()
+        assert probe_b64_image_size(payload) == (1280, 720)
+    assert probe_image_size(b"not an image") is None
+
+
+def test_decode_image_bytes_rejects_decompression_bomb():
+    import cv2
+    import numpy as np
+    import pytest
+    from fastapi import HTTPException
+
+    from app.api.routes.common import _decode_image_bytes
+
+    # 纯黑 6000x5000 PNG 只有几十 KB, 但解码后会占 90MB 像素内存 -- 必须解码前拦截
+    big = np.zeros((5000, 6000, 3), dtype=np.uint8)
+    ok, buf = cv2.imencode(".png", big)
+    assert ok and len(buf) < 1024 * 1024
+    with pytest.raises(HTTPException) as excinfo:
+        _decode_image_bytes(buf.tobytes())
+    assert excinfo.value.status_code == 413
+
+    small = np.zeros((720, 1280, 3), dtype=np.uint8)
+    ok, buf = cv2.imencode(".jpg", small)
+    assert ok and _decode_image_bytes(buf.tobytes()) is not None
+
+
+def test_transaction_nesting_joins_outer_transaction(tmp_path):
+    from app.storage.db import Store
+
+    store = Store(tmp_path / "nested.db")
+    with store.transaction():
+        store.add_fill_sample("ST-NEST", 0.5)
+        with store.transaction():  # 嵌套并入外层, 不做二次 BEGIN
+            store.add_fill_sample("ST-NEST", 0.6)
+    samples = store.fill_samples("ST-NEST")
+    assert len(samples) == 2
+
+
+def test_ecoscout_describe_uses_cached_health_without_network():
+    from app.perception.edge_http import EcoscoutHttpDetector
+
+    detector = EcoscoutHttpDetector(base_url="http://127.0.0.1:1", timeout=0.01)
+    health = detector.cached_health()
+    assert health["source"] == "unprobed" and health["ok"] is None
+    detector._passive_ok, detector._passive_at = True, 1.0
+    cached = detector.cached_health()
+    assert cached["source"] == "passive" and cached["ok"] is True

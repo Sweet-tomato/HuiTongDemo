@@ -11,6 +11,8 @@ from typing import Any
 
 from app.core.config import settings
 from app.core.contracts import Detection, FramePacket
+from app.media.imageutil import probe_image_size
+
 # Ecoscout 的 class_id -> 本系统事件键 (见 Ecoscout app/constants.py::ALL_CLASSES)
 ECOSCOUT_CLASS_MAP: dict[int, str | None] = {
     0: "bin",       # 垃圾桶
@@ -41,6 +43,9 @@ class EcoscoutHttpDetector:
         self.errors = 0
         self.last_error: str | None = None
         self.last_latency_ms: float = 0.0
+        # 被动健康信号: 每次真实推理调用即一次探活, 看板轮询读缓存而不再发起网络请求
+        self._passive_ok: bool | None = None
+        self._passive_at: float | None = None
         if self.persist:
             import logging
 
@@ -63,12 +68,31 @@ class EcoscoutHttpDetector:
         return self._client
 
     def health(self) -> dict[str, Any]:
+        """显式探活 (有网络 IO): 只在调用方明确要求时使用, 看板请走 cached_health()."""
         try:
             resp = self._http().get(self.base_url + "/api/status", timeout=self.timeout)
             ok = resp.status_code == 200
+            self._passive_ok, self._passive_at = ok, time.monotonic()
             return {"ok": ok, "status_code": resp.status_code, "endpoint": self.base_url}
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
+            self._passive_ok, self._passive_at = False, time.monotonic()
             return {"ok": False, "error": f"{type(exc).__name__}: {exc}", "endpoint": self.base_url}
+
+    def cached_health(self) -> dict[str, Any]:
+        """零网络 IO 的健康视图: 由推理调用/显式探活的最近结果被动推断.
+
+        /overview 每 2.5s 轮询一次, 若在这里同步请求 /api/status,
+        下游服务黑洞时每次轮询都要白等一个 timeout (默认 2.5s).
+        """
+        if self._passive_at is None:
+            return {"ok": None, "endpoint": self.base_url, "source": "unprobed"}
+        age = time.monotonic() - self._passive_at
+        return {
+            "ok": self._passive_ok,
+            "endpoint": self.base_url,
+            "source": "passive",
+            "age_seconds": round(age, 1),
+        }
 
     def describe(self) -> dict[str, Any]:
         return {
@@ -102,11 +126,13 @@ class EcoscoutHttpDetector:
             payload = resp.json()
             self.last_latency_ms = (time.perf_counter() - started) * 1000
             self.last_error = None
+            self._passive_ok, self._passive_at = True, time.monotonic()
             return self._to_detections(payload, self._image_size(image_b64))
-        except Exception as exc:  # noqa: BLE001 - 超时/连接失败/HTTP 错误都走降级
+        except Exception as exc:
             self.errors += 1
             self.last_error = f"{type(exc).__name__}: {exc}"
             self.last_latency_ms = (time.perf_counter() - started) * 1000
+            self._passive_ok, self._passive_at = False, time.monotonic()
             return None
 
     def detect(self, frame: FramePacket) -> list[Detection]:
@@ -131,21 +157,32 @@ class EcoscoutHttpDetector:
 
     @staticmethod
     def _image_size(image_b64: str | None) -> tuple[int, int]:
-        """Ecoscout 返回像素坐标, 这里解码出尺寸用于归一化 (失败则按 1280x720 兜底)."""
+        """Ecoscout 返回像素坐标, 需要原图尺寸做归一化 (失败则按 1280x720 兜底).
+
+        只解析 JPEG/PNG 头部标记而非 cv2.imdecode 全图: 720p 高熵图可省约 9ms/帧,
+        4K 图可省约 79ms/帧, 且不再引入大块像素内存.
+        """
         if image_b64:
             try:
                 import base64
 
-                import cv2
-                import numpy as np
-
-                buf = np.frombuffer(base64.b64decode(image_b64.split(",", 1)[-1]), dtype=np.uint8)
-                image = cv2.imdecode(buf, cv2.IMREAD_COLOR)
-                if image is not None:
-                    return int(image.shape[1]), int(image.shape[0])
-            except Exception:  # noqa: BLE001
+                payload = image_b64.split(",", 1)[-1]
+                # SOF/IHDR 几乎总在文件头几 KB 内: 先只解码头部前缀 (成本与分辨率无关),
+                # 解析失败 (如大 EXIF 段把 SOF 推后) 再回退全量解码.
+                head_len = (len(payload) // 4) * 4
+                for cutoff in (min(head_len, 8192), head_len):
+                    if cutoff < 4:
+                        continue
+                    size = probe_image_size(base64.b64decode(payload[:cutoff]))
+                    if size is not None:
+                        return size
+                    if cutoff == head_len:
+                        break
+            except Exception:
                 pass
         return 1280, 720
+
+
 
     @staticmethod
     def _to_detections(payload: dict[str, Any], size: tuple[int, int]) -> list[Detection]:

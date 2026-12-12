@@ -14,12 +14,13 @@ import ast
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
-
-import cv2
-import numpy as np
+from typing import TYPE_CHECKING, Any
 
 from app.core.config import settings
+from app.perception.nms import select_boxes
+
+if TYPE_CHECKING:
+    import numpy as np
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +32,15 @@ class Prediction:
     class_id: int
     confidence: float
     bbox: tuple[float, float, float, float]
+
+
+@dataclass(slots=True)
+class Candidates:
+    """同一模型的候选框，按行对齐；在集成检测中保持数组格式直到 NMS 结束。"""
+
+    boxes: np.ndarray
+    scores: np.ndarray
+    class_ids: np.ndarray
 
 
 class YoloOnnxBackend:
@@ -83,7 +93,7 @@ class YoloOnnxBackend:
             self.imgsz = int(inp.shape[2]) if isinstance(inp.shape[2], int) else None
             self.names = self._read_names()
             self.loaded = True
-        except Exception as exc:  # noqa: BLE001 - 单模型加载失败不阻断其余模型
+        except Exception as exc:
             logger.warning("ONNX 加载失败 %s: %s", self.path, exc, exc_info=True)
             self.session = None
             self.input_name = ""
@@ -116,6 +126,8 @@ class YoloOnnxBackend:
 
         输入尺寸相同的多个模型可共享同一份 blob, 避免每模型重复预处理.
         """
+        import cv2
+
         size = self.input_size_for(image_bgr)
         canvas, scale, pad_x, pad_y = _letterbox(image_bgr, size)
         # 一次 C 调用完成 BGR→RGB、/255 与 HWC→CHW: 比 numpy 分离三步少两份全图临时数组,
@@ -140,16 +152,31 @@ class YoloOnnxBackend:
         pad_y: float,
         orig_hw: tuple[int, int],
     ) -> list[Prediction]:
-        """对已预处理 blob 执行推理并解码回原图坐标.
+        """单模型调用保留原语义：按模型自身类别做硬 NMS，返回像素坐标。"""
+        import numpy as np
 
-        session.run 线程安全 (ONNX Runtime 官方保证), 上层可对多个 backend
-        并行调用本方法共享同一 blob.
-        """
+        raw = self.infer_candidates(blob, conf, scale, pad_x, pad_y, orig_hw)
+        if raw is None:
+            return []
+        predictions = []
+        for cid in np.unique(raw.class_ids):
+            mask = raw.class_ids == cid
+            boxes = raw.boxes[mask]
+            for idx, score in select_boxes(boxes, raw.scores[mask], conf, iou):
+                predictions.append(Prediction(int(cid), score, tuple(boxes[idx].tolist())))
+        return predictions
+
+    def infer_candidates(
+        self, blob: Any, conf: float, scale: float, pad_x: float, pad_y: float, orig_hw: tuple[int, int],
+    ) -> Candidates | None:
+        """执行推理并还原原图坐标；由调用方决定在原始类别还是业务类别上做 NMS。"""
+        import numpy as np
+
         try:
             raw = self.session.run(None, {self.input_name: blob})[0]
-        except Exception as exc:  # noqa: BLE001 - 单模型推理失败不应拖垮整帧
+        except Exception as exc:
             logger.warning("ONNX 推理失败 %s: %s", self.path.name, exc, exc_info=True)
-            return []
+            return None
 
         # 原 axis=0 写法遇到无 batch 维的输出会直接 ValueError
         raw = np.atleast_2d(np.squeeze(raw))
@@ -169,48 +196,34 @@ class YoloOnnxBackend:
         if raw.ndim != 2 or raw.shape[1] <= 4:
             # 非标准输出静默返回空会让"启动正常但永远检不出"难以排查, 记警告
             logger.warning("YOLO 输出维度异常 shape=%s (模型 %s), 期望 (4+C,N)", raw.shape, self.path.name)
-            return []
+            return None
 
         scores = raw[:, 4:]
         class_ids = np.argmax(scores, axis=1)
         confidences = scores[np.arange(len(scores)), class_ids]
-        keep = confidences >= conf
+        keep = (confidences > conf) & np.isfinite(confidences)
         if not np.any(keep):
-            return []
+            return None
 
         boxes = _cxcywh_to_xyxy(raw[keep, :4])
         # letterbox 坐标 -> 原图坐标
         boxes[:, [0, 2]] = (boxes[:, [0, 2]] - pad_x) / scale
         boxes[:, [1, 3]] = (boxes[:, [1, 3]] - pad_y) / scale
         h, w = orig_hw
+        valid = np.isfinite(boxes).all(axis=1)
         boxes[:, [0, 2]] = np.clip(boxes[:, [0, 2]], 0, w)
         boxes[:, [1, 3]] = np.clip(boxes[:, [1, 3]], 0, h)
-        class_ids = class_ids[keep]
-        confidences = confidences[keep]
-
-        predictions: list[Prediction] = []
-        for cid in np.unique(class_ids):
-            mask = class_ids == cid
-            cls_boxes = boxes[mask]
-            cls_confs = confidences[mask]
-            # cv2.dnn.NMSBoxes 需要 xywh 格式
-            xywh = np.column_stack(
-                [cls_boxes[:, 0], cls_boxes[:, 1], cls_boxes[:, 2] - cls_boxes[:, 0], cls_boxes[:, 3] - cls_boxes[:, 1]]
-            )
-            indices = cv2.dnn.NMSBoxes(xywh.tolist(), cls_confs.tolist(), conf, iou)
-            for idx in np.array(indices).flatten():
-                predictions.append(
-                    Prediction(
-                        class_id=int(cid),
-                        confidence=float(cls_confs[idx]),
-                        bbox=tuple(float(v) for v in cls_boxes[idx]),
-                    )
-                )
-        return predictions
+        valid &= (boxes[:, 2] > boxes[:, 0]) & (boxes[:, 3] > boxes[:, 1])
+        if not np.any(valid):
+            return None
+        return Candidates(boxes[valid], confidences[keep][valid], class_ids[keep][valid])
 
 
 def _letterbox(image: Any, size: int) -> tuple[Any, float, float, float]:
     """等比缩放并补灰边到 size x size. 返回 (画布, 缩放比, x 补边, y 补边)."""
+    import cv2
+    import numpy as np
+
     h, w = image.shape[:2]
     scale = min(size / w, size / h)
     new_w, new_h = max(1, round(w * scale)), max(1, round(h * scale))
@@ -223,6 +236,8 @@ def _letterbox(image: Any, size: int) -> tuple[Any, float, float, float]:
 
 def _cxcywh_to_xyxy(boxes: np.ndarray) -> np.ndarray:
     """(cx, cy, w, h) -> (x1, y1, x2, y2), 输入输出均为 float 数组."""
+    import numpy as np
+
     out = np.empty_like(boxes, dtype=np.float32)
     out[:, 0] = boxes[:, 0] - boxes[:, 2] / 2
     out[:, 1] = boxes[:, 1] - boxes[:, 3] / 2

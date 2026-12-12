@@ -1,8 +1,7 @@
 """真实边缘检测: YOLOv8 ONNX 权重 + 本仓库自包含解码后端.
 
 - 权重: `model/*.onnx`(Ultralytics 导出, 元数据带 `names`)
-- 解码: `app/yolo_backend.py:YoloOnnxBackend`
- (letterbox 预处理, YOLOv8 输出解码, 按类 NMS)
+- 解码: `app/perception/yolo_backend.py:YoloOnnxBackend`；类别映射后统一做 NMS
 - 后端: onnxruntime(CPU)+ opencv-python
 
 导入或加载失败时 `loaded=False`, 主链路自动只走数字孪生检测器, 不会阻断启动.
@@ -14,13 +13,16 @@ import base64
 import logging
 import os
 import re
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 from app.core.config import settings
 from app.core.contracts import Detection, FramePacket
-from app.perception.yolo_backend import YoloOnnxBackend
+from app.perception.nms import select_boxes
+from app.perception.yolo_backend import Candidates, YoloOnnxBackend
+
 logger = logging.getLogger(__name__)
 
 # Ultralytics 类别名 -> 本系统事件键 (bin 表示桶体, 只做颜色/类型标注, 不单独告警)
@@ -51,11 +53,15 @@ def resolve_ort_threads(cpu_count: int, model_count: int, override: int = 0) -> 
     """给每个 ONNX session 分配 intra-op 线程数.
 
     端侧常见 4~8 核, 同时跑 2~3 个模型; 若每个 session 都默认吃满所有核,
-    并发帧会互相抢线程, 墙钟反而变慢. 默认按 CPU/模型数均分, 上限 4.
+    并发帧会互相抢线程, 墙钟反而变慢. 默认按 CPU/模型数均分, 上限 2.
+
+    上限 2 是 8 核集中式 8 路并发实测结论: intra-op 2 吞吐 24.2fps/p50 290ms,
+    intra-op 4 因线程过订阅吞吐降到 21.2fps/p50 355ms. 单流边缘设备若追求
+    单帧最低延迟, 可用 ORT_INTRA_OP_THREADS=4 显式覆盖.
     """
     if override > 0:
         return override
-    return max(1, min(4, max(1, cpu_count) // max(1, model_count)))
+    return max(1, min(2, max(1, cpu_count) // max(1, model_count)))
 
 
 class OnnxDetector:
@@ -67,6 +73,8 @@ class OnnxDetector:
         self.model_dir = Path(model_dir or settings.model_dir)
         self.conf = settings.model_conf_threshold
         self.iou = settings.model_iou_threshold
+        self.nms_mode = settings.model_nms_mode
+        self.nms_sigma = settings.model_nms_sigma
         self.bin_color = bin_color
         self.models: list[dict[str, Any]] = []
         self.errors: list[str] = []
@@ -77,67 +85,85 @@ class OnnxDetector:
             settings.ort_intra_op_threads,
         )
         self._pool: ThreadPoolExecutor | None = None
-        for filename in settings.model_files:
-            path = self.model_dir / filename
-            if not path.exists():
-                self.errors.append(f"{filename}: 文件不存在")
-                continue
-            try:
-                backend = YoloOnnxBackend(
-                    path,
-                    intra_op_threads=self.intra_op_threads,
-                    inter_op_threads=settings.ort_inter_op_threads,
-                )
-                names = backend.names
-                class_map = {
-                    cid: _NAME_TO_KEY.get(_normalize(name)) for cid, name in names.items()
-                }
-                class_map = {cid: key for cid, key in class_map.items() if key}
-                if not backend.loaded or not class_map:
-                    self.errors.append(f"{filename}: 加载失败或类别无法映射")
+        self.pool_workers = 0
+        self._attempted = False
+        self._lock = threading.Lock()
+
+    def _ensure_models(self) -> None:
+        """首次真正需要真实推理时才创建 ORT session 与线程池（带双重检查锁）。"""
+        if self._attempted:
+            return
+        with self._lock:
+            if self._attempted:
+                return
+            self._attempted = True
+            for filename in settings.model_files:
+                path = self.model_dir / filename
+                if not path.exists():
+                    self.errors.append(f"{filename}: 文件不存在")
                     continue
-                self.models.append(
-                    {"file": filename, "backend": backend, "classes": class_map, "names": names}
+                try:
+                    backend = YoloOnnxBackend(
+                        path,
+                        intra_op_threads=self.intra_op_threads,
+                        inter_op_threads=settings.ort_inter_op_threads,
+                    )
+                    names = backend.names
+                    class_map = {
+                        cid: _NAME_TO_KEY.get(_normalize(name)) for cid, name in names.items()
+                    }
+                    class_map = {cid: key for cid, key in class_map.items() if key}
+                    if not backend.loaded or not class_map:
+                        self.errors.append(f"{filename}: 加载失败或类别无法映射")
+                        continue
+                    self.models.append(
+                        {"file": filename, "backend": backend, "classes": class_map, "names": names}
+                    )
+                except Exception as exc:
+                    logger.warning("加载检测模型 %s 失败: %s", path, exc, exc_info=True)
+                    self.errors.append(f"{filename}: {type(exc).__name__}: {exc}")
+            # 池大小按"模型数 × 并发站点容量"计算: 站点数取配置,
+            # 为 0(不限)时按 4 路估算, 上限 32
+            streams = int(getattr(settings, "rtsp_max_streams", 0) or 0)
+            capacity = max(1, min(streams or 4, 16))
+            self.pool_workers = max(1, min(32, len(self.models) * capacity))
+            if len(self.models) > 1:
+                self._pool = ThreadPoolExecutor(
+                    max_workers=self.pool_workers, thread_name_prefix="onnx-model"
                 )
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("加载检测模型 %s 失败: %s", path, exc, exc_info=True)
-                self.errors.append(f"{filename}: {type(exc).__name__}: {exc}")
-        # 池大小按"模型数 × 并发站点容量"计算: 原先仅用模型数做上限, 多路 RTSP
-        # 站点并发时推理会被串行化; 站点数取配置, 为 0(不限)时按 4 路估算, 上限 32
-        streams = int(getattr(settings, "rtsp_max_streams", 0) or 0)
-        capacity = max(1, min(streams or 4, 16))
-        self.pool_workers = max(1, min(32, len(self.models) * capacity))
-        if len(self.models) > 1:
-            # 每帧复用一个池: 避免 10fps 下每秒创建/销毁多线程池
-            self._pool = ThreadPoolExecutor(
-                max_workers=self.pool_workers, thread_name_prefix="onnx-model"
-            )
 
     @property
     def loaded(self) -> bool:
+        self._ensure_models()
         return bool(self.models)
 
-    def describe(self) -> dict[str, Any]:
+    def describe(self, *, initialize: bool = False) -> dict[str, Any]:
+        """自述状态; 默认只报告是否已初始化, 不触发模型加载 (看板轮询零成本)."""
+        if initialize:
+            self._ensure_models()
         return {
             "engine": self.name,
-            "loaded": self.loaded,
+            "loaded": bool(self.models),
+            "lazy": not self._attempted,
             "models": [
                 {"file": m["file"], "names": m["names"], "mapped": {str(k): v for k, v in m["classes"].items()}}
                 for m in self.models
             ],
-            "bin_color": self.bin_color.describe() if self.bin_color else None,
+            "bin_color": self.bin_color.describe(initialize=initialize) if self.bin_color else None,
             "errors": self.errors,
             "conf_threshold": self.conf,
             "iou_threshold": self.iou,
+            "nms_mode": self.nms_mode,
+            "nms_sigma": self.nms_sigma,
             "ort_intra_threads": self.intra_op_threads,
             "model_pool_workers": self.pool_workers if self._pool else 0,
         }
 
     def detect(self, frame: FramePacket) -> list[Detection]:
+        self._ensure_models()
         image = self._image(frame)
         if image is None:
             return []
-        height, width = image.shape[:2]
 
         # 每帧只做一次预处理而不是每模型一次. 预处理串行做在并行推理之前,
         # 动态输入模型按实图长边定边长, 同帧内解析结果一致所以仍能共享
@@ -149,14 +175,14 @@ class OnnxDetector:
             if size not in blobs:
                 blobs[size] = backend.preprocess(image)
 
-        def run_model(model: dict[str, Any]) -> list[Any]:
+        def run_model(model: dict[str, Any]) -> Candidates | None:
             backend = model["backend"]
             blob, scale, pad_x, pad_y = blobs[backend.input_size_for(image)]
             try:
-                return backend.infer_blob(blob, self.conf, self.iou, scale, pad_x, pad_y, orig_hw)
-            except Exception as exc:  # noqa: BLE001 - 单模型推理异常不丢整帧
+                return backend.infer_candidates(blob, self.conf, scale, pad_x, pad_y, orig_hw)
+            except Exception as exc:
                 logger.warning("模型 %s 推理异常: %s", model["file"], exc, exc_info=True)
-                return []
+                return None
 
         if self._pool is not None:
             # 复用池: 各 session.run 相互独立且线程安全, 模型间并行缩短墙钟;
@@ -165,48 +191,16 @@ class OnnxDetector:
         else:
             per_model = [run_model(model) for model in self.models]
 
-        found: list[Detection] = []
-        bins: list[Detection] = []
-        for model, predictions in zip(self.models, per_model):
-            for pred in predictions:
-                key = model["classes"].get(int(pred.class_id))
-                if key is None:
-                    continue
-                x1, y1, x2, y2 = [float(v) for v in pred.bbox]
-                detection = Detection(
-                    class_key=key,
-                    confidence=round(float(pred.confidence), 3),
-                    bbox=(
-                        round(x1 / width, 4),
-                        round(y1 / height, 4),
-                        round(x2 / width, 4),
-                        round(y2 / height, 4),
-                    ),
-                    model=model["file"],
-                )
-                if key == "bin":
-                    bins.append(detection)
-                else:
-                    found.append(detection)
-
-        # 先按置信度截断再分类: 与 _merge 的"桶体最多留 6 个"保持一致,
-        # 避免给注定被丢弃的桶再做一次前向 (多桶画面下省 20~40% 分类耗时)
-        bins.sort(key=lambda d: d.confidence, reverse=True)
-        bins = bins[:6]
-        # 桶体颜色分类: 蓝色可回收 / 绿色厨余 / 红色有害 / 灰色其他.
-        # 全部裁剪一次前向, 比每桶单独 forward 快 ~5-6 倍
-        infos = (
-            self.bin_color.classify_crops(image, [d.bbox for d in bins])
-            if self.bin_color and getattr(self.bin_color, "loaded", False)
-            else [None] * len(bins)
-        )
-        for detection, info in zip(bins, infos):
-            if info:
-                detection.bin_color = info["label"]
-                detection.bin_type = info["bin_type"]
-                detection.bin_type_name = f"{info['bin_type_name']}（{info['label_name']}桶）"
-            found.append(detection)
-        return self._merge(found)
+        detections = self._merge(per_model, orig_hw)
+        bins = [d for d in detections if d.class_key == "bin"]
+        if bins and self.bin_color and getattr(self.bin_color, "loaded", False):
+            infos = self.bin_color.classify_crops(image, [d.bbox for d in bins])
+            for detection, info in zip(bins, infos):
+                if info:
+                    detection.bin_color = info["label"]
+                    detection.bin_type = info["bin_type"]
+                    detection.bin_type_name = f"{info['bin_type_name']}（{info['label_name']}桶）"
+        return detections
 
     @staticmethod
     def _image(frame: FramePacket) -> Any:
@@ -231,21 +225,38 @@ class OnnxDetector:
             return None
         return cv2.imdecode(buf, cv2.IMREAD_COLOR)
 
-    @staticmethod
-    def _merge(detections: list[Detection]) -> list[Detection]:
-        """事件类去重 (同类取最高置信度), 桶体保留全部 (前 6 个, 供颜色/类型展示)."""
-        best: dict[str, Detection] = {}
-        bins: list[Detection] = []
-        for det in detections:
-            if det.class_key == "bin":
-                bins.append(det)
+    def _merge(self, batches: list[Candidates | None], orig_hw: tuple[int, int]) -> list[Detection]:
+        """同一业务类（含不同模型、别名）共用一轮 NMS。只对保留框归一化。"""
+        import numpy as np
+
+        groups: dict[str, list[tuple[str, np.ndarray, np.ndarray]]] = {}
+        for model, batch in zip(self.models, batches):
+            if batch is None:
                 continue
-            current = best.get(det.class_key)
-            if current is None or det.confidence > current.confidence:
-                best[det.class_key] = det
-        bins.sort(key=lambda d: d.confidence, reverse=True)
-        events = sorted(best.values(), key=lambda d: d.confidence, reverse=True)
-        return events + bins[:6]
+            for cid, key in model["classes"].items():
+                mask = batch.class_ids == cid
+                if mask.any():
+                    groups.setdefault(key, []).append((model["file"], batch.boxes[mask], batch.scores[mask]))
+
+        height, width = orig_hw
+        detections = []
+        for key, parts in groups.items():
+            boxes = np.concatenate([boxes for _, boxes, _ in parts])
+            scores = np.concatenate([scores for _, _, scores in parts])
+            sources = []
+            for source, _, part_scores in parts:
+                sources.extend([source] * len(part_scores))
+            selected = select_boxes(
+                boxes, scores, self.conf, self.iou, mode=self.nms_mode,
+                sigma=self.nms_sigma, limit=6 if key == "bin" else None,
+            )
+            for idx, score in selected:
+                x1, y1, x2, y2 = boxes[idx].tolist()
+                detections.append(Detection(
+                    class_key=key, model=sources[idx], confidence=round(score, 3),
+                    bbox=(round(x1 / width, 4), round(y1 / height, 4), round(x2 / width, 4), round(y2 / height, 4)),
+                ))
+        return sorted(detections, key=lambda d: (d.class_key == "bin", -d.confidence))
 
 
 class HybridDetector:
@@ -287,21 +298,22 @@ class HybridDetector:
         frame.meta["engine"] = "twin"
         return self.twin.detect(frame)
 
-    def describe(self) -> dict[str, Any]:
+    def describe(self, *, initialize: bool = False) -> dict[str, Any]:
         if self.mode == "http":
             info: dict[str, Any] = {"loaded": True, "models": [], "errors": []}
             if self.http is not None:
                 info["http"] = self.http.describe()
-                info["http"]["health"] = self.http.health()
+                # 看板轮询走零网络 IO 的被动健康视图, 避免下游黑洞时每 2.5s 白等一个 timeout
+                info["http"]["health"] = self.http.cached_health()
         elif self.onnx is not None:
-            info = self.onnx.describe()
+            info = self.onnx.describe(initialize=initialize)
         else:
             info = {"loaded": False, "models": [], "errors": ["未启用真实模型"]}
         info["engine"] = self.name
         info["mode"] = self.mode
-        info["onnx_loaded"] = bool(self.onnx and self.onnx.loaded)
+        info["onnx_loaded"] = bool(info.get("loaded"))
         info["bin_color"] = (
-            self.onnx.bin_color.describe() if self.onnx is not None and self.onnx.bin_color else info.get("bin_color")
+            self.onnx.bin_color.describe(initialize=initialize) if self.onnx is not None and self.onnx.bin_color else info.get("bin_color")
         )
         info["twin"] = getattr(self.twin, "name", "sim")
         return info

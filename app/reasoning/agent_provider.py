@@ -17,10 +17,81 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
+import time
 from typing import Any
 
 from app.core.config import settings
+
 logger = logging.getLogger(__name__)
+
+
+class LlmBreaker:
+    """轻量熔断器: 连续失败到阈值后直接走规则, 冷却期结束再放行一次试探.
+
+    openai SDK 自带重试与 8s timeout, 模型不可用时每次研判都要等满才算失败;
+    没有熔断就会出现"每帧都重试一遍再回落", 把规则研判的微秒级延迟拖成秒级.
+    """
+
+    def __init__(self, threshold: int, cooldown: float) -> None:
+        self.threshold = max(1, threshold)
+        self.cooldown = max(0.0, cooldown)
+        self._lock = threading.Lock()
+        self.failures = 0
+        self.trips = 0
+        self._opened_at = 0.0
+        self.last_error: str | None = None
+
+    @property
+    def open(self) -> bool:
+        return self.failures >= self.threshold
+
+    @property
+    def fused(self) -> bool:
+        """熔断生效中: 请求会被直接跳过 (冷却期结束前)."""
+        with self._lock:
+            return self.open and (time.monotonic() - self._opened_at) < self.cooldown
+
+    def allow(self) -> bool:
+        """open 且未到冷却 => 拒绝; 冷却到期 => 放行一次试探 (失败会重新计时)."""
+        with self._lock:
+            if not self.open:
+                return True
+            return (time.monotonic() - self._opened_at) >= self.cooldown
+
+    def ok(self) -> None:
+        with self._lock:
+            self.failures = 0
+            self._opened_at = 0.0
+
+    def fail(self, exc: BaseException) -> None:
+        with self._lock:
+            self.failures += 1
+            self._opened_at = time.monotonic()
+            self.last_error = f"{type(exc).__name__}: {exc}"
+            if self.failures == self.threshold:
+                self.trips += 1
+                logger.warning(
+                    "LLM 连续失败 %d 次, 熔断 %.0fs: %s",
+                    self.failures, self.cooldown, self.last_error,
+                )
+
+    def note_failure(self, reason: str) -> None:
+        """不抛异常但明确降级时记一次失败 (例如 VLM 返回 degraded)."""
+        self.fail(RuntimeError(reason))
+
+    def describe(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "failures": self.failures,
+                "threshold": self.threshold,
+                "open": self.failures >= self.threshold,
+                "fused": self.failures >= self.threshold
+                and (time.monotonic() - self._opened_at) < self.cooldown,
+                "cooldown_seconds": self.cooldown,
+                "trips": self.trips,
+                "last_error": self.last_error,
+            }
 
 
 def _to_float(value: Any, default: float = 0.0) -> float:
@@ -147,6 +218,9 @@ class RuleProvider:
         # 规则 provider 没有看图能力, 声明降级让上层回退复检检测
         return {"passed": False, "degraded": True, "reason": "stub 无 VLM 核验能力"}
 
+    def describe(self) -> dict[str, Any]:
+        return {"name": self.name, "vlm": False}
+
 
 class OpenAIProvider:
     """OpenAI 兼容接口的研判 provider: review 结构化 JSON, verify 走 VLM."""
@@ -154,23 +228,54 @@ class OpenAIProvider:
     name = "openai"
 
     def __init__(self) -> None:
-        from openai import OpenAI
-
         self._rule = RuleProvider()
-        self._client = OpenAI(
-            base_url=settings.llm_base_url or "https://api.openai.com/v1",
-            api_key=settings.llm_api_key,
-            timeout=settings.llm_timeout,
-        )
+        self._breaker = LlmBreaker(settings.llm_breaker_threshold, settings.llm_breaker_cooldown)
+        self._client: Any = None
+        self._client_lock = threading.Lock()
+
+    @property
+    def client(self) -> Any:
+        """首次调用 LLM 时才创建 SDK client, 避免启动期加载 openai 依赖。"""
+        if self._client is None:
+            with self._client_lock:
+                if self._client is None:
+                    from openai import OpenAI
+
+                    self._client = OpenAI(
+                        base_url=settings.llm_base_url or "https://api.openai.com/v1",
+                        api_key=settings.llm_api_key,
+                        timeout=settings.llm_timeout,
+                        max_retries=settings.llm_max_retries,
+                    )
+        return self._client
 
     def _chat(self, model: str, messages: list[dict[str, Any]]) -> str:
-        resp = self._client.chat.completions.create(
-            model=model,
-            temperature=settings.llm_temperature,
-            max_tokens=settings.llm_max_tokens,
-            messages=messages,
-        )
+        # 熔断期间直接抛给上层的规则兜底, 不再付一次 timeout 的代价
+        if not self._breaker.allow():
+            raise RuntimeError("LLM 熔断中，跳过本次调用")
+        try:
+            resp = self.client.chat.completions.create(
+                model=model,
+                temperature=settings.llm_temperature,
+                max_tokens=settings.llm_max_tokens,
+                messages=messages,
+            )
+        except Exception as exc:
+            self._breaker.fail(exc)
+            raise
+        self._breaker.ok()
         return resp.choices[0].message.content or ""
+
+    def describe(self) -> dict[str, Any]:
+        """/reviewer 与 /overview 用它暴露在线 LLM 的运行时健康度."""
+        return {
+            "name": self.name,
+            "model": settings.llm_model,
+            "vlm_model": settings.llm_vlm_model or settings.llm_model,
+            "timeout_seconds": settings.llm_timeout,
+            "max_retries": settings.llm_max_retries,
+            "breaker": self._breaker.describe(),
+        }
 
     def review(self, payload: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -203,7 +308,7 @@ class OpenAIProvider:
             except (TypeError, ValueError):
                 pass
             return result
-        except Exception as exc:  # noqa: BLE001 - LLM 异常回落规则, 保证主链路不断
+        except Exception as exc:
             logger.warning("LLM 研判失败, 回退规则实现: %s: %s", type(exc).__name__, exc, exc_info=True)
             return self._rule.review(payload)
 
@@ -238,7 +343,7 @@ class OpenAIProvider:
             )
             data = _parse_json(content)
             return {"passed": bool(data.get("passed")), "reason": str(data.get("reason") or "VLM 核验完成")}
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             return {"passed": False, "degraded": True, "reason": f"VLM 调用失败({type(exc).__name__})"}
 
 
@@ -249,6 +354,6 @@ def get_judgment_provider() -> Any:
     if provider in ("openai", "local") and has_llm and settings.llm_model:
         try:
             return OpenAIProvider()
-        except Exception:  # noqa: BLE001 - SDK 初始化失败回落规则
+        except Exception:
             return RuleProvider()
     return RuleProvider()

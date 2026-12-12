@@ -23,7 +23,7 @@ class _StubDetector:
     def __init__(self, detections: list[Detection]) -> None:
         self._detections = detections
 
-    def detect(self, frame):  # noqa: ANN001 - 与 Detector Protocol 对齐
+    def detect(self, frame):
         frame.meta["engine"] = "onnx"
         return list(self._detections)
 

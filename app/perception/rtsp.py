@@ -19,9 +19,10 @@ import queue
 import random
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Callable
+from typing import Any
 
 from ..core.config import settings
 from ..core.utils import mask_text_credentials, mask_url_credentials
@@ -190,7 +191,7 @@ def _open_capture(url: str, loop: bool, target_fps: float) -> Any:
                 hwaccel_retry_ttl=getattr(settings, "rtsp_hwaccel_retry_seconds", 600.0),
                 decode_threads=getattr(settings, "rtsp_decode_threads", 0),
             )
-        except Exception as exc:  # noqa: BLE001 - 回退 OpenCV，但保留原因
+        except Exception as exc:
             fallback_reason = f"ffmpeg 初始化失败，已回退 OpenCV：{type(exc).__name__}: {exc}"
     capture = _Capture(url, loop)
     if fallback_reason:
@@ -266,7 +267,7 @@ class StreamWorker:
         if capture is not None:
             try:
                 capture.release()
-            except Exception:  # noqa: BLE001 - 停止流程不能因释放失败中断
+            except Exception:
                 pass
         if self._thread:
             self._thread.join(timeout=3)
@@ -315,7 +316,7 @@ class StreamWorker:
                     self.stats.read_timeout_seconds = float(
                         getattr(capture, "read_timeout", 0.0) or 0.0
                     )
-                except Exception as exc:  # noqa: BLE001 - 拉流失败要能自愈
+                except Exception as exc:
                     self._note_failure(f"建立拉流失败：{type(exc).__name__}: {exc}", None, run_id)
                     if not active():
                         break
@@ -327,7 +328,7 @@ class StreamWorker:
                 if not active():
                     try:
                         capture.release()
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         pass
                     capture = None
                     self._capture = None
@@ -335,7 +336,7 @@ class StreamWorker:
 
             try:
                 frame = capture.read()
-            except Exception as exc:  # noqa: BLE001 - 解码/管道异常不能让线程静默死亡
+            except Exception as exc:
                 self._note_failure(f"读取帧异常：{type(exc).__name__}: {exc}", capture, run_id)
                 capture = None
                 if not active():
@@ -355,7 +356,7 @@ class StreamWorker:
 
             try:
                 height, width = frame.shape[:2]
-            except Exception as exc:  # noqa: BLE001 - 非图像帧同样按断流处理
+            except Exception as exc:
                 self._note_failure(f"帧格式异常：{type(exc).__name__}: {exc}", capture, run_id)
                 capture = None
                 if not active():
@@ -389,7 +390,7 @@ class StreamWorker:
         if capture is not None:
             try:
                 capture.release()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
         self._capture = None
 
@@ -402,7 +403,7 @@ class StreamWorker:
                 detail = f"{message}；{tail}"
             try:
                 capture.release()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
         self._capture = None
         if self._stop.is_set() or self._run_id != run_id:
@@ -451,7 +452,7 @@ class StreamWorker:
                 self.stats.frames += 1
                 self.stats.last_frame_at = sample.ts
                 self._record_rate(self.stats._infer_times, "infer")
-            except Exception as exc:  # noqa: BLE001 - 单帧处理异常不能停流
+            except Exception as exc:
                 self.stats.last_error = f"回调异常：{type(exc).__name__}: {exc}"
             finally:
                 if self._run_id == run_id:
@@ -569,7 +570,7 @@ class StreamManager:
             if getattr(station, "rtsp_url", None) or station.id in settings.rtsp_urls:
                 try:
                     started[station.id] = self.start(station.id)
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     started[station.id] = {"state": "error", "last_error": str(exc)}
         return started
 

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import warnings
 from dataclasses import dataclass, field
@@ -21,6 +22,14 @@ def _env_float(name: str, default: float) -> float:
         return float(os.environ.get(name, default))
     except (TypeError, ValueError):
         return default
+
+
+def _env_positive_float(name: str, default: float) -> float:
+    value = _env_float(name, default)
+    if math.isfinite(value) and value > 0:
+        return value
+    warnings.warn(f"{name} 必须是有限正数，已回退为 {default}", RuntimeWarning, stacklevel=2)
+    return default
 
 
 def _env_int(name: str, default: int) -> int:
@@ -145,12 +154,19 @@ class Settings:
     forecast_window: int = _env_int("FORECAST_WINDOW", 30)
     depot_lat: float = _env_float("DEPOT_LAT", 23.4110)
     depot_lng: float = _env_float("DEPOT_LNG", 113.7300)
+    # OR-Tools 求解预算: 小规模站点集 PATH_CHEAPEST_ARC 首解已与 GLS 长时间优化同质量
+    # (8 站实测首解 1.3ms 与 GLS 1500ms 路线完全一致), 因此仅在站点数达到
+    # route_solver_gls_min_stops 时才启用 GUIDED_LOCAL_SEARCH 并消耗 time_limit 预算.
+    route_solver_time_limit_ms: int = _env_int("ROUTE_SOLVER_TIME_LIMIT_MS", 500)
+    route_solver_gls_min_stops: int = _env_int("ROUTE_SOLVER_GLS_MIN_STOPS", 12)
 
     # 站点模拟器
     sim_enabled: bool = _env_bool("SIM_ENABLED", True)
     sim_tick_seconds: float = _env_float("SIM_TICK_SECONDS", 2.0)
     sim_fill_rate_per_min: float = _env_float("SIM_FILL_RATE_PER_MIN", 0.05)
     sim_infer_ms: float = _env_float("SIM_INFER_MS", 60.0)
+    # Mock 研判的合成延迟妆饰 (ms): 仅用于演示台账观感, 压测时设 0
+    sim_review_overhead_ms: float = _env_float("SIM_REVIEW_OVERHEAD_MS", 90.0)
 
     # 真实模型 (仓库内 model/ 下的 YOLOv8 ONNX, app/yolo_backend.py 自包含解码)
     model_enabled: bool = _env_bool("MODEL_ENABLED", True)
@@ -175,6 +191,8 @@ class Settings:
     )
     model_conf_threshold: float = _env_float("MODEL_CONF", 0.35)
     model_iou_threshold: float = _env_float("MODEL_IOU", 0.45)
+    model_nms_mode: str = _env_choice("MODEL_NMS", "hard", frozenset({"hard", "soft-gaussian", "soft-linear", "diou"}))
+    model_nms_sigma: float = _env_positive_float("MODEL_NMS_SIGMA", 0.5)
     # ONNX Runtime 线程预算: 多个模型各自持有一个 session, 默认按 CPU/模型数均分,
     # 避免每个 session 都开满线程导致端侧严重超卖
     ort_intra_op_threads: int = _env_int_range("ORT_INTRA_OP_THREADS", 0, 0, 64)
@@ -186,6 +204,8 @@ class Settings:
     opencv_num_threads: int = _env_int_range("OPENCV_NUM_THREADS", 1, 0, 64)
     # 上传/安卓相机帧的最长边上限: 0=不缩放; 4K 手机图先缩到 1280 再做推理/颜色分类
     ingest_max_dim: int = _env_int_range("INGEST_MAX_DIM", 1280, 0, 8192)
+    # 解压炸弹防护: 字节数上限挡不住小压缩包解码成巨型位图, 解码前先解析头部校验像素数
+    max_image_pixels: int = _env_int_range("MAX_IMAGE_PIXELS", 25_000_000, 1_000_000, 200_000_000)
     samples_dir: Path = field(default_factory=lambda: BASE_DIR / "samples")
 
     # 推送: Apprise 支持企业微信/钉钉/邮件/短信等上百种通道
@@ -264,6 +284,10 @@ class Settings:
     rpc_timeout: float = _env_float("RPC_TIMEOUT", 3.0)
     # 单条 RPC 消息上限（MB）：处置照片 base64 可达 8MB，gRPC 默认 4MB 会直接拒收
     rpc_max_message_mb: int = _env_int("RPC_MAX_MESSAGE_MB", 32)
+    # 熔断器: 连续失败 N 次后断开熔断 cooldown 秒, 期间直接走本地实现不再等待 timeout;
+    # cooldown 结束后放行一次半开探测, 成功则闭合, 失败则重新断开
+    rpc_circuit_failures: int = _env_int("RPC_CIRCUIT_FAILURES", 3)
+    rpc_circuit_cooldown: float = _env_float("RPC_CIRCUIT_COOLDOWN", 30.0)
     rpc_judgment_port: int = _env_int("RPC_JUDGMENT_PORT", 50201)
     rpc_edge_port: int = _env_int("RPC_EDGE_PORT", 50202)
     rpc_planner_port: int = _env_int("RPC_PLANNER_PORT", 50203)
@@ -276,6 +300,16 @@ class Settings:
     llm_temperature: float = _env_float("LLM_TEMPERATURE", 0.2)
     llm_max_tokens: int = _env_int("LLM_MAX_TOKENS", 1024)
     llm_timeout: float = _env_float("LLM_TIMEOUT", 8.0)
+    # 研判/推送异步化: ingest 立案后立即返回, VLM 研判与分级推送由后台线程池完成.
+    # 否则一次慢 LLM 调用 (超时 8s) 必然突破火警 5s 推送 SLA; 0=回退同步路径便于调试.
+    review_async: bool = _env_bool("REVIEW_ASYNC", True)
+    review_workers: int = _env_int_range("REVIEW_WORKERS", 4, 1, 32)
+    # 在线链路不叠加重试: openai SDK 默认 max_retries=2, 一次失败要 3×timeout 才回落规则,
+    # 会把"研判不可用"的感知延迟放大到分钟级. 需要重试时显式配大.
+    llm_max_retries: int = _env_int("LLM_MAX_RETRIES", 0)
+    # 连续失败到阈值后直接走规则, 冷却期结束再放行一次试探, 避免每次都等满 timeout
+    llm_breaker_threshold: int = _env_int("LLM_BREAKER_THRESHOLD", 3)
+    llm_breaker_cooldown: float = _env_float("LLM_BREAKER_COOLDOWN", 60.0)
 
 
 settings = Settings()

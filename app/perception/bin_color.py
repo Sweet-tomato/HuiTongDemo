@@ -10,11 +10,14 @@
 
 from __future__ import annotations
 
+import os
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from app.core.config import settings
+
 BIN_TYPES: dict[str, tuple[str, str]] = {
     "blue": ("recyclable", "可回收物"),
     "green": ("kitchen", "厨余垃圾"),
@@ -50,10 +53,20 @@ class _ResNet18Classifier:
         import torch
         import torchvision
 
-        # 旧 torch 或检查点含不兼容对象时回退到完整反序列化.
+        # 安全默认: 只允许 weights_only=True. checkpoint 是不可信输入时,
+        # weights_only=False 的 pickle 反序列化可执行任意代码; 旧格式权重
+        # 必须离线转换, 或显式设 BIN_COLOR_ALLOW_UNSAFE_CHECKPOINT=1 自担风险.
         try:
             payload = torch.load(str(checkpoint), map_location="cpu", weights_only=True)
         except Exception:
+            if os.environ.get("BIN_COLOR_ALLOW_UNSAFE_CHECKPOINT") != "1":
+                raise
+            import logging
+
+            logging.getLogger(__name__).warning(
+                "BIN_COLOR_ALLOW_UNSAFE_CHECKPOINT=1: 以 weights_only=False 加载 %s, "
+                "仅可信来源的 checkpoint 才能这样做", checkpoint,
+            )
             payload = torch.load(str(checkpoint), map_location="cpu", weights_only=False)
         self.idx_to_class: dict[int, str] = {
             int(k): str(v) for k, v in dict(payload.get("idx_to_class", {})).items()
@@ -105,25 +118,44 @@ class BinColorService:
 
     def __init__(self, checkpoint: str | Path | None = None) -> None:
         self.checkpoint = Path(checkpoint or settings.bin_color_model)
-        self.loaded = False
+        self._loaded = False
         self.errors: list[str] = []
         self.labels: list[str] = []
         self.service: Any = None
+        self._attempted = False
+        self._lock = threading.Lock()
 
-        if not self.checkpoint.exists():
-            self.errors.append(f"权重不存在：{self.checkpoint}")
+    def _ensure_loaded(self) -> None:
+        """首次真正需要桶体颜色分类时才导入 torch 并反序列化权重。"""
+        if self._attempted:
             return
-        try:
-            self.service = _ResNet18Classifier(self.checkpoint)
-            self.loaded = True
-            self.labels = sorted(self.service.idx_to_class.values())
-        except Exception as exc:  # noqa: BLE001 - torch 未安装或权重损坏时静默降级
-            self.errors.append(f"{type(exc).__name__}: {exc}")
+        with self._lock:
+            if self._attempted:
+                return
+            self._attempted = True
+            if not self.checkpoint.exists():
+                self.errors.append(f"权重不存在：{self.checkpoint}")
+                return
+            try:
+                self.service = _ResNet18Classifier(self.checkpoint)
+                self._loaded = True
+                self.labels = sorted(self.service.idx_to_class.values())
+            except Exception as exc:
+                self.errors.append(f"{type(exc).__name__}: {exc}")
 
-    def describe(self) -> dict[str, Any]:
+    @property
+    def loaded(self) -> bool:
+        self._ensure_loaded()
+        return self._loaded
+
+    def describe(self, *, initialize: bool = False) -> dict[str, Any]:
+        """自述状态; 默认只报告是否已初始化, 不触发权重加载 (看板轮询零成本)."""
+        if initialize:
+            self._ensure_loaded()
         return {
             "engine": self.name,
-            "loaded": self.loaded,
+            "loaded": self._loaded,
+            "lazy": not self._attempted,
             "checkpoint": str(self.checkpoint),
             "labels": self.labels,
             "errors": self.errors,
@@ -134,7 +166,8 @@ class BinColorService:
     ) -> list[dict[str, Any] | None]:
         """批量给多个归一化 bbox 分类; 返回与 bboxes 对齐的 list, 无效/失败槽位为 None."""
         results: list[dict[str, Any] | None] = [None] * len(bboxes)
-        if not self.loaded or image_bgr is None or not bboxes:
+        self._ensure_loaded()
+        if not self._loaded or image_bgr is None or not bboxes:
             return results
         height, width = image_bgr.shape[:2]
         crops: list[Any] = []

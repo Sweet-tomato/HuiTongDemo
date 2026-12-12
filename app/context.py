@@ -6,10 +6,11 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.core.config import settings
-from app.storage.db import Store
 from app.perception.rtsp import StreamManager
 from app.pipeline import Pipeline
 from app.simulation.sim import StationSimulator
+from app.storage.db import Store
+
 
 @dataclass(slots=True)
 class AppContext:
