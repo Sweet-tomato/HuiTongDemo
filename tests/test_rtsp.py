@@ -15,7 +15,13 @@ import pytest
 from PIL import Image
 
 from app.core.config import settings
-from app.perception.rtsp import StreamConfig, StreamManager, StreamStats, StreamWorker, _Capture
+from app.perception.rtsp import (
+    StreamConfig,
+    StreamManager,
+    StreamStats,
+    StreamWorker,
+    _Capture,
+)
 
 
 @pytest.fixture(autouse=True)

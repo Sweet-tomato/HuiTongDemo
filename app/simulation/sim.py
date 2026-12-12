@@ -12,9 +12,10 @@ from typing import Any
 
 from app.core.config import settings
 from app.core.contracts import FramePacket
-from app.storage.db import Store
-from app.pipeline import Pipeline
 from app.core.utils import current_phase, now
+from app.pipeline import Pipeline
+from app.storage.db import Store
+
 
 class StationSimulator:
     name = "station-simulator"
@@ -66,7 +67,7 @@ class StationSimulator:
         if self._tick_registered:
             try:
                 self._scheduler.remove_job("station_tick")
-            except Exception:  # noqa: BLE001 - 未启动时 job 只在 pending 列表, remove_job 落空属预期
+            except Exception:
                 pass
             self._tick_registered = False
         if self._owns_scheduler:
@@ -115,9 +116,7 @@ class StationSimulator:
         """重置演示数据: 拿同一把锁, 确保不会和后台 tick 交叉 (否则会读到大半删除的站点)."""
         with self._lock:
             self._injections.clear()
-            self.store.reset()
-            # reset_runtime 一并清空事件状态机, 边缘运行时与站点桶体缓存
-            self.pipeline.reset_runtime()
+            self.pipeline.reset_runtime(reset_store=True)
             return {"reset": True, "stations": len(self.store.list_stations())}
 
     def _consume_injection(self, station_id: str) -> tuple[tuple[str, ...], float]:
@@ -145,8 +144,7 @@ class StationSimulator:
 
     def _ensure_online(self, station_id: str) -> None:
         """剧本执行前确保站点在线: 把 DB 与边缘运行时都置为在线."""
-        self.store.update_station(station_id, online=1)
-        self.pipeline.edge.set_online(station_id, True)
+        self.pipeline.set_edge_online(station_id, True)
 
     def _drive(self, station_id: str, event_type: str, max_ticks: int = 8) -> dict[str, object] | None:
         """持续送帧直到事件立案 (或出现误报抑制), 避免与后台 tick 抢帧导致漏判."""

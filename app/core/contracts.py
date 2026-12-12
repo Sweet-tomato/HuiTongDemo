@@ -219,6 +219,10 @@ class VerifyOutcome:
     reason: str
     checker: str = "re-detect-v1"
     remaining: list[Detection] = field(default_factory=list)
+    # "判为不合格"(passed=False, degraded=False) 与 "没法判"(degraded=True) 必须分开:
+    # 前者要回退整改并重新推送, 后者只能回落到复检结论, 否则一次网络抖动会把
+    # 全站已完成的处置批量判成 rejected.
+    degraded: bool = False
 
 
 @runtime_checkable

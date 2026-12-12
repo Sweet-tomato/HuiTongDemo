@@ -132,6 +132,7 @@ def _encode_jpeg(image: Any, quality: int = 90) -> bytes:
 def msg_to_frame(msg: Any) -> Any:
     import base64
     from datetime import datetime
+
     from app.core.contracts import FramePacket
 
     return FramePacket(
@@ -200,6 +201,7 @@ def result_to_msg(result: Any) -> Any:
 
 def msg_to_result(msg: Any) -> Any:
     from datetime import datetime
+
     from app.core.contracts import EdgeResult
 
     return EdgeResult(

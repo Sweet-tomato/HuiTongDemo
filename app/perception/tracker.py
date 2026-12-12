@@ -15,6 +15,7 @@ from typing import Any
 
 from app.core.config import settings
 from app.core.contracts import Detection, FramePacket
+
 # 事件键 -> 稳定整数 id(轨迹只在同类检测间匹配)
 _CLASS_IDS: dict[str, int] = {
     "bin": 0,
@@ -154,6 +155,6 @@ class IoUTracker:
             # zip 天然容错: track 数少于检测数时多余检测保持 track_id=None
             for det, track in zip(detections, tracks):
                 det.track_id = int(track.track_id)
-        except Exception:  # noqa: BLE001 - 跟踪失败不影响检测
+        except Exception:
             pass
         return detections

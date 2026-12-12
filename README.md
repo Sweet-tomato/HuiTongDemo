@@ -6,10 +6,10 @@
 | --- | --- |
 | 版本 | `0.6.0-demo`（`app/core/config.py: settings.version`） |
 | 后端 | FastAPI + SQLite（单进程，默认演示无需外部服务） |
-| 控制台 | `/` 与 `/console`（单文件原生 JS，无构建步骤） |
-| 接口 | `/api/v1` 下共 **52** 个操作（48 个路径，含认证和演示接口）；`/docs` 提供可交互的 OpenAPI 文档 |
+| Web 管理端 | `/static/webadmin.html`（可选择演示数据或连接真实接口）；旧版演示控制台为 `/` 与 `/console` |
+| 接口 | `/api/v1` 下共 **54** 个操作（50 个路径，含认证和演示接口）；`/docs` 提供可交互的 OpenAPI 文档 |
 | 端口 | `8020` |
-| 测试 | `python -m pytest --collect-only -q tests` 收集 **163** 个用例，其中 `tests/test_flow.py` 52 个；依赖本地权重或样张的用例按条件跳过 |
+| 测试 | `python -m pytest --collect-only -q tests` 收集 **197** 个用例，其中 `tests/test_flow.py` 56 个；依赖本地权重或样张的用例按条件跳过 |
 | 演示数据 | 8 个站点（`ST-A`…`ST-H`）、6 类事件、6 个一键剧本 |
 
 **文档地图**
@@ -62,7 +62,8 @@ HuiTongDemo/
 │  │  ├─ rtsp.py                   # RTSP / 本地视频取帧
 │  │  ├─ edge.py                   # 数字孪生、边缘节点与断网缓存
 │  │  ├─ edge_onnx.py              # 检测模式选择与本地模型集成
-│  │  ├─ yolo_backend.py           # ONNX 推理、YOLO 解码与 NMS
+│  │  ├─ yolo_backend.py           # ONNX 推理与 YOLO 候选框解码
+│  │  ├─ nms.py                    # 硬 NMS、Soft-NMS 与 DIoU-NMS
 │  │  ├─ edge_http.py              # 调用 Ecoscout 的检测接口
 │  │  ├─ bin_color.py              # 桶体裁剪与颜色分类
 │  │  ├─ tracker.py                # IoU 跟踪
@@ -135,11 +136,12 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 
 打开：
 
-- 控制台 <http://127.0.0.1:8020/>（同内容别名 `/console`）
+- 新版 Web 管理端 <http://127.0.0.1:8020/static/webadmin.html>：选择「连接接口」并登录即可查看当前服务的数据。
+- 旧版演示控制台 <http://127.0.0.1:8020/console>（与 `/` 同内容，提供一键剧本）
 - 手机实时识别 <http://127.0.0.1:8020/live>（手机接入需 `.\start.ps1 -Lan -Tls`，见 §4.11）
 - 接口文档 <http://127.0.0.1:8020/docs>（在线调试含演示接口；原始规范见 `/openapi.json`）
 
-首次启动会创建 SQLite 库并播种 8 个站点。默认设置下，在「总览」点「一键：满溢闭环」，打开工单接单，再点「模拟拍照」查看核销结果。
+首次启动会创建 SQLite 库并播种 8 个站点。在旧版演示控制台的「总览」点「一键：满溢闭环」，可打开工单接单，再点「模拟拍照」查看核销结果。
 
 Windows 一键：双击 `start.bat`；需要由脚本安装依赖时，在 PowerShell 执行 `.\start.ps1 -Install`。
 
@@ -210,7 +212,7 @@ docker run --rm -p 127.0.0.1:8020:8020 -v huitong-data:/data huitong-demo
 | **FastAPI** + uvicorn + Pydantic v2 + python-multipart | REST 路由、请求校验、OpenAPI、静态资源与控制台托管 | 手写 `http.server` 路由表、手写参数解析与校验、手写 Swagger | `app/main.py`、`app/api/api.py`、`app/api/schemas.py`、`requirements.txt` |
 | **SQLite**（stdlib `sqlite3`，WAL 模式） | 站点 / 帧 / 工单 / 时间线 / 推送 / 满溢时序 / 计划 / 审计共 8 张业务表 | 自研文件存储或进程内字典（重启即丢） | `app/storage/db.py` |
 | **onnxruntime**（CPU）+ **opencv-python-headless** | YOLOv8 ONNX 推理；base64 图像解码（`cv2.imdecode`） | 手写推理后端、手写解码 | `app/perception/edge_onnx.py: OnnxDetector.detect/_decode` |
-| **本仓库 YOLOv8 解码**（`app/perception/yolo_backend.py: YoloOnnxBackend`） | letterbox 预处理、YOLOv8 输出解码、按类 NMS | 原本要复用外部工程的推理代码 | `app/perception/edge_onnx.py: OnnxDetector`、`YoloOnnxBackend.names`（读 ONNX 元数据 `names`）、`_NAME_TO_KEY` 类别映射、`_merge()` 多模型去重 |
+| **本仓库 YOLOv8 解码**（`app/perception/yolo_backend.py: YoloOnnxBackend`） | letterbox 预处理、YOLOv8 输出解码、按类 NMS | 原本要复用外部工程的推理代码 | `OnnxDetector` 先把各模型候选框映射到业务类，再按类做一次 NMS；保留不同位置的同类目标，最多给 6 个桶体分类颜色 |
 | **桶体颜色分类**（`bin_color_resnet18.pt` + `app/perception/bin_color.py` 自包含推理） | 桶体裁剪后跑 ResNet18，补 `bin_color` / `bin_type`（蓝可回收 / 绿厨余 / 红有害 / 灰其他），作为混投研判证据 | 手写颜色阈值判定（受光照影响大） | `app/perception/bin_color.py: BinColorService/_ResNet18Classifier`、`app/perception/edge_onnx.py` 桶体分支、`app/reasoning/review.py` 证据链 |
 | **Ecoscout HTTP 服务**（`POST /api/detect/base64`） | 检测下沉到独立进程：进程/版本解耦、多机部署，超时或不可用自动降级数字孪生 | 进程内 import 的强耦合（模型升级要重启 demo） | `app/perception/edge_http.py: EcoscoutHttpDetector`、`app/perception/edge_onnx.py: HybridDetector(mode="http")` |
 | **Google OR-Tools**（`ortools.constraint_solver`） | CVRPTW 清运路线：以预测满溢时间为最迟到达时间窗，最小化总里程 | 手写"最近邻贪心 + 排序"（旧实现） | `app/analytics/forecast.py: OrtoolsRoutePlanner.plan()` |
@@ -324,7 +326,7 @@ Ecoscout 现在只剩一种联动：`DETECTOR_MODE=http` 时调用一个**正在
 | 🆕 PATCH | `/stations/{id}` | 编辑站点（名称/坐标/设备/责任人/rtsp_url/disabled，未传字段不改动） |
 | 🆕 DELETE | `/stations/{id}` | 停用站点（软删除 `disabled=1`，历史保留，PATCH `{"disabled":false}` 恢复） |
 | 🆕 POST | `/stations/{id}/fill` | 人工满溢校准 `{fill_ratio, note?}`：写站点值 + `source='manual'` 采样进预测 |
-| 🆕 GET | `/detector` | 检测引擎自述：`engine`（`hybrid(local+twin)`）、`loaded`、`onnx_loaded`、各模型（按 `MODEL_FILES` 集成，默认垃圾+烟火 2 个）的类别与映射、`errors`、`conf_threshold`/`iou_threshold`、`twin` |
+| 🆕 GET | `/detector` | 检测引擎自述：`engine`（`hybrid(local+twin)`）、`loaded`、`onnx_loaded`、各模型（按 `MODEL_FILES` 集成，默认垃圾+烟火 2 个）的类别与映射、`errors`、本地阈值 `conf_threshold`/`iou_threshold` 与策略 `nms_mode`/`nms_sigma`、`twin` |
 | 🆕 GET | `/samples` | 示例画面列表 `{samples:[{name,size}]}`（扫描 `samples/` 下的 jpg / jpeg / png） |
 | 🆕 GET | `/samples/{name}` | 直接返回示例画面文件（`FileResponse`） |
 | 🆕 POST | `/stations/{id}/samples/{name}` | **用自备样张走当前检测器**（看响应中的 `engine`），返回完整落库结果 + `sample` |
@@ -352,7 +354,8 @@ Ecoscout 现在只剩一种联动：`DETECTOR_MODE=http` 时调用一个**正在
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/cases` | 工单列表；过滤 `status`（含 `open`）/`station_id`/`event_type`/`role`/`limit`(1–200, 默认 50) |
-| 🆕 GET | `/cases/export` | 台账导出 CSV（UTF-8 BOM + 公式注入防护，`?limit=` 上限 10000） |
+| GET | `/cases/ledger` | Web 台账：服务端搜索、游标翻页（默认 40 条）、各状态总数；可按 `case_id` 刷新单条 |
+| GET | `/cases/export` | 按台账当前搜索与筛选条件导出 CSV（UTF-8 BOM + 公式注入防护，`limit` 上限 10000） |
 | GET | `/cases/{id}` | 工单详情：`verdict`、`verify`、`workorder_body`、`timeline`、`pushes` |
 | POST | `/cases/{id}/ack` | 接单（body 可省：`{operator?}`） |
 | 🆕 POST | `/cases/{id}/photos` | 处置照片直传（multipart `file` + `?kind=before\|after`），返回 URL；配合 handle 的 `photo_url` 使用，base64 不进库 |
@@ -379,6 +382,7 @@ Ecoscout 现在只剩一种联动：`DETECTOR_MODE=http` 时调用一个**正在
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/overview` | 控制台首屏聚合：站点 + 统计 + 工单 + 事件流 + 推送 + 帧 + 检测器/研判器/求解器自述 + 分类学 |
+| GET | `/overview/dashboard` | Web 管理端总览：可见站点的未闭环总数、今日小时分布、激活事件及最近工单和推送 |
 | GET | `/metrics` | 指标实测值（edge / intel / ops / latency / sensing）+ 申报目标 `sla_targets` |
 | GET | `/health` | 健康检查：状态、版本、站点数、模拟器开关、研判器名 |
 | POST | `/demo/scenario/{name}` | 一键剧本：`closed_loop` `fire_alert` `false_positive` `mixed_waste` `unresolved` `dispatch` |
@@ -603,9 +607,11 @@ python tools/gen_dev_cert.py   # 也可单独生成：certs/ca.pem + certs/serve
 
 **真实 VLM（`LlmReviewer`，`name` 取 `LLM_MODEL`）**
 
-- 用 `openai.OpenAI(base_url=LLM_BASE_URL, api_key=LLM_API_KEY, timeout=LLM_TIMEOUT)`，`temperature=LLM_TEMPERATURE`（默认 0.2）、`max_tokens=LLM_MAX_TOKENS`（默认 1024），System Prompt 要求**只输出 JSON**（`decision/level/false_positive_risk/reason/suggestion/workorder_title/workorder_body`）；
+- 用 `openai.OpenAI(base_url=LLM_BASE_URL, api_key=LLM_API_KEY, timeout=LLM_TIMEOUT, max_retries=LLM_MAX_RETRIES)`，`temperature=LLM_TEMPERATURE`（默认 0.2）、`max_tokens=LLM_MAX_TOKENS`（默认 1024），System Prompt 要求**只输出 JSON**（`decision/level/false_positive_risk/reason/suggestion/workorder_title/workorder_body`）；
 - 输入简报字段：`event_type/event_name/station/phase/hit_frames/duration_seconds/avg_confidence/station_fill_ratio/recent_same_type_cases`；
 - 自动剥离 Markdown 的 JSON 代码围栏；任何异常 → 回退 Mock 并在 `reason` 前加 `LLM 调用失败(Type)，回退规则研判：`；
+- `LLM_MAX_RETRIES` 默认 `0`：一次超时立刻降级，不在 SDK 里重试拖住研判；
+- 连续失败 `LLM_BREAKER_THRESHOLD` 次后熔断，冷却 `LLM_BREAKER_COOLDOWN` 秒期间直接跳过调用（`GET /reviewer` 的 `provider_state.breaker` 可见 `failures/trips/open`）；
 - `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` **三者齐全**才启用。
 
 **VLM 的三段业务价值（对应申报表“语义聚合 / 等级评定 / 面向不同角色的处置提示语”）**
@@ -617,7 +623,7 @@ python tools/gen_dev_cert.py   # 也可单独生成：certs/ca.pem + certs/serve
 | 分角色提示语 | VLM 生成 `notifications{cleaner,property,grid}`，推送按角色取文案（不再全员同一段） | `/pushes` 的 `body`、小程序待办 |
 | 当日总结 | `GET /reports/digest` 汇总当日统计，输出总结 + 问题 + 建议（无 LLM 走规则化） | 控制台「指标 → 今日总结」 |
 
-> 开启图文核验后，真实 provider 可用时先做检测复检，再把事件上下文和处置照片交给 VLM；VLM 调用降级或失败会退回整改。未配置可用 provider 时以检测复检为准。
+> 开启图文核验后，真实 provider 可用时先做检测复检，再把事件上下文和处置照片交给 VLM。**"判为不合格"（`passed=false, degraded=false`）才退回整改**；VLM 调用异常/超时/未配置（`degraded=true`）属于"没法判"，按复检结论核销，响应里带 `degraded=true` 供前端提示。
 
 ### 6.4 自动核销语义（复检照片）
 
@@ -629,10 +635,10 @@ python tools/gen_dev_cert.py   # 也可单独生成：certs/ca.pem + certs/serve
    - `simulate_unresolved=true`（演示开关）：保留站点原负荷，并把 `event_type` 作为强制命中注入 → 复检必然"仍检出目标"。
 3. `ReDetectVerifier.verify`：把复检帧送进 `HybridDetector`（与检测同一套代码），取 `class_key == event_type` 且 `confidence ≥ SUPPRESS_MIN_CONFIDENCE(0.55)` 的检测为目标残留。
 4. **通过**：`passed=true`，`score = 1 - 其他类最高置信度`，`status=verified`、写 `verified_at`、`engine.resolve()` 关闭状态机。
-5. **不通过**：`passed=false`，`score=目标最高置信度`，`status=rejected`，重置 `escalation_due_at` 并**按原等级重新推送**（回退整改），可继续走升级链路。
+5. **不通过**：`passed=false`、`degraded=false`，`score=目标最高置信度`，`status=rejected`，重置 `escalation_due_at` 并**按原等级重新推送**（回退整改），可继续走升级链路。
 6. 已结束工单（`verified`/`closed`/`suppressed`）再次处置 → 409。
 
-> 开启 `VLM_VERIFY=1` 后，`ChainedVerifier` 在检测复检通过且 VLM 可用时追加图文核验；可通过 `GET /reviewer` 查看当前核销器。
+> 开启 `VLM_VERIFY=1` 后，`ChainedVerifier` 在检测复检通过且 VLM 可用时追加图文核验；**VLM 不可用时 `degraded=true`，按复检结论核销且不重复派单**——否则一次网络抖动会把全站已完成的处置批量判成 `rejected`。可通过 `GET /reviewer` 查看当前核销器与熔断状态。
 
 ### 6.5 调度层算法
 
@@ -713,8 +719,10 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 | `BIN_COLOR_MODEL` | `./model/bin_color_resnet18.pt` | 桶体颜色权重路径 |
 | `MODEL_DIR` | `./model` | ONNX 权重目录（Docker 里挂 `/app/model:ro`） |
 | `MODEL_FILES` | `Garbage/best.onnx,fire_smoke_p2.onnx` | 逗号分隔、按序集成的模型列表（支持子目录相对路径；缺文件只记 `errors`，不阻断启动） |
-| `MODEL_CONF` | `0.35` | 检测置信度阈值 |
-| `MODEL_IOU` | `0.45` | NMS 的 IOU 阈值 |
+| `MODEL_CONF` | `0.35` | 本地候选框分数门槛；Soft-NMS 衰减后的分数也必须高于此值 |
+| `MODEL_IOU` | `0.45` | `hard` / `soft-linear` 的 IoU 阈值，或 `diou` 的 DIoU 阈值；高斯模式不使用 |
+| `MODEL_NMS` | `hard` | 本地 ONNX 按业务类去重：`hard` 删除重叠框，`soft-linear` / `soft-gaussian` 降低重叠框分数，`diou` 按重叠与中心距离筛选 |
+| `MODEL_NMS_SIGMA` | `0.5` | 仅用于 `soft-gaussian`；正数，越小则重叠框的分数衰减越快 |
 | `ORT_INTRA_OP_THREADS` | `0` | 每个 ONNX session 的 intra-op 线程；`0` = 按 CPU/模型数自动均分（上限 4） |
 | `ORT_INTER_OP_THREADS` | `1` | ONNX session 的 inter-op 线程 |
 | `INGEST_MAX_DIM` | `1280` | 上传/安卓相机帧最长边上限；`0` = 不缩放 |
@@ -723,6 +731,9 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 | `LLM_API_KEY` | 空 | API Key |
 | `LLM_MODEL` | 空 | 模型名（同时作为研判器 `model` 字段） |
 | `LLM_TIMEOUT` | `8.0` | OpenAI 客户端超时（秒），构造 `openai.OpenAI(timeout=...)` 时使用 |
+| `LLM_MAX_RETRIES` | `0` | OpenAI SDK 层重试次数；默认 `0` 保证失败即降级，不让一次网络抖动拖住研判 |
+| `LLM_BREAKER_THRESHOLD` | `3` | 连续失败达此次数后熔断，后续调用直接跳过并走规则兜底 |
+| `LLM_BREAKER_COOLDOWN` | `60` | 熔断冷却秒数；期满放行一次试探，成功即清零 |
 | `RETENTION_HOURS` | `24.0` | `edge_frames` / `fill_samples` / `audit_logs` 的保留窗口（小时），`0` = 不清理 |
 | `RTSP_OPEN_TIMEOUT_MS` | `5000` | RTSP/视频源打开超时（毫秒，FFmpeg 后端），防止死地址阻塞拉流线程 |
 | `FRAME_SOURCE` / `RTSP_URLS` | `sim` / 空 | `rtsp` 按站点拉流，URL 格式见 §4.8 |
@@ -744,7 +755,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 | `AUTH_ENABLED` / `JWT_LIFETIME_SECONDS` | `0` / `43200` | 开启认证后按角色、社区和站点授权，JWT 有效期按秒计 |
 | `JWT_SECRET` | 开发用默认值 | 开启认证时配置独立签名密钥 |
 | `AUTH_DB` | `<demo>/data/auth.db` | SQLite 认证库 |
-| `UPLOAD_DIR` | `<demo>/data/uploads` | 照片直传目录，挂载在 `/uploads`；Docker 中默认 `/data/uploads` |
+| `UPLOAD_DIR` | `<demo>/data/uploads` | 工单照片目录；原 `/uploads/cases/{id}/{name}` 地址按工单读取权限访问。Docker 中默认 `/data/uploads` |
 
 **非环境变量（代码固定）**
 
@@ -793,7 +804,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8020
 python -m compileall -q app tools tests
 python tools/check_requirements.py
 python tools/check_business_doc.py
-python -m pytest tests -q     # 全量收集 163 个用例，按本机资源跳过部分视觉用例
+python -m pytest tests -q     # 全量收集 197 个用例，按本机资源跳过部分视觉用例
 ```
 
 > 关于“复检”的口径：`tests/conftest.py` 用 Pillow 生成有效 PNG 作为处置照片。控制台「模拟拍照」生成示意照片；有真实模型时可上传现场照片复检。勾选「模拟未整改」会注入原事件，用于演示回退整改。

@@ -17,6 +17,7 @@ from typing import Any
 from app.core.config import settings
 from app.core.contracts import Detection
 
+
 def _area(box: tuple[float, float, float, float]) -> float:
     return max(0.0, box[2] - box[0]) * max(0.0, box[3] - box[1])
 

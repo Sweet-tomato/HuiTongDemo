@@ -12,6 +12,7 @@ from typing import Any
 
 from app.core import taxonomy
 from app.core.config import settings
+
 DIGEST_PROMPT = (
     "你是社区垃圾分类站点的运营分析助手。根据当日结构化事件统计，写一份面向物业与社区管理者的日报。"
     "要求：①3~4 句中文总结，点出总量、最严重的等级、最集中的站点与事件类型；"
@@ -39,6 +40,7 @@ class DailyDigest:
                 base_url=settings.llm_base_url,
                 api_key=settings.llm_api_key,
                 timeout=settings.llm_timeout,
+                max_retries=settings.llm_max_retries,
             )
         return self._client
 
@@ -77,7 +79,7 @@ class DailyDigest:
                 "model": settings.llm_model,
                 "latency_ms": round((time.perf_counter() - started) * 1000, 1),
             }
-        except Exception as exc:  # noqa: BLE001 - 日报不能因大模型故障而缺失
+        except Exception as exc:
             self.errors.append(f"{type(exc).__name__}: {exc}")
             return rule | {"source": "rule", "model": self.name, "error": type(exc).__name__}
 

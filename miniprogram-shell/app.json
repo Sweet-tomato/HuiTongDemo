@@ -1,0 +1,11 @@
+{
+  "pages": ["pages/index/index"],
+  "window": {
+    "navigationBarBackgroundColor": "#FFFFFF",
+    "navigationBarTextStyle": "black",
+    "navigationBarTitleText": "慧瞳净界",
+    "backgroundColor": "#F6F8F6"
+  },
+  "style": "v2",
+  "sitemapLocation": "sitemap.json"
+}
