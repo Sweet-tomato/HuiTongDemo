@@ -30,6 +30,7 @@ from app.core.contracts import (
     FillSample,
     FramePacket,
     ReviewRequest,
+    ReviewVerdict,
     RuleContext,
     Station,
     VerifyRequest,
