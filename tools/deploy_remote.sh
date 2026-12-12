@@ -2,7 +2,9 @@
 # CD 远端部署脚本: 由 GitHub Actions scp 到服务器后执行.
 # 前置: /opt/huitong/src 已同步源码; /opt/huitong/model 模型卷与
 #       /opt/huitong/huitong.env 环境文件为持久资产, 不在同步范围.
-set -e
+# pipefail 必开: docker build | tail 管道曾吞掉构建失败(429 拉不到基础镜像),
+# 导致继续用旧镜像替换容器并报"验收通过"的假成功.
+set -eo pipefail
 cd /opt/huitong/src
 
 echo "== 构建(层缓存, 日常秒级) =="
